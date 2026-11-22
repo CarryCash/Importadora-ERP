@@ -125,8 +125,8 @@ export class FifoService {
       await client.query(
         `UPDATE inventory_cost_layers 
          SET remaining_quantity = $1, status = $2, updated_at = CURRENT_TIMESTAMP
-         WHERE id = $3`,
-        [newRemaining, newStatus, layer.id],
+         WHERE id = $3 AND company_id = $4`,
+        [newRemaining, newStatus, layer.id, companyId],
       );
 
       // 2. Registrar el consumo de capa

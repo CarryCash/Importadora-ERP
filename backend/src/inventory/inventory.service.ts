@@ -1,4 +1,4 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InventoryRepository } from './inventory.repository';
 import { StockMovementsRepository } from './stock-movements.repository';
 import { WarehousesRepository } from './warehouses.repository';
@@ -190,6 +190,10 @@ export class InventoryService {
   }) {
     const client = await this.db.getPool().connect();
     try {
+      const quantity = Number(data.quantity);
+      if (!Number.isFinite(quantity) || quantity <= 0) throw new BadRequestException('La cantidad a transferir debe ser mayor a cero.');
+      data = { ...data, quantity };
+
       await client.query('BEGIN');
 
       const fromQuery = `
@@ -216,6 +220,13 @@ export class InventoryService {
 
       const newSourceQty = Number(source.quantity) - data.quantity;
       await this.inventoryRepository.updateQuantity(source.id, newSourceQty, client);
+
+      // La bodega destino debe pertenecer a la misma empresa (aislamiento multiempresa).
+      const destinationWarehouse = await client.query(
+        `SELECT id FROM warehouses WHERE id = $1 AND company_id = $2 AND is_active = true`,
+        [data.to_warehouse_id, data.company_id],
+      );
+      if (!destinationWarehouse.rowCount) throw new NotFoundException('Bodega destino no encontrada.');
 
       const destination = await client.query(
         `SELECT id, code FROM storage_locations WHERE warehouse_id = $1 AND is_default = true AND status = 'active' LIMIT 1 FOR UPDATE`,

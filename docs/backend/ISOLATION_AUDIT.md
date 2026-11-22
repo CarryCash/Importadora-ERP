@@ -10,7 +10,7 @@
 - `erp_test` **no tiene permisos** sobre la base real `importadora` (verificado: `permission denied for table users`).
 - Credenciales en `backend/.env.test` (ignorado por git, generado con contraseñas aleatorias).
 - `test/integration/setup-env.ts` aborta si `DATABASE_NAME` no termina en `_test`.
-- La base se crea desde cero con `scripts/init-db.js`: las 46 migraciones se aplicaron limpias.
+- La base se crea desde cero con `scripts/init-db.js`: las 45 migraciones se aplicaron limpias.
 
 Recrear la base de pruebas (si se borra):
 
@@ -46,6 +46,7 @@ Una fuga se detecta sin importar en qué consulta SQL esté. Límite: solo cubre
 | 3 | `GET /api/logistics/stats` | Contadores de entregas e inventario total globales | filtro por empresa; el inventario se filtra por la empresa de su bodega | `inTransit` de A no cambia al crear entregas en B |
 | 4 | `PATCH /api/logistics/deliveries/:id/status` y `/assign` | Modificaban una entrega **solo por id**: B podía cambiar entregas de A | `WHERE id AND company_id`; si no pertenece → **404** (no revela si existe) | A recibe 404 y la entrega de B no cambia |
 | 5 | `WarehousesRepository.findAll` | Si no recibía empresa, devolvía las bodegas de todas | la empresa pasa a ser obligatoria | tipado |
+| 6 | `POST /api/inventory/transfer` (`InventoryService.transferStock`) | La bodega **destino** no se validaba por empresa: A podía mover su stock a una bodega de B (inventario y saldo escritos en la bodega ajena) | se exige `warehouses.company_id = empresa` y bodega activa; si no → **404** | A recibe 404; el stock de B y el origen de A no cambian (falla sin la corrección) |
 
 Se verificó que las pruebas **fallan sin las correcciones** (3 fallos al revertir logística) y pasan con ellas: **8/8**.
 
@@ -74,10 +75,39 @@ Pruebas: `test/integration/sales.int-spec.ts` (10/10). Se verificó que las de r
 
 | Módulo | Consultas | Cuándo |
 |---|---|---|
-| Ventas (`sales.repository.ts`, `returns`, `quotes`) | 10 | **Revisado** (§3) |
-| Transferencias, despacho, recepción, TMS, operaciones, almacenaje | 47 | Al reconstruir cada módulo (Etapa 3) |
-| Inventario y FIFO | 5 | Etapa 3 |
-| Resto (clientes, proveedores, seguridad, usuarios, logística) | 20 | Etapa 3 |
+Decisión D13 (actualizada 2026-11-22): se revisan **en la Etapa 1**, en 4 lotes, en lugar de esperar a la Etapa 3.
+
+| Lote | Módulo | Consultas | Estado |
+|---|---|---|---|
+| — | Ventas (`sales.repository.ts`, `returns`, `quotes`) | 10 | **Revisado** (§3) |
+| 1 | Clientes, proveedores, seguridad, usuarios, inventario/FIFO/bodegas, logística (incidencias, expediciones, calidad/costos) | 19 | **Revisado** (§5.1) |
+| 2 | Transferencias + almacenaje | 17 | Pendiente |
+| 3 | Despacho + recepción | 21 | Pendiente |
+| 4 | TMS + operaciones | 15 | Pendiente |
+
+### 5.1 Lote 1 (2026-11-22)
+
+Clasificación: **FP** = falso positivo (la consulta ya filtra por empresa, o lo hace la consulta previa con `FOR UPDATE`; el escáner no lo vio por plantillas o líneas largas) · **Refuerzo** = era segura, se agrega `AND company_id` para que no dependa de la consulta previa · **Fuga** = corregida.
+
+| Archivo:línea | Consulta | Resultado |
+|---|---|---|
+| `customers.repository.ts:164` | `UPDATE customers` (cambio de crédito) | Refuerzo (antes: `SELECT … company_id … FOR UPDATE`) |
+| `customers.repository.ts:174`, `:176` | `UPDATE customer_contacts/addresses` | FP (`company_id` en el `WHERE`) |
+| `suppliers.repository.ts:440` | `UPDATE suppliers` (aprobación) | FP |
+| `security.service.ts:48` | `UPDATE approval_requests` (decidir) | Refuerzo |
+| `security.service.ts:50` | `UPDATE user_invitations` (aceptar) | FP: se localiza por hash de token, sin sesión de empresa |
+| `users.repository.ts:87` | `UPDATE user_sessions` | FP: por `user_id` del propio usuario |
+| `users.repository.ts:92` | `DELETE login_attempts` > 90 días | FP: limpieza global intencional |
+| `control-center.service.ts:51`, `:61` | `UPDATE logistics_incidents/assets` | FP |
+| `expeditions.service.ts:32`, `:50` | `UPDATE` expediciones de importación/exportación | FP (`verify` + `company_id`) |
+| `quality-costs.service.ts:46` | `UPDATE logistics_quality_inspections` | Refuerzo (fila recién insertada) |
+| `quality-costs.service.ts:77` | `UPDATE tms_tariffs` | FP |
+| `fifo.service.ts:126` | `UPDATE inventory_cost_layers` | Refuerzo (capas bloqueadas por empresa) |
+| `fifo.service.ts:192`, `inventory.repository.ts:118` | listados de capas y saldos | FP (`WHERE` con `company_id` armado dinámicamente) |
+| `warehouses.repository.ts:14` | `findById` sin empresa | Refuerzo: sin uso hoy; la empresa pasa a ser obligatoria. También `create`, que insertaba sin empresa (caía en la A por el `DEFAULT`) |
+| `inventory.service.ts:221` | ubicación de la bodega destino | **Fuga #6** (§2) |
+
+Pruebas: `company-isolation.int-spec.ts` → 11/11 (21/21 en total). Se agregó además una prueba de que la transferencia entre bodegas de la misma empresa sigue funcionando.
 
 ## 6. Otros hallazgos (no son de aislamiento)
 
@@ -85,4 +115,12 @@ Pruebas: `test/integration/sales.int-spec.ts` (10/10). Se verificó que las de r
 |---|---|---|
 | `POST /api/finance/expenses` sin `date` responde **500** en lugar de 400 | Error de validación mal reportado | Validar el cuerpo |
 | `sale_number` es `UNIQUE` **global** y se genera con `COUNT(*)` de todas las empresas | Numeración compartida entre empresas y **condición de carrera**: dos ventas simultáneas calculan el mismo número y una falla | Diseño de la Etapa 2: contador transaccional por empresa/sucursal (como `internal_number` de facturas) y restricción única por empresa |
+| `POST /api/inventory/transfer` aceptaba cantidades negativas, cero o texto (una negativa **aumentaba** el origen; un texto concatenaba cantidades) | Inventario corrupto | **Corregido** en el Lote 1: cantidad > 0 o **400** (prueba) |
+| La transferencia escribe `inventory_balances.lot_id = batch_id`; solo funciona con lotes que la migración `20261121` copió a `inventory_lots` con el mismo id. Recepción (`receiving.repository.ts:331`) crea `product_batches` sin su `inventory_lots` | Transferir mercancía recibida después de la migración responde **500** (violación de clave foránea) | Lote 3 (recepción) o Etapa 3 (inventario): crear el lote al recibir, o unificar batch/lote |
 | Columnas `company_id` con `DEFAULT` de la empresa A | Un `INSERT` sin empresa escribe silenciosamente en la A | Migración futura: quitar el `DEFAULT` cuando todos los `INSERT` estén revisados (la prueba de escritura lo vigila) |
+
+## 7. Migraciones de la base real (2026-11-22)
+
+- La base real `importadora` tenía 38 de 45 migraciones. Se aplicaron las 7 pendientes (proveedores enterprise, aprobación, evaluación/riesgo, controles de seguridad de proveedores, núcleo de inventario, cierres y centros de costo, numeración interna de facturas).
+- Procedimiento: respaldo `backups/importadora-premigracion-20261122-131611.dump` → ensayo en una copia restaurada (`importadora_ensayo`, luego eliminada) → aplicación real en una sola transacción con `scripts/init-db.js`.
+- Resultado: 45/45 migraciones, 172 tablas; usuarios, productos, clientes y proveedores sin cambios. El backend arranca sin errores.

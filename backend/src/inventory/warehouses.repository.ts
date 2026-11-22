@@ -10,15 +10,15 @@ export class WarehousesRepository {
     return res.rows;
   }
 
-  async findById(id: string) {
-    const res = await this.db.query('SELECT * FROM warehouses WHERE id = $1', [id]);
+  async findById(companyId: string, id: string) {
+    const res = await this.db.query('SELECT * FROM warehouses WHERE id = $1 AND company_id = $2', [id, companyId]);
     return res.rows[0];
   }
 
-  async create(data: { name: string, code: string, type: string }) {
+  async create(companyId: string, data: { name: string, code: string, type: string }) {
     const res = await this.db.query(
-      'INSERT INTO warehouses (name, code, type) VALUES ($1, $2, $3) RETURNING *',
-      [data.name, data.code, data.type]
+      'INSERT INTO warehouses (company_id, name, code, type) VALUES ($1, $2, $3, $4) RETURNING *',
+      [companyId, data.name, data.code, data.type]
     );
     return res.rows[0];
   }
