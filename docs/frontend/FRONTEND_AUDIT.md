@@ -323,14 +323,4 @@ Antes de refactorizar un módulo, **formatearlo** (Prettier ya existe en el back
 
 ## 10. Roadmap
 
-| Fase | Entregable | Criterio de salida |
-|---|---|---|
-| **0b** Medición ✔ | install, build, lint, tsc, audit, JS por ruta | `PERFORMANCE_BASELINE.md` (Web Vitals pendientes) |
-| **1** Arquitectura y diseño | `ARCHITECTURE.md`, `DESIGN_SYSTEM.md`, `DECISIONS.md` (D1–D8), `tokens.css`, Prettier en frontend | Aprobación de tokens y estructura |
-| **2** Componentes base | `components/ui/*`, `lib/api/client.ts`, `lib/format.ts`, `usePermission`, página `/_design` | Componentes accesibles en claro/oscuro |
-| **3** Layout global | `(auth)` / `(erp)`, AppShell, guard, breadcrumbs, fuentes, anti-FOUC | 44 rutas navegables, sidebar persistente |
-| **4** Módulos | Migración en orden de riesgo creciente: Perfil/Config → Dashboard → Clientes → Proveedores → Productos → Ventas → Importaciones → Inventario → Operaciones logísticas (idempotencia) → Finanzas/Seguridad | Por módulo: misma funcionalidad, mismo tráfico de red |
-| **5** Optimización | Lazy loading, caché de datos, eliminar framer-motion si ya no se usa | Mejora medida contra 0b |
-| **6** Validación | Pruebas, accesibilidad (teclado, contraste), responsive | Checklist completo |
-
-Documentos: se crearán solo cuando cada fase los necesite; este archivo cubre por ahora `FRONTEND_AUDIT.md`, `ROUTE_MAP.md` (§3) y `COMPONENT_INVENTORY.md` (§4).
+Reemplazado el 2026-11-22 por el roadmap integrado (frontend, backend y datos): [../DEVELOPMENT_ROADMAP.md](../DEVELOPMENT_ROADMAP.md). Decisiones: [../DECISIONS.md](../DECISIONS.md).

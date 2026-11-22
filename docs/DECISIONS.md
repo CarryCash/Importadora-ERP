@@ -1,0 +1,44 @@
+# Registro de decisiones técnicas
+
+Cada decisión indica estado: **propuesta** (pendiente de aprobación), **aprobada**, **implementada** o **descartada**. El razonamiento completo de D1–D8 está en `docs/frontend/FRONTEND_AUDIT.md` §8.
+
+| ID | Decisión | Estado |
+|---|---|---|
+| D1 | Shell persistente en `app/(erp)/layout.tsx` en lugar de `<Navbar/>` en cada página | propuesta (Etapa 1) |
+| D2 | Cliente HTTP único `lib/api/client.ts` sobre `fetch` (sin axios) | propuesta (Etapa 1) |
+| D3 | Protección de rutas en el cliente (el token vive en `localStorage`; un `proxy` de Next no puede leerlo) | **implementada** parcialmente: `SessionGuard` + interceptor 401 temporal (`67eb699`) |
+| D4 | Sistema de diseño propio: tokens CSS + CSS Modules, sin Tailwind ni librería de componentes | propuesta (Etapa 1) |
+| D5 | Carga diferida de librerías y componentes pesados | **implementada**: xlsx (`67eb699`), recharts (`8b5acdb`); framer-motion fuera del menú |
+| D6 | Estado del servidor con un hook propio `useApiQuery`; TanStack Query solo si hace falta y con aprobación | propuesta (Etapa 1) |
+| D7 | Tema antes del primer pintado y fuentes con `next/font` | **implementada** (`67eb699`) |
+| D8 | Formatear el código comprimido en commits solo de formato | propuesta (Etapa 1) |
+| D9 | Dos aplicaciones en el mismo sistema: grupos de rutas `(erp)` y `(pos)` con layouts propios y núcleo compartido | propuesta (2026-11-22) |
+| D10 | Registro de módulos único (familia, rutas, permiso, icono, estado) que genera menú, Setup y activación por empresa | propuesta (2026-11-22) |
+| D11 | Alcance ampliado a backend y base de datos | **aprobada** por el propietario (2026-11-22) |
+| D12 | El POS se apoya en **sesiones de caja** (apertura, movimientos, cierre, arqueo) en backend; cada venta del POS queda ligada a sesión, punto de venta y sucursal | propuesta (Etapa 2) |
+| D13 | Aislamiento multiempresa (P0) antes de construir módulos nuevos sobre el backend | propuesta (Etapa 1) |
+| D14 | SRI y motor tributario al final; mientras tanto, el modelo de datos reserva sus campos y el registro de módulos lo muestra como planificado | **aprobada** (especificación maestra y pedido del propietario) |
+| D15 | Reglas legales como parámetros versionados (fuente, vigencia, revisión), nunca constantes en código; el IVA fijo actual se migra cuando exista el registro de parámetros | propuesta |
+
+## D9 — Back-office y POS en el mismo sistema
+
+1. **Problema**: el POS necesita una experiencia distinta (pantalla completa, táctil, rápida) pero los mismos datos, permisos y sesión que el back-office.
+2. **Hoy**: el POS es un carrito dentro de `/sales`, con el menú lateral y la estructura del back-office.
+3. **Alternativas**: (a) seguir dentro de `/sales`; (b) aplicación separada (otro proyecto Next o app de escritorio); (c) grupo de rutas `(pos)` en la misma app con su propio layout.
+4. **Recomendación**: (c). Una sola instalación, un solo login y un solo despliegue; el POS no carga el código del back-office porque Next divide el JS por ruta.
+5. **Desventaja**: el POS no funciona sin conexión. Si en el futuro se necesita venta offline, se evaluaría una PWA con cola local; no se diseña ahora.
+6. **Verificación**: `/pos` sin menú lateral; un cajero con solo permisos `pos.*` no ve el back-office; tamaño de JS de `/pos` medido con el método de `PERFORMANCE_BASELINE.md`.
+
+## D10 — Registro de módulos
+
+1. **Problema**: la visión tiene decenas de módulos en 5 familias; hoy el menú son ~37 entradas escritas a mano en `SidebarNav.tsx` y el filtro por empresa usa una lista suelta (`defaultSidebarModules`).
+2. **Recomendación**: un archivo `modules/registry.ts` con, por módulo: `id`, `familia`, `rutas`, `permiso`, `icono`, `estado` (disponible / en desarrollo / planificado). El menú, el Setup y la configuración de módulos por empresa leen de ahí.
+3. **Ventaja**: agregar un módulo es agregar una entrada; los módulos planificados (Contabilidad, Nómina, SRI) aparecen en el mapa sin prometer funciones que no existen.
+4. **Verificación**: el menú generado coincide con el actual para los módulos existentes; activar/desactivar un módulo en Configuración lo oculta del menú y bloquea su ruta.
+
+## D12 — Sesiones de caja
+
+1. **Problema**: un POS profesional necesita saber qué cajero cobró cuánto, en qué turno y con qué diferencia al cerrar; hoy no existe ese concepto.
+2. **Modelo propuesto** (a detallar antes de la Etapa 2): `pos_terminals` (punto de venta por sucursal), `cash_sessions` (apertura, fondo inicial, cajero, estado, cierre, efectivo contado, diferencia), `cash_movements` (ingresos/egresos manuales con motivo), y `sales.cash_session_id`.
+3. **Regla**: no se puede vender en el POS sin sesión abierta; una sesión cerrada es inmutable (correcciones por movimientos de ajuste auditados).
+4. **Verificación**: pruebas de integración de apertura → ventas → cierre con diferencia; reporte Z coincide con la suma de ventas por forma de pago.
