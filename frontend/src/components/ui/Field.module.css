@@ -1,0 +1,59 @@
+.field {
+  display: grid;
+  /* Sin esto, en una fila de campos de distinta altura el grid estira las filas internas. */
+  align-content: start;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.label {
+  font: var(--weight-semibold) var(--text-xs) / var(--leading-tight) var(--font-body);
+  color: var(--text-strong);
+}
+
+.required {
+  color: var(--danger-fg);
+  margin-left: 2px;
+}
+
+.hint {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.error {
+  font-size: var(--text-xs);
+  color: var(--danger-fg);
+}
+
+.control {
+  width: 100%;
+  min-height: var(--control-height-md);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  font: var(--weight-regular) var(--text-sm) / var(--leading-normal) var(--font-body);
+}
+
+textarea.control {
+  min-height: 88px;
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+}
+
+.control:focus-visible {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+.control:disabled {
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+}
+
+.control[aria-invalid='true'] {
+  border-color: var(--danger-fg);
+}

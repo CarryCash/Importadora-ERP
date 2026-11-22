@@ -8963,3 +8963,36 @@ body:has(.main-navbar) .dashboard-content h2 > svg {
     500 14px var(--font-inter),
     sans-serif;
 }
+
+/* Menú generado desde modules/registry.ts: títulos de familia y grupos genéricos. */
+.nav-section-label {
+  margin: 14px 12px 4px;
+  font-size: 0.68rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--brand-muted, #8ca39f);
+  white-space: nowrap;
+}
+.main-navbar.is-collapsed .nav-section-label {
+  display: none;
+}
+/* Entre 769 y 1024px el menú se muestra contraído por CSS (sin la clase is-collapsed). */
+@media (max-width: 1024px) and (min-width: 769px) {
+  .nav-section-label {
+    display: none;
+  }
+}
+.nav-group > .nav-group-heading > .nav-item {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Móvil: los módulos con submenú se alinean como el resto. La regla de tableta
+   ".nav-group-heading > .nav-item" (centrado) tenía más especificidad que la de móvil. */
+@media (max-width: 768px) {
+  .nav-group-heading > .nav-item {
+    justify-content: flex-start;
+    padding-left: 13px;
+  }
+}

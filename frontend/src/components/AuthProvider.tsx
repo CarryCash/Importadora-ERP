@@ -2,6 +2,8 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { setSessionToken, setUnauthorizedHandler } from '../lib/api/session';
+import { clearQueryCache } from '../lib/api/query';
 
 interface User {
   id?: string;
@@ -62,6 +64,15 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   const [isLoading, setIsLoading] = useState(true);
   const router = useRouter();
 
+  // El token se publica a la vez en el estado de React y en lib/api/session,
+  // que es de donde lo lee el cliente HTTP. Se hace en el mismo momento (no en
+  // un efecto) porque los efectos de los hijos se ejecutan antes que los del
+  // padre: una consulta de una página saldría sin token.
+  const applyToken = useCallback((next: string | null) => {
+    setSessionToken(next);
+    setToken(next);
+  }, []);
+
   useEffect(() => {
     try {
       const savedToken = localStorage.getItem('token');
@@ -80,7 +91,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         return;
       }
 
-      setToken(savedToken);
+      applyToken(savedToken);
       setUser(parsedUser as User);
     } catch {
       // A malformed or inaccessible local session must never keep the app on
@@ -92,15 +103,15 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
       } catch {
         // Storage can be disabled by the browser; in-memory auth stays empty.
       }
-      setToken(null);
+      applyToken(null);
       setUser(null);
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [applyToken]);
 
   const login = (newToken: string, newUser: User) => {
-    setToken(newToken);
+    applyToken(newToken);
     setUser(newUser);
     localStorage.setItem('token', newToken);
     localStorage.setItem('user', JSON.stringify(newUser));
@@ -113,8 +124,9 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
         method: 'POST',
         headers: { Authorization: `Bearer ${token}` },
       }).catch(() => undefined);
-    setToken(null);
+    applyToken(null);
     setUser(null);
+    clearQueryCache();
     localStorage.removeItem('token');
     localStorage.removeItem('user');
     router.push('/login');
@@ -129,29 +141,35 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     });
   }, []);
 
-  // Sesión vencida o revocada: si el backend responde 401 a una petición que
-  // llevaba el token actual, se limpia la sesión y se vuelve al login.
-  //
-  // TEMPORAL: hoy hay ~200 llamadas fetch repartidas por las páginas y no
-  // existe un cliente HTTP común, así que se intercepta window.fetch en un solo
-  // lugar. Cuando exista lib/api/client.ts (Fase 2) esta lógica se mueve ahí y
-  // se elimina el interceptor.
+  // Sesión vencida o revocada: se limpia todo y se vuelve al login.
+  const expireSession = useCallback(() => {
+    applyToken(null);
+    setUser(null);
+    clearQueryCache();
+    try {
+      localStorage.removeItem('token');
+      localStorage.removeItem('user');
+    } catch {
+      // Si el almacenamiento está bloqueado, basta con limpiar el estado.
+    }
+    router.replace('/login');
+  }, [applyToken, router]);
+
+  // El cliente HTTP (lib/api/client.ts) avisa aquí cuando recibe un 401.
+  useEffect(() => {
+    setUnauthorizedHandler(expireSession);
+    return () => setUnauthorizedHandler(null);
+  }, [expireSession]);
+
+  // TEMPORAL: las páginas que aún usan fetch directo (no migradas al cliente
+  // HTTP) siguen protegidas interceptando window.fetch. Se elimina cuando la
+  // última página use lib/api/client.ts (Etapa 3).
   useEffect(() => {
     if (!token) return;
     const originalFetch = window.fetch;
     const interceptedFetch: typeof window.fetch = async (input, init) => {
       const response = await originalFetch(input, init);
-      if (response.status === 401 && isSessionRequest(input, init, token)) {
-        setToken(null);
-        setUser(null);
-        try {
-          localStorage.removeItem('token');
-          localStorage.removeItem('user');
-        } catch {
-          // Si el almacenamiento está bloqueado, basta con limpiar el estado.
-        }
-        router.replace('/login');
-      }
+      if (response.status === 401 && isSessionRequest(input, init, token)) expireSession();
       return response;
     };
     window.fetch = interceptedFetch;
@@ -159,7 +177,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
       // Solo se restaura si nadie más lo reemplazó después.
       if (window.fetch === interceptedFetch) window.fetch = originalFetch;
     };
-  }, [token, router]);
+  }, [token, expireSession]);
 
   return (
     <AuthContext.Provider value={{ user, token, login, updateUser, logout, isLoading }}>

@@ -1,0 +1,33 @@
+.list {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
+  overflow-x: auto;
+  /* El borde activo usa margin-bottom:-1px; sin esto aparece scroll vertical. */
+  overflow-y: hidden;
+  border-bottom: 1px solid var(--line);
+}
+.tab {
+  flex: none;
+  min-height: var(--control-height-md);
+  padding: 0 var(--space-4);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  background: transparent;
+  color: var(--text-muted);
+  font: var(--weight-semibold) var(--text-sm) / 1 var(--font-body);
+  cursor: pointer;
+}
+.tab:hover {
+  color: var(--text-strong);
+}
+.tab[aria-selected='true'] {
+  border-bottom-color: var(--primary);
+  color: var(--text-strong);
+}
+.tab:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
+}

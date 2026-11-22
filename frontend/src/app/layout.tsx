@@ -3,7 +3,9 @@ import { Inter, Outfit } from 'next/font/google';
 import ThemeProvider from '../components/ThemeProvider';
 import AuthProvider from '../components/AuthProvider';
 import SessionGuard from '../components/SessionGuard';
+import { FeedbackProvider } from '../components/ui';
 import './globals.css';
+import '../styles/tokens.css';
 
 // next/font descarga las fuentes en el build y las sirve desde el propio
 // dominio: sin petición bloqueante a Google al cargar la página.
@@ -46,7 +48,9 @@ export default function RootLayout({
       <body suppressHydrationWarning>
         <AuthProvider>
           <ThemeProvider>
-            <SessionGuard>{children}</SessionGuard>
+            <FeedbackProvider>
+              <SessionGuard>{children}</SessionGuard>
+            </FeedbackProvider>
           </ThemeProvider>
         </AuthProvider>
       </body>

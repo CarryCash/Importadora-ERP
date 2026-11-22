@@ -1,0 +1,414 @@
+import {
+  BookOpen,
+  Calculator,
+  ClipboardList,
+  Factory,
+  FileText,
+  Landmark,
+  LayoutDashboard,
+  Package,
+  Receipt,
+  Settings,
+  ShieldCheck,
+  Ship,
+  ShoppingBag,
+  ShoppingCart,
+  Store,
+  Truck,
+  User,
+  UserCog,
+  Users,
+  type LucideIcon,
+} from 'lucide-react';
+
+/*
+ * Registro de módulos del ERP (decisión D10).
+ *
+ * Fuente única de verdad sobre qué módulos existen, a qué familia pertenecen,
+ * qué rutas tienen y quién puede verlos. El menú lateral se genera a partir de
+ * aquí; el Setup empresarial y la activación por empresa también lo usarán.
+ *
+ * Agregar un módulo = agregar una entrada. Los módulos de la visión que aún no
+ * existen (Contabilidad, Nómina, SRI…) se registran como 'planned': forman parte
+ * del mapa del producto pero no aparecen en el menú ni prometen funciones.
+ *
+ * Familias según docs/ERP_Ecuador_especificacion_maestra.md.
+ */
+
+export type ModuleFamily =
+  'home' | 'business' | 'operations' | 'ecuador' | 'platform' | 'ecosystem';
+
+export const FAMILY_LABELS: Record<ModuleFamily, string> = {
+  home: 'Inicio',
+  business: 'Gestión empresarial',
+  operations: 'Operaciones',
+  ecuador: 'Localización Ecuador',
+  platform: 'Administración',
+  ecosystem: 'Ecosistema',
+};
+
+/** Orden en el que se muestran las familias en el menú. */
+export const FAMILY_ORDER: ModuleFamily[] = [
+  'home',
+  'business',
+  'operations',
+  'ecuador',
+  'platform',
+  'ecosystem',
+];
+
+export type ModuleStatus = 'available' | 'in_development' | 'planned';
+
+export interface ModuleLink {
+  label: string;
+  path: string;
+}
+
+export interface ModuleAccess {
+  /** Visible con cualquiera de estos permisos. */
+  anyPermission?: string[];
+  /** Solo roles administradores (admin / erp_admin), sin importar permisos. */
+  adminOnly?: boolean;
+}
+
+export interface ErpModule {
+  /** Clave estable. Coincide con `enabledModules` de la configuración de empresa. */
+  id: string;
+  name: string;
+  family: ModuleFamily;
+  icon: LucideIcon;
+  /** Ruta principal del módulo. */
+  path: string;
+  /** Secciones mostradas como submenú. */
+  children?: ModuleLink[];
+  /** Otros prefijos de URL que marcan el módulo como activo en el menú. */
+  activePrefixes?: string[];
+  access: ModuleAccess;
+  status: ModuleStatus;
+  /** Siempre activo para la empresa (no se puede desactivar en Configuración). */
+  alwaysEnabled?: boolean;
+}
+
+const LOGISTICS_PERMISSIONS = [
+  'logistics.read',
+  'receiving.read',
+  'storage.read',
+  'dispatch.read',
+  'dispatch.manage',
+  'dispatch.pick',
+  'dispatch.pack',
+  'dispatch.confirm',
+  'transfers.read',
+  'transfers.request',
+  'transfers.approve',
+  'transfers.ship',
+  'transfers.receive',
+  'transfers.cancel',
+  'tms.read',
+  'tms.manage',
+  'tms.dispatch',
+  'tms.delivery',
+  'tms.finance',
+  'tms.incidents',
+  'returns.read',
+  'returns.manage',
+  'returns.receive',
+  'returns.resolve',
+  'logistics_inventory.read',
+  'logistics_inventory.count',
+  'logistics_inventory.reconcile',
+  'imports.logistics.read',
+  'imports.logistics.manage',
+  'exports.logistics.read',
+  'exports.logistics.manage',
+  'logistics_quality.read',
+  'logistics_quality.manage',
+  'logistics_costs.read',
+  'logistics_costs.manage',
+  'logistics_control.read',
+  'logistics_incidents.manage',
+  'logistics_assets.manage',
+  'logistics_services.manage',
+  'logistics_automation.manage',
+  'logistics_docks.manage',
+];
+
+export const MODULES: ErpModule[] = [
+  // ── Inicio ───────────────────────────────────────────────────────────
+  {
+    id: 'dashboard',
+    name: 'Dashboard',
+    family: 'home',
+    icon: LayoutDashboard,
+    path: '/dashboard',
+    access: { anyPermission: ['dashboard.read'] },
+    status: 'available',
+    alwaysEnabled: true,
+  },
+
+  // ── Gestión empresarial ──────────────────────────────────────────────
+  {
+    id: 'sales',
+    name: 'Ventas',
+    family: 'business',
+    icon: ShoppingBag,
+    path: '/sales',
+    access: { anyPermission: ['sales.read'] },
+    status: 'available',
+  },
+  {
+    id: 'pos',
+    name: 'Punto de venta',
+    family: 'business',
+    icon: Store,
+    path: '/pos',
+    access: { anyPermission: ['sales.create'] },
+    status: 'in_development', // Etapa 2: sesiones de caja
+  },
+  {
+    id: 'customers',
+    name: 'Clientes',
+    family: 'business',
+    icon: Users,
+    path: '/customers',
+    access: { anyPermission: ['customers.read'] },
+    status: 'available',
+  },
+  {
+    id: 'products',
+    name: 'Productos',
+    family: 'business',
+    icon: Package,
+    path: '/products',
+    access: { anyPermission: ['products.read'] },
+    status: 'available',
+  },
+  {
+    id: 'inventory',
+    name: 'Inventario',
+    family: 'business',
+    icon: ClipboardList,
+    path: '/inventory',
+    access: { anyPermission: ['inventory.read'] },
+    status: 'available',
+  },
+  {
+    id: 'suppliers',
+    name: 'Proveedores',
+    family: 'business',
+    icon: Factory,
+    path: '/suppliers',
+    children: [
+      { label: 'Panel general', path: '/suppliers' },
+      { label: 'Proveedores nacionales', path: '/suppliers/national' },
+      { label: 'Proveedores internacionales', path: '/suppliers/international' },
+      { label: 'Categorías', path: '/suppliers/categories' },
+      { label: 'Aprobaciones', path: '/suppliers/approvals' },
+      { label: 'Evaluación y riesgos', path: '/suppliers/evaluation' },
+      { label: 'Documentación', path: '/suppliers/documents' },
+      { label: 'Análisis', path: '/suppliers/analysis' },
+      { label: 'Configuración', path: '/suppliers/settings' },
+    ],
+    access: { anyPermission: ['suppliers.read'] },
+    status: 'available',
+  },
+  {
+    id: 'finance',
+    name: 'Finanzas',
+    family: 'business',
+    icon: Landmark,
+    path: '/finance',
+    access: { anyPermission: ['finance.read'] },
+    status: 'available',
+  },
+  {
+    id: 'treasury',
+    name: 'Tesorería',
+    family: 'business',
+    icon: Receipt,
+    path: '/treasury',
+    access: { anyPermission: ['treasury.read'] },
+    status: 'planned', // Etapa 4
+  },
+  {
+    id: 'accounting',
+    name: 'Contabilidad',
+    family: 'business',
+    icon: BookOpen,
+    path: '/accounting',
+    access: { anyPermission: ['accounting.read'] },
+    status: 'planned', // Etapa 5
+  },
+  {
+    id: 'hr',
+    name: 'RR. HH. y nómina',
+    family: 'business',
+    icon: UserCog,
+    path: '/hr',
+    access: { anyPermission: ['hr.read'] },
+    status: 'planned', // Etapa 6
+  },
+
+  // ── Operaciones ──────────────────────────────────────────────────────
+  {
+    id: 'logistics',
+    name: 'Logística',
+    family: 'operations',
+    icon: Truck,
+    path: '/logistics',
+    children: [
+      { label: 'Operaciones', path: '/logistics' },
+      { label: 'Configuración', path: '/logistics/configuration' },
+      { label: 'Recepción', path: '/receiving' },
+      { label: 'Almacenamiento', path: '/storage' },
+      { label: 'Preparación y despacho', path: '/dispatch' },
+      { label: 'Transferencias', path: '/transfers' },
+      { label: 'Transporte y distribución', path: '/tms' },
+      { label: 'Devoluciones', path: '/logistics/returns' },
+      { label: 'Inventarios y trazabilidad', path: '/logistics/inventory-traceability' },
+      { label: 'Exportaciones', path: '/logistics/exports' },
+      { label: 'Control de calidad', path: '/logistics/quality' },
+      { label: 'Costos y liquidaciones', path: '/logistics/costs' },
+      { label: 'Centro de control', path: '/logistics/control' },
+      { label: 'Citas y muelles', path: '/logistics/docks' },
+    ],
+    activePrefixes: ['/receiving', '/storage', '/dispatch', '/transfers', '/tms'],
+    access: { anyPermission: LOGISTICS_PERMISSIONS },
+    status: 'available',
+  },
+  {
+    id: 'imports',
+    name: 'Importaciones',
+    family: 'operations',
+    icon: Ship,
+    path: '/imports',
+    children: [
+      { label: 'Gestión de importaciones', path: '/imports' },
+      { label: 'Expediente y embarques', path: '/logistics/imports' },
+    ],
+    activePrefixes: ['/logistics/imports'],
+    access: {
+      anyPermission: [
+        'imports.read',
+        'imports.write',
+        'imports.receive',
+        'imports.logistics.read',
+        'imports.logistics.manage',
+      ],
+    },
+    status: 'available',
+  },
+  {
+    id: 'purchasing',
+    name: 'Compras',
+    family: 'operations',
+    icon: ShoppingCart,
+    path: '/purchasing',
+    access: { anyPermission: ['purchasing.read'] },
+    status: 'planned',
+  },
+
+  // ── Localización Ecuador (al final del roadmap, D14) ─────────────────
+  {
+    id: 'sri',
+    name: 'SRI y comprobantes electrónicos',
+    family: 'ecuador',
+    icon: FileText,
+    path: '/sri',
+    access: { anyPermission: ['sri.read'] },
+    status: 'planned', // Etapa 8
+  },
+  {
+    id: 'tax',
+    name: 'Motor tributario',
+    family: 'ecuador',
+    icon: Calculator,
+    path: '/tax',
+    access: { adminOnly: true },
+    status: 'planned', // Etapa 8
+  },
+
+  // ── Administración ───────────────────────────────────────────────────
+  {
+    id: 'users',
+    name: 'Usuarios',
+    family: 'platform',
+    icon: User,
+    path: '/users',
+    access: { anyPermission: ['users.read'] },
+    status: 'available',
+  },
+  {
+    id: 'security',
+    name: 'Seguridad',
+    family: 'platform',
+    icon: ShieldCheck,
+    path: '/security',
+    access: { adminOnly: true },
+    status: 'available',
+    alwaysEnabled: true,
+  },
+  {
+    id: 'settings',
+    name: 'Configuración',
+    family: 'platform',
+    icon: Settings,
+    path: '/settings',
+    access: { adminOnly: true },
+    status: 'available',
+    alwaysEnabled: true,
+  },
+];
+
+// ── Reglas de acceso ───────────────────────────────────────────────────
+
+interface AccessUser {
+  role?: string;
+  roles?: string[];
+  permissions?: string[];
+}
+
+const ADMIN_ROLES = ['admin', 'erp_admin'];
+
+export function isAdmin(user: AccessUser) {
+  return user.role === 'admin' || Boolean(user.roles?.some((role) => ADMIN_ROLES.includes(role)));
+}
+
+/**
+ * ¿Puede este usuario ver el módulo? Reproduce las reglas que tenía el menú:
+ * - adminOnly: solo admin/erp_admin.
+ * - rol 'admin': ve todos los demás módulos.
+ * - el resto: necesita alguno de los permisos del módulo. Si la sesión no trae
+ *   lista de permisos (sesiones antiguas), solo se muestra el Dashboard.
+ */
+export function canAccessModule(module: ErpModule, user: AccessUser | null) {
+  if (!user) return false;
+  if (module.access.adminOnly) return isAdmin(user);
+  if (user.role === 'admin') return true;
+  if (!user.permissions) return module.id === 'dashboard';
+  return Boolean(
+    module.access.anyPermission?.some((permission) => user.permissions!.includes(permission)),
+  );
+}
+
+/** ¿Está el módulo activado para la empresa (Configuración → módulos)? */
+export function isModuleEnabled(module: ErpModule, enabledModules: string[]) {
+  return Boolean(module.alwaysEnabled) || enabledModules.includes(module.id);
+}
+
+/** Módulos que se muestran en el menú para este usuario y empresa. */
+export function navigationModules(user: AccessUser | null, enabledModules: string[]) {
+  return MODULES.filter(
+    (module) =>
+      module.status === 'available' &&
+      canAccessModule(module, user) &&
+      isModuleEnabled(module, enabledModules),
+  );
+}
+
+/** ¿La URL actual pertenece a este módulo? (para marcarlo activo en el menú) */
+export function isModuleActive(module: ErpModule, pathname: string) {
+  const matches = (prefix: string) => pathname === prefix || pathname.startsWith(`${prefix}/`);
+  if (module.activePrefixes?.some(matches)) return true;
+  return matches(module.path);
+}

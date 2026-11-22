@@ -1,0 +1,122 @@
+/*
+ * Tokens de diseño — ERP Ecuador
+ *
+ * Fuente única de valores visuales. Los componentes de components/ui usan
+ * SOLO estas variables; nunca colores ni tamaños escritos a mano.
+ *
+ * Convive con las variables históricas de globals.css (--background,
+ * --foreground, --card, --border, --primary…), que se mantienen para no
+ * romper las pantallas actuales. Las variables nuevas se apoyan en ellas,
+ * así el modo oscuro y el color de marca configurable (ThemeProvider)
+ * se aplican automáticamente.
+ *
+ * Breakpoints (no pueden ser variables CSS dentro de @media; usar estos valores):
+ *   --bp-sm 640px · --bp-md 1024px · --bp-lg 1440px
+ */
+
+:root {
+  /* Espaciado: escala de 4px */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Tipografía */
+  --font-body: var(--font-inter), system-ui, sans-serif;
+  --font-display: var(--font-outfit), var(--font-inter), system-ui, sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, monospace;
+  --text-xs: 0.75rem; /* 12px: etiquetas, ayudas */
+  --text-sm: 0.875rem; /* 14px: tablas y formularios (densidad ERP) */
+  --text-md: 1rem; /* 16px: texto base */
+  --text-lg: 1.125rem; /* 18px: títulos de sección */
+  --text-xl: 1.5rem; /* 24px: títulos de página */
+  --text-2xl: 2rem; /* 32px: KPIs */
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-semibold: 600;
+  --weight-bold: 700;
+  --leading-tight: 1.25;
+  --leading-normal: 1.5;
+
+  /* Radios */
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 16px;
+  --radius-full: 999px;
+
+  /* Controles: altura mínima táctil en POS, compacta en back-office */
+  --control-height-sm: 32px;
+  --control-height-md: 40px;
+  --control-height-lg: 52px;
+
+  /* Superficies semánticas (alias de las variables históricas) */
+  --surface-page: var(--background);
+  --surface-raised: var(--card);
+  --surface-sunken: var(--muted);
+  --text-strong: var(--foreground);
+  --text-muted: var(--muted-foreground);
+  --line: var(--border);
+  --line-strong: #cbd5e1;
+
+  /* Estados: fondo suave + texto con contraste AA sobre ese fondo */
+  --success-bg: #e7f6ee;
+  --success-fg: #0f6b3a;
+  --warning-bg: #fff4e0;
+  --warning-fg: #8a4b00;
+  --danger-bg: #fdecec;
+  --danger-fg: #b42318;
+  --info-bg: #e8f1fb;
+  --info-fg: #1d4f91;
+  --neutral-bg: #eef1f5;
+  --neutral-fg: #3f4b5b;
+  --danger-solid: #c62828;
+  --danger-solid-fg: #ffffff;
+
+  /* Foco visible y accesible (teclado) */
+  --focus-ring: 0 0 0 3px color-mix(in srgb, var(--primary) 35%, transparent);
+
+  /* Sombras */
+  --elevation-1: var(--shadow-sm);
+  --elevation-2: var(--shadow-md);
+  --elevation-3: 0 24px 48px -12px rgba(15, 23, 42, 0.28);
+
+  /* Capas */
+  --z-dropdown: 1000;
+  --z-sticky: 1100;
+  --z-overlay: 1200;
+  --z-modal: 1300;
+  --z-toast: 1400;
+
+  /* Movimiento */
+  --duration-fast: 120ms;
+  --duration-base: 180ms;
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-theme='dark'] {
+  --line-strong: #475569;
+  --success-bg: #0f2e20;
+  --success-fg: #6ee7a8;
+  --warning-bg: #3a2a0c;
+  --warning-fg: #fcc96b;
+  --danger-bg: #3b1416;
+  --danger-fg: #fca5a5;
+  --info-bg: #12263f;
+  --info-fg: #93c5fd;
+  --neutral-bg: #1f2a3a;
+  --neutral-fg: #cbd5e1;
+  --danger-solid: #dc2626;
+  --elevation-3: 0 24px 48px -12px rgba(0, 0, 0, 0.6);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --duration-fast: 0ms;
+    --duration-base: 0ms;
+  }
+}
