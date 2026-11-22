@@ -105,6 +105,7 @@ export class TmsRepository {
     const tables:Record<string,string>={carriers:'tms_carriers',vehicles:'tms_vehicles',drivers:'tms_drivers',tariffs:'tms_tariffs'};
     const fields=allowed.filter((field)=>data[field]!==undefined);
     if(!fields.length){const result=await this.db.query(`SELECT * FROM ${tables[kind]} WHERE company_id=$1 AND id=$2`,[companyId,id]);if(!result.rowCount)throw new NotFoundException('Recurso de transporte no encontrado.');return result.rows[0];}
+    if(fields.includes('carrier_id')&&data.carrier_id){const carrier=await this.db.query('SELECT id FROM tms_carriers WHERE company_id=$1 AND id=$2',[companyId,data.carrier_id]);if(!carrier.rowCount)throw new NotFoundException('Transportista no encontrado.');}
     const values=fields.map((field)=>data[field]);
     const setters=fields.map((field,index)=>`${field}=$${index+3}`);
     const result=await this.db.query(`UPDATE ${tables[kind]} SET ${setters.join(',')},updated_at=CURRENT_TIMESTAMP WHERE company_id=$1 AND id=$2 RETURNING *`,[companyId,id,...values]);
@@ -180,7 +181,7 @@ export class TmsRepository {
     const client=await this.db.getPool().connect();
     try{
       await client.query('BEGIN');
-      const trip=await client.query(`SELECT tr.*,v.registration_expiry,v.insurance_expiry,d.license_expiry FROM tms_trips tr
+      const trip=await client.query(`SELECT tr.*,v.plate vehicle_plate,v.registration_expiry,v.insurance_expiry,d.license_expiry FROM tms_trips tr
         JOIN tms_vehicles v ON v.id=tr.vehicle_id JOIN tms_drivers d ON d.id=tr.driver_id WHERE tr.company_id=$1 AND tr.id=$2 AND tr.status='planned' FOR UPDATE OF tr,v,d`,[companyId,id]);
       if(!trip.rowCount)throw new ConflictException('Solo se puede iniciar un viaje planificado.');
       const row=trip.rows[0];
@@ -192,7 +193,7 @@ export class TmsRepository {
       const open=await client.query(`SELECT COUNT(*)::int count FROM tms_trip_stops st JOIN fulfillment_orders f ON f.id=st.fulfillment_order_id
         WHERE st.trip_id=$1 AND f.status NOT IN ('dispatched','partially_dispatched')`,[id]);
       if(Number(open.rows[0].count)>0)throw new ConflictException('Todos los pedidos deben haber salido físicamente por Preparación y despacho antes de iniciar la ruta.');
-      await client.query(`UPDATE tms_trips SET status='in_route',departed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1`,[id]);
+      await client.query(`UPDATE tms_trips SET status='in_route',departed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND company_id=$2`,[id,companyId]);
       await this.event(client,id,null,'departed',userId,{notes:data.notes||null,plate:row.vehicle_plate});
       await client.query('COMMIT');return {success:true,status:'in_route'};
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
@@ -207,7 +208,7 @@ export class TmsRepository {
       const current=await client.query('SELECT id FROM tms_trip_stops WHERE trip_id=$1 ORDER BY sequence_number FOR UPDATE',[id]);
       if(stopIds.length!==current.rowCount||new Set(stopIds).size!==current.rowCount||current.rows.some((stop:any)=>!stopIds.includes(stop.id)))throw new BadRequestException('Incluye todas las paradas una sola vez.');
       await client.query('UPDATE tms_trip_stops SET sequence_number=sequence_number+10000 WHERE trip_id=$1',[id]);
-      for(let index=0;index<stopIds.length;index++)await client.query('UPDATE tms_trip_stops SET sequence_number=$1 WHERE id=$2',[index+1,stopIds[index]]);
+      for(let index=0;index<stopIds.length;index++)await client.query('UPDATE tms_trip_stops SET sequence_number=$1 WHERE id=$2 AND trip_id=$3',[index+1,stopIds[index],id]);
       await client.query('COMMIT');return {success:true};
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
@@ -280,7 +281,7 @@ export class TmsRepository {
       const invoice=Number(data.invoiced_amount||0),estimated=Number(trip.rows[0].estimated_cost);
       const reconciliation=data.invoice_reference&&invoice>0?(Math.abs(invoice-estimated)<=0.01?'matched':'variance'):'pending';
       await client.query(`UPDATE tms_trips SET status='closed',returned_at=CURRENT_TIMESTAMP,actual_cost=$1,invoiced_amount=$2,invoice_reference=$3,
-        reconciliation_status=$4,updated_at=CURRENT_TIMESTAMP WHERE id=$5`,[Number(expenses.rows[0].total),invoice,data.invoice_reference||null,reconciliation,id]);
+        reconciliation_status=$4,updated_at=CURRENT_TIMESTAMP WHERE id=$5 AND company_id=$6`,[Number(expenses.rows[0].total),invoice,data.invoice_reference||null,reconciliation,id,companyId]);
       await this.event(client,id,null,'closed',userId,{actual_cost:Number(expenses.rows[0].total),invoiced_amount:invoice,invoice_reference:data.invoice_reference||null,reconciliation_status:reconciliation});
       await client.query('COMMIT');return {success:true,status:'closed',actual_cost:Number(expenses.rows[0].total),reconciliation_status:reconciliation,variance:invoice-estimated};
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}

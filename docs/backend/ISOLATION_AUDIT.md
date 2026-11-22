@@ -49,6 +49,7 @@ Una fuga se detecta sin importar en qué consulta SQL esté. Límite: solo cubre
 | 6 | `POST /api/inventory/transfer` (`InventoryService.transferStock`) | La bodega **destino** no se validaba por empresa: A podía mover su stock a una bodega de B (inventario y saldo escritos en la bodega ajena) | se exige `warehouses.company_id = empresa` y bodega activa; si no → **404** | A recibe 404; el stock de B y el origen de A no cambian (falla sin la corrección) |
 | 7 | `POST /api/storage/rules` (`StorageRepository.saveRule`) | `product_id` y `preferred_location_id` no se validaban por empresa: A podía crear reglas con productos o ubicaciones de B, y `GET /api/storage/rules` le mostraba su nombre y código | ambos deben ser de la empresa; si no → **404** | A recibe 404 y no se crea la regla (falla sin la corrección) |
 | 8 | `POST /api/dispatch/waves` (`DispatchRepository.createWave`) | `assigned_to` aceptaba un usuario de otra empresa; quedaba en la ola y en los pedidos, y `GET /api/dispatch/waves` mostraba su nombre | debe ser miembro activo de la empresa; si no → **404** | A recibe 404 y no se crea la ola (falla sin la corrección) |
+| 9 | `PATCH /api/tms/{vehicles,drivers,tariffs}/:id` (`TmsRepository.updateResource`) | `carrier_id` no se validaba al editar (sí al crear): A podía asignar un transportista de B, y el contexto de TMS le mostraba su nombre | el transportista debe ser de la empresa; si no → **404** | A recibe 404 y el recurso no cambia (falla sin la corrección) |
 
 Se verificó que las pruebas **fallan sin las correcciones** (3 fallos al revertir logística) y pasan con ellas: **8/8**.
 
@@ -71,7 +72,7 @@ Pruebas: `test/integration/sales.int-spec.ts` (10/10). Se verificó que las de r
 - Acceso por id a clientes, proveedores, productos y ventas de otra empresa: no devuelve datos (prueba automática).
 - Importaciones y facturas internas: corregidas en revisiones anteriores (`docs/FASE_0_analisis_requisitos_ecuador.md` §13–14).
 
-## 5. Pendiente (inventario estático)
+## 5. Revisión del inventario estático (completa)
 
 `docs/backend/isolation-scan-2026-11-22.txt` lista **82 consultas** que leen o modifican tablas con `company_id` sin mencionarlo, en 20 archivos. La mayoría son `UPDATE … WHERE id=$1` dentro de transacciones donde el registro **probablemente** se validó antes, pero muchas funciones del backend están comprimidas en líneas largas y la revisión automática por función no fue fiable. Se revisan **a mano, módulo por módulo**, con su prueba, antes de construir encima:
 
@@ -85,7 +86,7 @@ Decisión D13 (actualizada 2026-11-22): se revisan **en la Etapa 1**, en 4 lotes
 | 1 | Clientes, proveedores, seguridad, usuarios, inventario/FIFO/bodegas, logística (incidencias, expediciones, calidad/costos) | 19 | **Revisado** (§5.1) |
 | 2 | Transferencias + almacenaje | 17 | **Revisado** (§5.2) |
 | 3 | Despacho + recepción | 21 | **Revisado** (§5.3) |
-| 4 | TMS + operaciones | 15 | Pendiente |
+| 4 | TMS + operaciones | 15 | **Revisado** (§5.4) |
 
 ### 5.1 Lote 1 (2026-11-22)
 
@@ -158,7 +159,33 @@ Igual que en transferencias, despacho y recepción anclan cada operación en su 
 
 Pruebas: `dispatch-receiving.int-spec.ts` → 5/5 (31/31 en total): cierre de recepción con lote, capa y saldo en la ubicación real, y transferencia posterior; A no puede ver, modificar ni cerrar una recepción de B; ola con responsable de B → 404; ciclo completo ola → picking → empaque → controles → salida; B no puede operar un pedido de A.
 
-**Pendiente en la base real**: aplicar `20261123_fix_goods_receipt_fifo_sync.sql` con el mismo procedimiento de §7 (respaldo → ensayo en copia → aplicación). Hasta entonces, cerrar recepciones sigue fallando allí.
+**Base real**: `20261123_fix_goods_receipt_fifo_sync.sql` aplicada el 2026-11-22 (ver §7).
+
+### 5.4 Lote 4 (2026-11-22)
+
+TMS y operaciones (devoluciones, conteos) anclan cada operación en su cabecera validada por empresa (`tms_trips`, `returns`, `logistics_inventory_counts`).
+
+| Archivo:línea | Consulta | Resultado |
+|---|---|---|
+| `tms.repository.ts:60`, `:67`, `:68`, `:71` | paradas, incidentes, manifiesto y artículos del viaje | FP (viaje validado) |
+| `tms.repository.ts:142`, `:192` | pedidos ya en un viaje abierto; pedidos no despachados | FP (pedidos validados por empresa) |
+| `tms.repository.ts:195`, `:282` | `UPDATE tms_trips` (salida, cierre) | Refuerzo (`AND company_id`) |
+| `tms.repository.ts` `resequence` (no estaba en el escaneo) | `UPDATE tms_trip_stops` por id | Refuerzo (`AND trip_id`) |
+| `tms.repository.ts` `updateResource` (no estaba en el escaneo) | `carrier_id` del cuerpo | **Fuga #9** (§2) |
+| `operations.repository.ts:66`, `:72` | unidades ya devueltas de una línea | FP (línea validada por empresa) |
+| `operations.repository.ts:147` | líneas de la devolución | FP (devolución validada) |
+| `operations.repository.ts:155`, `:161` | bodega de una ubicación ya validada por empresa | FP |
+| `operations.repository.ts:201`, `:229` | líneas del conteo | FP (conteo validado) |
+
+También se corrigió que el evento de salida de un viaje guardaba `plate: undefined` (la consulta no traía la placa).
+
+Pruebas: `tms-operations.int-spec.ts` → 5/5 (36/36 en total): editar vehículo, conductor o tarifa con un transportista de B → 404; con uno propio sigue funcionando; B no puede editar recursos de A, ni ver u operar una devolución o un conteo de A.
+
+### 5.5 Resultado
+
+Las **82 consultas** del escaneo están revisadas, más las rutas que el escaneo no veía (ids que llegan del cuerpo de la petición). En total, **9 fugas corregidas**, todas con prueba que falla sin la corrección. **36 pruebas de integración** en verde. Criterio de salida de la Etapa 1 (aislamiento) cumplido.
+
+Límite: las pruebas cubren los flujos y tipos de dato sembrados; un endpoint nuevo debe agregar su caso a `company-isolation.int-spec.ts` (listados) o a la prueba de su módulo.
 
 ## 6. Otros hallazgos (no son de aislamiento)
 
@@ -175,3 +202,9 @@ Pruebas: `dispatch-receiving.int-spec.ts` → 5/5 (31/31 en total): cierre de re
 - La base real `importadora` tenía 38 de 45 migraciones. Se aplicaron las 7 pendientes (proveedores enterprise, aprobación, evaluación/riesgo, controles de seguridad de proveedores, núcleo de inventario, cierres y centros de costo, numeración interna de facturas).
 - Procedimiento: respaldo `backups/importadora-premigracion-20261122-131611.dump` → ensayo en una copia restaurada (`importadora_ensayo`, luego eliminada) → aplicación real en una sola transacción con `scripts/init-db.js`.
 - Resultado: 45/45 migraciones, 172 tablas; usuarios, productos, clientes y proveedores sin cambios. El backend arranca sin errores.
+
+## 8. Migración 20261123 en la base real (2026-11-22)
+
+- Respaldo: `backups/importadora-premigracion-20261122-163707.dump` (172 tablas con datos, verificado con `pg_restore --list`). `scripts/backup-db.ps1` falló desde la sesión de Claude Code (PowerShell 5.1 con `docker compose exec`); se ejecutaron los mismos comandos con `docker exec`.
+- Ensayo: restauración en `importadora_restore_ensayo`, migración aplicada y prueba de humo dentro de una transacción deshecha: cierre simulado con producto y bodega reales → capa con ubicación y lote, saldo físico y disponible = 4, movimiento `receipt`/`confirmed`. Copia eliminada.
+- Aplicación real con `scripts/init-db.js`: 46/46 migraciones, 172 tablas; capas FIFO (43) y lotes (4) sin cambios (la migración solo reemplaza la función). El backend arranca contra la base real: 325 rutas, sin errores; ruta protegida sin token → 401.

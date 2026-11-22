@@ -42,7 +42,7 @@ Los módulos se organizan en las 5 familias de la especificación maestra (Plata
 Cada etapa termina con: build y tipos en verde, pruebas de la etapa, verificación en la app y documentación actualizada.
 
 ### Etapa 1 — Fundaciones compartidas
-*Estado (2026-11-22): frontend completo (commits `c64fbf4`, `cbc90f0`); backend con pruebas de integración y primeras correcciones de aislamiento — ver `docs/backend/ISOLATION_AUDIT.md`. La revisión de Ventas se hace antes de la Etapa 2.*
+*Estado (2026-11-22): **completada**. Frontend: commits `c64fbf4`, `cbc90f0`. Backend: aislamiento multiempresa revisado en todo el inventario estático (9 fugas corregidas) con 36 pruebas de integración, y flujos de recepción, transferencias y despacho funcionando de punta a punta — ver `docs/backend/ISOLATION_AUDIT.md` §5.5. Ventas revisada para la Etapa 2.*
 *Base para todo lo demás. Sin ella, cada módulo nuevo repetiría los problemas actuales.*
 
 Frontend
