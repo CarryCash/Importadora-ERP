@@ -1,12 +1,12 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../../components/AuthProvider';
 import Navbar from '../../components/Navbar';
 import QuickStatsBanner from '../../components/dashboard/QuickStatsBanner';
 import UpcomingImportsWidget from '../../components/dashboard/UpcomingImportsWidget';
-import WeeklyFlowChartWidget from '../../components/dashboard/WeeklyFlowChartWidget';
 import RoleBasedQuickActions from '../../components/dashboard/RoleBasedQuickActions';
 import PortAlertsWidget from '../../components/dashboard/PortAlertsWidget';
 import {
@@ -30,6 +30,22 @@ interface DashboardData {
   upcomingImports?: any[];
   weeklyFlow?: any[];
 }
+
+// recharts (~108 KB gzip) solo hace falta para este gráfico: se carga en un
+// chunk aparte, después de la página. ssr:false porque el gráfico mide su
+// contenedor en el navegador. El marcador reserva la misma altura (380px)
+// para que el contenido no salte cuando aparece el gráfico.
+const WeeklyFlowChartWidget = dynamic(() => import('../../components/dashboard/WeeklyFlowChartWidget'), {
+  ssr: false,
+  loading: () => (
+    <div
+      className="card"
+      role="status"
+      aria-label="Cargando gráfico de flujo de caja"
+      style={{ minHeight: 380, borderRadius: 24, border: '1px solid var(--border)', background: 'var(--card)' }}
+    />
+  ),
+});
 
 export default function DashboardPage() {
   const { user, token, isLoading } = useAuth();
