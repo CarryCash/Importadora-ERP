@@ -27,7 +27,7 @@ export default function TmsPage(){
   const [vehicleForm,setVehicleForm]=useState<Row>({carrier_id:'',plate:'',vehicle_type:'camioneta',is_owned:false,capacity_kg:0,capacity_m3:0,capacity_packages:0,registration_expiry:'',insurance_expiry:''});
   const [driverForm,setDriverForm]=useState<Row>({carrier_id:'',full_name:'',identification_number:'',phone:'',license_number:'',license_type:'',license_expiry:''});
   const [tariffForm,setTariffForm]=useState<Row>({carrier_id:'',name:'',zone:'',base_amount:0,per_km:0,per_kg:0,per_m3:0,per_package:0,per_stop:0,minimum_amount:0});
-  const [tripForm,setTripForm]=useState<Row>({carrier_id:'',vehicle_id:'',driver_id:'',tariff_id:'',route_name:'',zone:'',planned_departure:localInput(new Date(Date.now()+3600000).toISOString()),planned_return:'',planned_distance_km:0,planned_duration_minutes:0,estimated_cost:0,notes:''});
+  const [tripForm,setTripForm]=useState<Row>(()=>({carrier_id:'',vehicle_id:'',driver_id:'',tariff_id:'',route_name:'',zone:'',planned_departure:localInput(new Date(Date.now()+3600000).toISOString()),planned_return:'',planned_distance_km:0,planned_duration_minutes:0,estimated_cost:0,notes:''}));
   const [orderIds,setOrderIds]=useState<string[]>([]);const [stopWindows,setStopWindows]=useState<Row>({});const [stopForms,setStopForms]=useState<Row>({});
   const [expenseForm,setExpenseForm]=useState<Row>({expense_type:'fuel',description:'',amount:'',receipt_reference:''});const [incidentForm,setIncidentForm]=useState<Row>({incident_type:'delay',severity:'medium',description:'',claim_reference:'',estimated_loss:0});
   const [closeForm,setCloseForm]=useState<Row>({invoiced_amount:'',invoice_reference:''});

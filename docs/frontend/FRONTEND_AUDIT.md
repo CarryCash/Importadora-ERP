@@ -205,7 +205,7 @@ Endpoints del backend agrupados por controlador: `api/auth`, `api/company`, `api
 
 **Medido** (ver [PERFORMANCE_BASELINE.md](PERFORMANCE_BASELINE.md)): base común ~195 KB gzip; `/products` 343 KB (xlsx), `/dashboard` 303 KB (recharts); framer-motion (49 KB gzip) se descarga en **todas** las rutas, incluido `/login`. ESLint: 341 errores. Web Vitals: pendiente (requiere backend).
 
-Nota de seguridad de dependencias: `xlsx@0.18.5` (la última publicada en npm) tiene vulnerabilidades conocidas al **leer** archivos (prototype pollution y ReDoS). Hoy el código solo **escribe** (`aoa_to_sheet`, `writeFile`), así que la exposición es baja; si en el futuro se importa Excel, habría que cambiar de versión/fuente.
+Nota de seguridad de dependencias: `xlsx@0.18.5` (la última publicada en npm) tiene vulnerabilidades conocidas al **leer** archivos (prototype pollution y ReDoS). **Corrección (2026-11-21):** esta auditoría decía que el código solo escribía Excel; es falso. `/products` **importa** archivos `.xls/.xlsx` subidos por el usuario (`XLSX.read` + `sheet_to_json`), así que esas vulnerabilidades **sí aplican**. El riesgo práctico es que un archivo malicioso subido por un usuario autenticado bloquee la pestaña (ReDoS) o contamine objetos en el navegador. Mitigaciones posibles, a decidir: instalar SheetJS desde su CDN oficial (versión corregida, fuera de npm), o limitar la importación a CSV.
 
 ---
 

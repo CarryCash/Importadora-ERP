@@ -3,7 +3,6 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { AnimatePresence, motion } from 'framer-motion';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 import GlobalSearch from './GlobalSearch';
@@ -304,18 +303,18 @@ export default function SidebarNav() {
           <ChevronDown size={15} className={isUserMenuOpen ? 'rotate-180' : ''} />
         </button>
 
-        <AnimatePresence>
+        {/* Animación de entrada con CSS (.profile-dropdown en globals.css) en lugar de framer-motion,
+            que obligaba a descargar la librería en todas las pantallas. */}
           {isUserMenuOpen && (
             <>
               <button type="button" className="profile-backdrop" aria-label="Cerrar opciones de usuario" onClick={() => setIsUserMenuOpen(false)} />
-              <motion.div initial={{ opacity: 0, y: 8, scale: 0.98 }} animate={{ opacity: 1, y: 0, scale: 1 }} exit={{ opacity: 0, y: 8, scale: 0.98 }} className="profile-dropdown">
+              <div className="profile-dropdown">
                 <Link href="/profile" className="dropdown-item" onClick={() => setIsUserMenuOpen(false)}><User size={16} /><span>Mi perfil</span></Link>
                 {user?.role === 'admin' && <Link href="/settings" className="dropdown-item" onClick={() => setIsUserMenuOpen(false)}><Settings size={16} /><span>Configuración</span></Link>}
                 <button type="button" className="dropdown-item" onClick={() => { setIsUserMenuOpen(false); logout(); }}><LogOut size={16} /><span>Cerrar sesión</span></button>
-              </motion.div>
+              </div>
             </>
           )}
-        </AnimatePresence>
       </div>
     </header>
     </>

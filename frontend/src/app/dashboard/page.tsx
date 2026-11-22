@@ -43,12 +43,6 @@ export default function DashboardPage() {
     }
   }, [token, isLoading, router]);
 
-  useEffect(() => {
-    if (token) {
-      fetchData();
-    }
-  }, [token]);
-
   const fetchData = async () => {
     try {
       const response = await fetch('/api/reports/dashboard', {
@@ -67,6 +61,12 @@ export default function DashboardPage() {
       setError('Error al conectar con el servidor');
     }
   };
+
+  useEffect(() => {
+    if (token) {
+      fetchData();
+    }
+  }, [token]);
 
   if (isLoading || !token) {
     return <div className="loading-screen">Verificando sesión...</div>;
@@ -465,7 +465,7 @@ export default function DashboardPage() {
           justify-content: center;
           align-items: center;
           height: 100vh;
-          font-family: 'Inter', sans-serif;
+          font-family: var(--font-inter), sans-serif;
           background: var(--background);
           color: #064035;
           font-weight: 600;

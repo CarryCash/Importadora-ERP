@@ -228,13 +228,20 @@ export default function SalesPage() {
   const taxAmount = cart.reduce((sum, item) => sum + Math.round(item.quantity * item.unit_price * (1 - item.discount / 100) * (1 - globalDiscount / 100) * item.tax_rate), 0) / 100;
   const totalWithTax = totalAmount + taxAmount;
   const nonCashTotal = payments.filter(payment => payment.method !== 'cash').reduce((sum, payment) => sum + Math.max(0, Number(payment.amount) || 0), 0);
-  let cashBalance = Math.max(0, totalWithTax - nonCashTotal);
-  const recordedPayments = payments.map(payment => {
-    const enteredAmount = Math.max(0, Number(payment.amount) || 0);
-    const amount = payment.method === 'cash' ? Math.min(enteredAmount, cashBalance) : enteredAmount;
-    if (payment.method === 'cash') cashBalance = Math.max(0, cashBalance - amount);
-    return { ...payment, amount };
-  });
+  // El efectivo se registra solo hasta cubrir el saldo; el exceso es vuelto.
+  // Se acumula el saldo restante en el reduce en lugar de reasignar una
+  // variable externa, para que el cálculo del render sea puro.
+  const { list: recordedPayments } = payments.reduce(
+    (acc, payment) => {
+      const enteredAmount = Math.max(0, Number(payment.amount) || 0);
+      const amount = payment.method === 'cash' ? Math.min(enteredAmount, acc.cashBalance) : enteredAmount;
+      return {
+        cashBalance: payment.method === 'cash' ? Math.max(0, acc.cashBalance - amount) : acc.cashBalance,
+        list: [...acc.list, { ...payment, amount }],
+      };
+    },
+    { cashBalance: Math.max(0, totalWithTax - nonCashTotal), list: [] as Array<Omit<PaymentEntry, 'amount'> & { amount: number }> },
+  );
   const totalPaid = recordedPayments.reduce((sum, payment) => sum + payment.amount, 0);
   const cashChange = payments.reduce((sum, payment, index) => sum + (payment.method === 'cash' ? Math.max(0, (Number(payment.amount) || 0) - recordedPayments[index].amount) : 0), 0);
 

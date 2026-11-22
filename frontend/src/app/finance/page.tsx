@@ -343,7 +343,7 @@ export default function FinancePage() {
       )}
 
       <style jsx>{`
-        .finance-layout { min-height: 100vh; background: var(--background); font-family: 'Inter', sans-serif; }
+        .finance-layout { min-height: 100vh; background: var(--background); font-family: var(--font-inter), sans-serif; }
         .finance-main { max-width: 1400px; margin: 0 auto; padding: 32px 40px; }
         
         .page-header { display: flex; justify-content: space-between; align-items: flex-end; margin-bottom: 32px; }

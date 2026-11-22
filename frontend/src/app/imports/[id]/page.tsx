@@ -34,12 +34,6 @@ export default function ImportDetailPage() {
     }
   }, [token, isLoading, router]);
 
-  useEffect(() => {
-    if (token && id) {
-      fetchImportDetail();
-    }
-  }, [token, id]);
-
   const fetchImportDetail = async () => {
     try {
       const response = await fetch(`/api/imports/${id}`, {
@@ -53,6 +47,12 @@ export default function ImportDetailPage() {
       setLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (token && id) {
+      fetchImportDetail();
+    }
+  }, [token, id]);
 
   const handleStatusUpdate = async (newStatus: string) => {
     try {

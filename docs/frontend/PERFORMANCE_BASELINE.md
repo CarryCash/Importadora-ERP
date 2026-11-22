@@ -92,7 +92,7 @@ Archivos con más problemas: `Supplier360.tsx` (46), `customers/page.tsx` (26), 
 | Paquete | Severidad | Problema | Solución |
 |---|---|---|---|
 | `next@16.4.3` | moderada (×5+) | Fugas de caché/información y otros avisos, versiones ≤ 16.4.4 | **16.4.5** (parche dentro del rango `^16.2.4` actual) |
-| `xlsx@0.18.5` | alta (×2) | Prototype pollution y ReDoS al **leer** archivos | No hay versión corregida en npm; hoy solo se **escriben** Excel, exposición baja |
+| `xlsx@0.18.5` | alta (×2) | Prototype pollution y ReDoS al **leer** archivos | No hay versión corregida en npm. **Aplica**: `/products` lee Excel subidos por el usuario (corregido; antes se indicó por error que solo se escribían) |
 | `multer` (backend) | alta | DoS | Fuera de alcance (backend) |
 
 **Actualización aplicada (2026-11-21, aprobada):** `next` pasó de 16.4.3 a **16.4.6** (`package.json`: `^16.2.4` → `^16.4.6`; el lockfile solo cambia `next` y sus binarios `@next/*`). Tras la actualización:
@@ -122,3 +122,23 @@ Los nombres de chunk cambian en cada build; identificar el contenido buscando ca
 
 - Web Vitals (LCP, INP, CLS) con backend en marcha y Lighthouse.
 - Análisis interactivo con `pnpm next analyze` (incluido en Next ≥ 16.1, sin dependencias extra).
+
+---
+
+## 8. Tras las correcciones rápidas (2026-11-21)
+
+Mismo método que la §1, con Next 16.4.6.
+
+| Ruta | Antes (KB gzip) | Después (KB gzip) | Cambio | Motivo |
+|---|---|---|---|---|
+| `/login` | 195 | **156** | −20 % | framer-motion fuera del menú: ya no entra en la base común |
+| `/profile` | ~194 | **154** | −21 % | idem |
+| `/products` | 343 | **162** | −53 % | xlsx con `import()` + base más ligera |
+| `/dashboard` | 303 | **264** | −13 % | base más ligera (recharts sigue en carga inicial) |
+| `/inventory` | 217 | **177** | −18 % | base más ligera |
+| `/customers` | 209 | **170** | −19 % | idem |
+| `/sales` | 204 | **164** | −20 % | idem |
+
+- Fuentes: Inter y Outfit se sirven desde `/_next/static/media` con `<link rel="preload">`; desaparece el `@import` a Google Fonts que bloqueaba el render.
+- ESLint: 341 → **333 errores**. Se eliminaron los 12 errores de corrección de render (`static-components`, `purity`, `immutability`) y un `any`. Al moverse los efectos, ESLint pasó a detectar 5 casos más de `set-state-in-effect` que el error anterior ocultaba (mismo patrón de carga de datos que los 47 existentes; se resuelven con el hook de datos de la Fase 2).
+- Sigue pendiente: recharts en `/dashboard` (candidato a `next/dynamic`), y Web Vitals con backend.

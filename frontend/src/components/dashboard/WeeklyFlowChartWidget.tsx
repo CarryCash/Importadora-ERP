@@ -21,35 +21,44 @@ interface Props {
   data: FlowData[];
 }
 
-export default function WeeklyFlowChartWidget({ data }: Props) {
-  const formatCurrency = (value: number) => {
-    return new Intl.NumberFormat('es-EC', {
-      style: 'currency',
-      currency: 'USD',
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(value);
-  };
+// Se crea una sola vez por módulo: Intl.NumberFormat es costoso de construir.
+const currencyFormatter = new Intl.NumberFormat('es-EC', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
 
-  const CustomTooltip = ({ active, payload, label }: any) => {
-    if (active && payload && payload.length) {
-      return (
-        <div className="custom-tooltip">
-          <p className="tooltip-label">{label}</p>
-          <div className="tooltip-item income">
-            <span>Ingresos:</span>
-            <strong>{formatCurrency(payload[0].value)}</strong>
-          </div>
-          <div className="tooltip-item expense">
-            <span>Gastos:</span>
-            <strong>{formatCurrency(payload[1].value)}</strong>
-          </div>
+const formatCurrency = (value: number) => currencyFormatter.format(value);
+
+interface TooltipProps {
+  active?: boolean;
+  payload?: { value: number }[];
+  label?: string;
+}
+
+// Definido fuera de WeeklyFlowChartWidget: si se declara dentro, React lo ve
+// como un componente nuevo en cada render y desmonta/remonta el tooltip.
+function CustomTooltip({ active, payload, label }: TooltipProps) {
+  if (active && payload && payload.length) {
+    return (
+      <div className="custom-tooltip">
+        <p className="tooltip-label">{label}</p>
+        <div className="tooltip-item income">
+          <span>Ingresos:</span>
+          <strong>{formatCurrency(payload[0].value)}</strong>
         </div>
-      );
-    }
-    return null;
-  };
+        <div className="tooltip-item expense">
+          <span>Gastos:</span>
+          <strong>{formatCurrency(payload[1].value)}</strong>
+        </div>
+      </div>
+    );
+  }
+  return null;
+}
 
+export default function WeeklyFlowChartWidget({ data }: Props) {
   return (
     <div className="card chart-widget-container">
       <div className="widget-header">

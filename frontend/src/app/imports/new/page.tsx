@@ -74,13 +74,6 @@ export default function NewShipmentPage() {
     }
   }, [token, isLoading, router]);
 
-  useEffect(() => {
-    if (token) {
-      fetchSuppliers();
-      fetchProducts();
-    }
-  }, [token]);
-
   const fetchSuppliers = async () => {
     try {
       const response = await fetch('/api/suppliers', {
@@ -100,6 +93,13 @@ export default function NewShipmentPage() {
       setProducts(data);
     } catch (err) { console.error(err); }
   };
+
+  useEffect(() => {
+    if (token) {
+      fetchSuppliers();
+      fetchProducts();
+    }
+  }, [token]);
 
   const addItem = () => {
     setItems([...items, { product_id: '', batch_number: '', quantity: 0, manufacturing_date: '', expiration_date: '', warehouse_location: 'Central' }]);

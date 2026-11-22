@@ -46,12 +46,6 @@ export default function ImportsPage() {
       }
    }, [token, isLoading, router]);
 
-   useEffect(() => {
-      if (token) {
-         fetchShipments();
-      }
-   }, [token]);
-
    const fetchShipments = async () => {
       try {
          const response = await fetch('/api/imports', {
@@ -67,6 +61,12 @@ export default function ImportsPage() {
          setLoading(false);
       }
    };
+
+   useEffect(() => {
+      if (token) {
+         fetchShipments();
+      }
+   }, [token]);
 
    const getStatusStyle = (status: string) => {
          switch (status) {
