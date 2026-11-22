@@ -24,6 +24,7 @@ import { DispatchModule } from './dispatch/dispatch.module';
 import { TransfersModule } from './transfers/transfers.module';
 import { TmsModule } from './tms/tms.module';
 import { SecurityModule } from './security/security.module';
+import { PosModule } from './pos/pos.module';
 
 @Module({
   imports: [
@@ -45,7 +46,8 @@ import { SecurityModule } from './security/security.module';
     DispatchModule,
     TransfersModule,
     TmsModule,
-    SecurityModule
+    SecurityModule,
+    PosModule
   ],
   controllers: [AppController],
   providers: [

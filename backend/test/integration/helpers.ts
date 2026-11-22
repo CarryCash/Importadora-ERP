@@ -145,6 +145,48 @@ export async function setupTwoCompanies(app: INestApplication, pool: Pool) {
   };
 }
 
+/**
+ * Usuario adicional de una empresa con un único rol (por ejemplo 'cajero'),
+ * asignado a la sucursal de la empresa. Devuelve su id y su token.
+ */
+export async function createUserWithRole(
+  app: INestApplication,
+  pool: Pool,
+  company: Pick<TestCompany, 'companyId' | 'branchId'>,
+  role: string,
+) {
+  const suffix = randomUUID().slice(0, 8);
+  const username = `${role}_${suffix}`;
+  const password = `Prueba-${randomUUID()}`;
+  const client = await pool.connect();
+  let userId: string;
+  try {
+    await client.query('BEGIN');
+    const user = await client.query(
+      `INSERT INTO users (username, password_hash, email, full_name, role, is_active)
+       VALUES ($1, $2, $3, $4, $5, true) RETURNING id`,
+      [username, await bcrypt.hash(password, 4), `${username}@test.local`, `Usuario ${role} ${suffix}`, role],
+    );
+    userId = user.rows[0].id as string;
+    await client.query(
+      `INSERT INTO company_memberships (company_id, user_id, role, is_default, is_active) VALUES ($1, $2, $3, true, true)`,
+      [company.companyId, userId, role],
+    );
+    await client.query(`INSERT INTO branch_memberships (branch_id, user_id) VALUES ($1, $2)`, [company.branchId, userId]);
+    await client.query(
+      `INSERT INTO company_user_roles (company_id, user_id, role_key, is_primary) VALUES ($1, $2, $3, true)`,
+      [company.companyId, userId, role],
+    );
+    await client.query('COMMIT');
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+  return { userId, token: await login(app, username, password) };
+}
+
 export function api(app: INestApplication, token: string) {
   const server = app.getHttpServer();
   return {

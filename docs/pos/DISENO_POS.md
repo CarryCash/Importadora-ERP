@@ -76,7 +76,8 @@
 | `pos.session` | Abrir y cerrar su propia sesión | igual |
 | `pos.cash_movement` | Ingresos y egresos de efectivo | igual |
 | `pos.void` | Anular una venta de la sesión abierta | `admin`, `erp_admin`, `jefe_ventas` |
-| `pos.supervise` | Ver todas las sesiones, reportes y forzar el cierre de una sesión abandonada | `admin`, `erp_admin`, `jefe_ventas`, `gerente_general`, `contador`, `auditor` (solo lectura para los dos últimos) |
+| `pos.reports` | Ver todas las sesiones y sus reportes X/Z | `admin`, `erp_admin`, `jefe_ventas`, `gerente_general`, `contador`, `auditor` |
+| `pos.supervise` | Forzar el cierre de una sesión abandonada | `admin`, `erp_admin`, `jefe_ventas`, `gerente_general` |
 | `pos.terminals` | Crear y editar cajas | `admin`, `erp_admin` |
 
 **Decisión B — ¿rol `cajero` nuevo?** Recomendado: **sí**, un rol `cajero` con solo `pos.access`, `pos.session` y `pos.cash_movement`, para no dar al cajero los permisos del rol `sales` (cotizaciones, listados, clientes).
@@ -99,7 +100,7 @@ El carrito de `/sales` sigue funcionando sin cambios (salvo el nuevo formato de 
 | # | Entrega | Verificación |
 |---|---|---|
 | 2.1 | Numeración D16 (migración + `createTransaction`) — **hecha** (§8) | ventas concurrentes sin números repetidos; dos empresas con su propia serie |
-| 2.2 | Cajas, sesiones, movimientos, permisos y auditoría (backend) | una sesión por caja y por cajero; sesión cerrada inmutable; aislamiento entre empresas |
+| 2.2 | Cajas, sesiones, movimientos, permisos y auditoría (backend) — **hecha** (§8) | una sesión por caja y por cajero; sesión cerrada inmutable; aislamiento entre empresas |
 | 2.3 | Venta POS, vuelto, idempotencia, anulación, reportes X/Z | apertura → ventas mixtas → anulación → cierre con diferencia; Z = suma por forma de pago; reintento con la misma clave no duplica |
 | 2.4 | Pantalla `/pos` | flujo completo en el navegador (escritorio y tableta), impresión del ticket |
 | 2.5 | Migración en la base real (respaldo → ensayo → aplicación) | backend arranca; venta de prueba en una caja real |
@@ -115,4 +116,27 @@ SRI y factura electrónica (Etapa 8), tesorería y depósitos bancarios (Etapa 4
 - `SalesRepository.createTransaction`: número `VTA-{SUCURSAL}-{AAAA}-{000001}` con `INSERT … ON CONFLICT DO UPDATE … RETURNING`; se quitan el `COUNT(*)` global y el candado por año compartido entre empresas. El año y, si no llega `sale_date`, la fecha de la venta salen de la fecha de negocio de la empresa (`companies.timezone`).
 - El carrito de `/sales` no cambia: sigue enviando su fecha y recibe el número nuevo.
 - Pruebas `sale-numbering.int-spec.ts` (4/4, 40/40 en total): 8 ventas simultáneas → 8 números distintos y consecutivos sin errores; las ventas de A no mueven la serie de B; fecha de negocio en America/Guayaquil; unicidad por empresa en la base de datos.
-- **Base real**: pendiente. El código nuevo necesita la tabla `sale_number_sequences`; hasta aplicar la migración, crear ventas contra la base real falla.
+- **Base real**: migración aplicada el 2026-11-22. Respaldo `backups/importadora-premigracion-20261122-170011.dump` (172 tablas con datos) → ensayo en `importadora_restore_ensayo` (contador 1 → 2, columna de 40, restricción por empresa; transacción deshecha; copia eliminada) → aplicación con `scripts/init-db.js`: 47/47 migraciones, 173 tablas, usuarios (2), productos (16) y ventas (0) sin cambios. El backend arranca contra la base real (325 rutas, sin errores; `GET /api/sales` sin token → 401).
+
+### 2.2 Cajas, sesiones y movimientos (2026-11-22)
+
+- Migración `20261125_pos_cash_sessions.sql`: `pos_terminals`, `cash_sessions`, `cash_movements`; `sales.cash_session_id` y `sales.pos_terminal_id`; `sale_payments.tendered_amount`. Índices únicos parciales (una sesión abierta por caja y por cajero) y trigger `pos_guard_closed_session` (sesión cerrada inmutable; movimientos que no se editan ni borran; no se asignan ventas a una sesión cerrada), que protege también contra SQL directo. Permisos `pos.*`, rol `cajero` y una caja `CAJA-01` (punto de emisión 001) por sucursal activa.
+- Ajuste al diseño: `pos.reports` (ver todas las sesiones y reportes) queda separado de `pos.supervise` (forzar cierre), para que `contador` y `auditor` lean sin poder cerrar.
+- Módulo `backend/src/pos`, rutas `/api/pos`:
+
+| Ruta | Permiso | Qué hace |
+|---|---|---|
+| `GET /terminals` | `pos.access` | Cajas de la sucursal (todas para administradores) con su sesión abierta |
+| `POST /terminals`, `PATCH /terminals/:id` | `pos.terminals` | Crear y editar cajas; no se desactiva una caja con sesión abierta |
+| `GET /sessions/current` | `pos.access` | Sesión abierta del cajero con su reporte X, o `null` |
+| `POST /sessions` | `pos.session` | Abrir sesión con fondo inicial |
+| `POST /sessions/:id/movements` | `pos.cash_movement` | Ingreso/egreso en la propia sesión; el egreso no supera el efectivo esperado |
+| `GET /sessions/:id/report` | `pos.access` | Reporte X o Z de la propia sesión (de cualquiera con `pos.reports`) |
+| `POST /sessions/:id/close` | `pos.session` | Cierre con total o conteo por denominación; exige motivo si hay diferencia; asigna Z |
+| `POST /sessions/:id/force-close` | `pos.supervise` | Cierre de una sesión ajena, con motivo obligatorio |
+| `GET /sessions` | `pos.reports` | Listado de sesiones |
+
+- Auditoría explícita en `audit_logs` (`pos.open`, `pos.cash_in`, `pos.cash_out`, `pos.close`, `pos.force_close`) con fondo, importes, esperado, contado, diferencia y Z, además del registro automático de cada petición.
+- Pruebas `pos-sessions.int-spec.ts` (12/12, 52/52 en total, repetibles): cajas y sus duplicados; el cajero no crea cajas; una sesión por caja y por cajero; validación del fondo; ingresos/egresos; X = fondo + efectivo de ventas no anuladas + ingresos − egresos; un cajero no ve la sesión de otro; cierre con diferencia y motivo; inmutabilidad por API y por SQL; conteo por denominación y Z correlativa; cierre forzado por supervisor; aislamiento entre empresas.
+- Hallazgo: `audit_logs.action` es `VARCHAR(16)`; las acciones del POS usan nombres cortos.
+- **Base real**: pendiente (se aplica junto con la 2.3, o antes si se pide).
