@@ -15,11 +15,11 @@ Cada decisión indica estado: **propuesta** (pendiente de aprobación), **aproba
 | D9 | Dos aplicaciones en el mismo sistema: grupos de rutas `(erp)` y `(pos)` con layouts propios y núcleo compartido | **implementada** (Etapa 1): `/pos` es un marcador hasta la Etapa 2 |
 | D10 | Registro de módulos único (familia, rutas, permiso, icono, estado) que genera menú, Setup y activación por empresa | **implementada** para el menú (Etapa 1): `modules/registry.ts`; Setup y activación en la Etapa 3 |
 | D11 | Alcance ampliado a backend y base de datos | **aprobada** por el propietario (2026-11-22) |
-| D12 | El POS se apoya en **sesiones de caja** (apertura, movimientos, cierre, arqueo) en backend; cada venta del POS queda ligada a sesión, punto de venta y sucursal | propuesta (Etapa 2) |
+| D12 | El POS se apoya en **sesiones de caja** (apertura, movimientos, cierre, arqueo) en backend; cada venta del POS queda ligada a sesión, punto de venta y sucursal | **aprobada** (2026-11-22): cajas, sesiones, movimientos, rol `cajero`, sin anulación tras el cierre, sin crédito en el POS — `docs/pos/DISENO_POS.md` §3–4 |
 | D13 | Aislamiento multiempresa (P0) antes de construir módulos nuevos sobre el backend | **completada** (2026-11-22): las 82 consultas del escaneo revisadas en la Etapa 1, en 4 lotes con pruebas; 9 fugas corregidas, 36 pruebas de integración en `importadora_test` (`docs/backend/ISOLATION_AUDIT.md` §5) |
 | D14 | SRI y motor tributario al final; mientras tanto, el modelo de datos reserva sus campos y el registro de módulos lo muestra como planificado | **aprobada** (especificación maestra y pedido del propietario) |
 | D15 | Reglas legales como parámetros versionados (fuente, vigencia, revisión), nunca constantes en código; el IVA fijo actual se migra cuando exista el registro de parámetros | propuesta |
-| D16 | Numeración de ventas con contador transaccional por empresa, sucursal y año (como `invoice_internal_sequences`) y `UNIQUE (company_id, sale_number)` | propuesta (Etapa 2, POS) |
+| D16 | Numeración de ventas con contador transaccional por empresa, sucursal y año (como `invoice_internal_sequences`) y `UNIQUE (company_id, sale_number)` | **aprobada** (2026-11-22): serie por empresa, sucursal y año — `docs/pos/DISENO_POS.md` §2 |
 | D17 | Cierre de recepción → FIFO: capas y saldos en la bodega, ubicación y lote reales del inventario recibido; las recepciones de transferencias no crean capas ni saldos | **aprobada** (propietario, 2026-11-22); validar con contador en la Etapa 5 |
 
 ## D9 — Back-office y POS en el mismo sistema

@@ -19,15 +19,32 @@ export class SalesRepository {
     private readonly invoices: InvoicesRepository
   ) {}
 
-  // ─── Generar número de venta automático VTA-YYYY-NNNN ─────────────────────
-  private async generateSaleNumber(client: any): Promise<string> {
-    const year = new Date().getFullYear();
+  // ─── Número de venta VTA-{SUCURSAL}-{AAAA}-{000001} (D16) ──────────────────
+  // Contador por empresa, sucursal y año, bloqueado y actualizado dentro de la
+  // transacción de la venta: dos cajas simultáneas reciben números distintos y
+  // cada empresa tiene su propia serie.
+  private async generateSaleNumber(client: any, companyId: string, branchId: string, branchCode: string, businessDate: string): Promise<string> {
+    const year = Number(businessDate.slice(0, 4));
     const res = await client.query(
-      `SELECT COUNT(*) as total FROM sales WHERE EXTRACT(YEAR FROM sale_date) = $1`,
-      [year],
+      `INSERT INTO sale_number_sequences(company_id, branch_id, document_year, last_sequence)
+       VALUES ($1, $2, $3, 1)
+       ON CONFLICT (company_id, branch_id, document_year)
+       DO UPDATE SET last_sequence = sale_number_sequences.last_sequence + 1, updated_at = NOW()
+       RETURNING last_sequence`,
+      [companyId, branchId, year],
     );
-    const seq = (parseInt(res.rows[0].total, 10) + 1).toString().padStart(4, '0');
-    return `VTA-${year}-${seq}`;
+    const sequence = String(res.rows[0].last_sequence).padStart(6, '0');
+    const safeBranchCode = String(branchCode).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'SUC';
+    return `VTA-${safeBranchCode}-${year}-${sequence}`;
+  }
+
+  /** Fecha de negocio (AAAA-MM-DD) en la zona horaria de la empresa, no la del navegador ni la del servidor. */
+  private async businessDate(client: any, companyId: string): Promise<string> {
+    const res = await client.query(
+      `SELECT to_char((NOW() AT TIME ZONE COALESCE(timezone, 'America/Guayaquil'))::date, 'YYYY-MM-DD') AS today FROM companies WHERE id = $1`,
+      [companyId],
+    );
+    return res.rows[0].today;
   }
 
   // ─── Listar todas las ventas ───────────────────────────────────────────────
@@ -138,8 +155,10 @@ export class SalesRepository {
         throw new BadRequestException('El descuento general debe estar entre 0 y 100%.');
       }
 
-      await client.query('SELECT pg_advisory_xact_lock(hashtext($1))',[`sale-number-${new Date().getFullYear()}`]);
-      const saleNumber = await this.generateSaleNumber(client);
+      const today = await this.businessDate(client, company_id);
+      const saleNumber = await this.generateSaleNumber(client, company_id, branch.rows[0].id, branch.rows[0].code, today);
+      // El carrito de /sales envía la fecha; si no llega, se usa la fecha de negocio de la empresa.
+      const saleDate: string = sale_date || today;
       let subtotal = 0;
 
       // 1. Cabecera provisional (total se actualiza al final)
@@ -152,7 +171,7 @@ export class SalesRepository {
          VALUES ($1, $2, $3, $4, 'completed', $5, $6, 'pending', 0, $7, 0, 0, $8, $9, $10, $11)
          RETURNING *`,
         [
-          saleNumber, customer_id, user_id, sale_date,
+          saleNumber, customer_id, user_id, saleDate,
           company_id,branch.rows[0].id,discount, notes, pos_terminal, cashier_id, price_list_id
         ],
       );
@@ -338,7 +357,7 @@ export class SalesRepository {
         company_id,
         branch.rows[0].id,
         branch.rows[0].code,
-        sale_date,
+        saleDate,
       );
       await this.invoices.createInvoice(client, {
         sale_id: saleId,

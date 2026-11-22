@@ -1,0 +1,118 @@
+# Etapa 2 — Diseño del POS (para aprobación)
+
+> 2026-11-22 · Decisiones D12 (sesiones de caja) y D16 (numeración de ventas).
+> Estado: **aprobada** por el propietario el 2026-11-22, con las cuatro recomendaciones:
+> A) serie por sucursal · B) rol `cajero` nuevo · C) no se anula una venta de una sesión cerrada (se usa Devoluciones) · D) sin crédito en el POS.
+
+## 1. Punto de partida (verificado en el código y en la base real)
+
+| Tema | Estado actual |
+|---|---|
+| Venta | `SalesRepository.createTransaction`: valida cliente, lista de precios y unidades; descuenta stock por FEFO en las bodegas físicas de la sucursal; registra pagos y crea la factura interna (`INT-MATRIZ-2026-00000001`, sin SRI). La usa el carrito de `/sales`. |
+| Número de venta | `VTA-AAAA-NNNN` con `COUNT(*)` de **todas** las empresas del año y `UNIQUE (sale_number)` global (D16). Un candado por año evita la colisión, pero serializa las ventas de todas las empresas y comparte la numeración. |
+| Caja | No existe. `sales` ya tiene `pos_terminal` (texto libre) y `cashier_id`, sin uso real. |
+| Pagos | `sale_payments` con `cash`, `card`, `transfer`, `mobile_payment`. No se guarda el efectivo entregado ni el vuelto. El pago no puede superar el total. |
+| Fecha | `sale_date` llega del navegador. La empresa tiene `timezone = America/Guayaquil`. |
+| Permisos | `permission_catalog` + `role_permissions` por empresa y rol; `sales.read/create/payments/cancel`. No hay rol de cajero; existe el rol `sales`. |
+| Auditoría | `audit_logs` (actor, acción, recurso, cambios). |
+| Datos reales | 0 ventas, 1 sucursal (`MATRIZ`), 1 empresa: cambiar la numeración no tiene riesgo de migración. |
+| Frontend | `/pos` es un marcador a pantalla completa (Etapa 1). `/sales` tiene el carrito actual (2.053 líneas). |
+
+**Hallazgo a decidir aparte (D15):** los 16 productos tienen `iva_rate = 13` y la columna tiene `DEFAULT 13`. La tarifa general del IVA en Ecuador es **15 %** desde abril de 2024. El POS mostrará el IVA del producto tal como esté; conviene corregir los productos antes de vender en serio.
+
+## 2. Numeración de ventas (D16)
+
+**Propuesta**: contador transaccional por empresa, sucursal y año, igual que la factura interna.
+
+- Tabla `sale_number_sequences(company_id, branch_id, document_year, last_sequence)` con `INSERT … ON CONFLICT DO UPDATE … RETURNING` dentro de la transacción de la venta. Sin `COUNT(*)` ni candado global: dos cajas no chocan y cada empresa tiene su propia serie.
+- Formato `VTA-{SUCURSAL}-{AAAA}-{000001}` → `VTA-MATRIZ-2026-000001`.
+- `UNIQUE (company_id, sale_number)` reemplaza a `UNIQUE (sale_number)`.
+- El año sale de la **fecha de negocio del servidor** en la zona horaria de la empresa, no del navegador.
+- Aplica a las dos entradas de venta (carrito de `/sales` y POS), porque comparten `createTransaction`.
+
+**Decisión A — ¿una serie por sucursal o por caja?**
+- **Por sucursal (recomendado)**: simple; la caja queda registrada en la venta. La numeración tributaria del SRI (establecimiento–punto de emisión, `001-001-000000123`) es otro número que llegará en la Etapa 8, y para eso cada caja reserva desde ya su código de punto de emisión.
+- Por caja: imita al SRI desde ahora, pero duplica lo que hará la factura electrónica.
+
+## 3. Cajas y sesiones (D12)
+
+### Modelo de datos (migración nueva)
+
+| Tabla | Para qué | Campos clave |
+|---|---|---|
+| `pos_terminals` | Cada caja física de una sucursal | `company_id`, `branch_id`, `code` (`CAJA-01`), `name`, `emission_point` (reservado SRI, `001`), `is_active` |
+| `cash_sessions` | Un turno de un cajero en una caja | `terminal_id`, `cashier_id`, `status` (`open`/`closed`), `opened_at`, `opening_float`, `closed_at`, `closed_by`, `expected_cash`, `counted_cash`, `difference`, `count_detail` (billetes y monedas), `closing_notes`, `z_number` |
+| `cash_movements` | Ingresos y egresos manuales de efectivo | `session_id`, `type` (`cash_in`/`cash_out`), `amount`, `reason`, `created_by` |
+| `sales` | Enlace con la caja | `cash_session_id`, `pos_terminal_id` (se conservan `pos_terminal` y `cashier_id`) |
+| `sale_payments` | Vuelto | `tendered_amount` (efectivo entregado); vuelto = entregado − aplicado |
+
+**Reglas (en base de datos y en backend):**
+1. Una sola sesión abierta por caja y una sola por cajero (índices únicos parciales).
+2. No se vende en el POS sin sesión abierta del propio cajero en esa caja.
+3. Una sesión cerrada es **inmutable**: ventas, pagos y movimientos ya no cambian. Las correcciones posteriores van por devoluciones o ajustes auditados.
+4. **Efectivo esperado** = fondo inicial + pagos en efectivo de las ventas de la sesión − ventas anuladas en la sesión + ingresos − egresos.
+5. Al cerrar se registra lo contado (por denominación de USD) y la diferencia; la Z recibe un número correlativo por caja.
+6. Todo lo sensible queda en `audit_logs`: apertura, cierre, ingresos/egresos, anulaciones, cierre forzado.
+
+### Reportes
+- **X** (en cualquier momento, no cierra): ventas, anulaciones, totales por forma de pago, ingresos/egresos, efectivo esperado.
+- **Z** (al cerrar, numerado, imprimible): lo mismo más contado, diferencia y responsable. Prueba de aceptación: la Z coincide con la suma de ventas por forma de pago.
+
+### Venta desde el POS
+- Endpoint propio `POST /api/pos/sales` que reutiliza `createTransaction` y además: exige sesión abierta, toma sucursal y caja de la sesión, usa la fecha del servidor, registra el vuelto y exige **pago completo**.
+- **Idempotencia** (`Idempotency-Key`, ya existe en logística): un doble clic o un reintento por mala red no crea dos ventas.
+- Consumidor final por defecto (sin cliente); se puede elegir un cliente.
+- Ticket interno imprimible (80 mm) desde el navegador, con el número de venta y la factura interna (no es comprobante SRI).
+
+### Anulación
+- Dentro de la sesión abierta: con permiso `pos.void` (supervisor) y motivo; revierte stock (lógica actual) y la venta deja de contar en el efectivo esperado.
+- **Decisión C — después del cierre**: **bloquear** la anulación de una venta de una sesión cerrada (recomendado) y usar Devoluciones, que ya existe. Hoy `cancel` no lo impide.
+
+## 4. Permisos
+
+| Permiso | Para | Roles por defecto |
+|---|---|---|
+| `pos.access` | Entrar al POS y vender | `sales`, `admin`, `erp_admin`, `jefe_ventas` |
+| `pos.session` | Abrir y cerrar su propia sesión | igual |
+| `pos.cash_movement` | Ingresos y egresos de efectivo | igual |
+| `pos.void` | Anular una venta de la sesión abierta | `admin`, `erp_admin`, `jefe_ventas` |
+| `pos.supervise` | Ver todas las sesiones, reportes y forzar el cierre de una sesión abandonada | `admin`, `erp_admin`, `jefe_ventas`, `gerente_general`, `contador`, `auditor` (solo lectura para los dos últimos) |
+| `pos.terminals` | Crear y editar cajas | `admin`, `erp_admin` |
+
+**Decisión B — ¿rol `cajero` nuevo?** Recomendado: **sí**, un rol `cajero` con solo `pos.access`, `pos.session` y `pos.cash_movement`, para no dar al cajero los permisos del rol `sales` (cotizaciones, listados, clientes).
+
+## 5. Pantalla `/pos` (pantalla completa)
+
+1. **Apertura**: elegir caja (si hay más de una) y fondo inicial.
+2. **Venta**: buscador siempre enfocado (código de barras, SKU o nombre), carrito con cantidades y unidades, cliente (consumidor final por defecto), totales con IVA.
+3. **Cobro**: pagos mixtos, cálculo de vuelto, confirmación; atajos de teclado (F2 buscar, F9 cobrar, Esc cancelar).
+4. **Ticket**: impresión con CSS de 80 mm.
+5. **Caja**: ingreso/egreso, reporte X, cierre con conteo por denominación y Z imprimible.
+6. Usa el sistema de diseño y el cliente HTTP de la Etapa 1. Sin modo sin conexión en esta etapa.
+
+El carrito de `/sales` sigue funcionando sin cambios (salvo el nuevo formato de número) hasta que apruebes sustituirlo.
+
+**Decisión D — ¿ventas a crédito en el POS?** Recomendado: **no** en esta etapa; el POS exige pago completo y las ventas a crédito siguen en `/sales`. Se reconsidera con Tesorería (Etapa 4).
+
+## 6. Sub-etapas, cada una con pruebas y aprobación
+
+| # | Entrega | Verificación |
+|---|---|---|
+| 2.1 | Numeración D16 (migración + `createTransaction`) — **hecha** (§8) | ventas concurrentes sin números repetidos; dos empresas con su propia serie |
+| 2.2 | Cajas, sesiones, movimientos, permisos y auditoría (backend) | una sesión por caja y por cajero; sesión cerrada inmutable; aislamiento entre empresas |
+| 2.3 | Venta POS, vuelto, idempotencia, anulación, reportes X/Z | apertura → ventas mixtas → anulación → cierre con diferencia; Z = suma por forma de pago; reintento con la misma clave no duplica |
+| 2.4 | Pantalla `/pos` | flujo completo en el navegador (escritorio y tableta), impresión del ticket |
+| 2.5 | Migración en la base real (respaldo → ensayo → aplicación) | backend arranca; venta de prueba en una caja real |
+
+## 7. Fuera de alcance de esta etapa
+SRI y factura electrónica (Etapa 8), tesorería y depósitos bancarios (Etapa 4), asientos contables (Etapa 5), modo sin conexión, lectores de tarjeta integrados, cajón de dinero y balanzas.
+
+## 8. Registro de avance
+
+### 2.1 Numeración de ventas (2026-11-22)
+
+- Migración `20261124_sale_number_sequences.sql`: tabla `sale_number_sequences`; `UNIQUE (company_id, sale_number)` en lugar de `UNIQUE (sale_number)`; `sale_number` pasa de `VARCHAR(20)` a `VARCHAR(40)` (el formato nuevo ocupa hasta 28 caracteres).
+- `SalesRepository.createTransaction`: número `VTA-{SUCURSAL}-{AAAA}-{000001}` con `INSERT … ON CONFLICT DO UPDATE … RETURNING`; se quitan el `COUNT(*)` global y el candado por año compartido entre empresas. El año y, si no llega `sale_date`, la fecha de la venta salen de la fecha de negocio de la empresa (`companies.timezone`).
+- El carrito de `/sales` no cambia: sigue enviando su fecha y recibe el número nuevo.
+- Pruebas `sale-numbering.int-spec.ts` (4/4, 40/40 en total): 8 ventas simultáneas → 8 números distintos y consecutivos sin errores; las ventas de A no mueven la serie de B; fecha de negocio en America/Guayaquil; unicidad por empresa en la base de datos.
+- **Base real**: pendiente. El código nuevo necesita la tabla `sale_number_sequences`; hasta aplicar la migración, crear ventas contra la base real falla.
