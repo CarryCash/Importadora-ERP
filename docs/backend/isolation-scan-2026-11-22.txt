@@ -1,0 +1,104 @@
+82 consultas sin company_id en 20 archivos
+
+## transfers/transfers.repository.ts (14)
+  L47 [products, storage_locations] SELECT ti.*,p.name product_name,p.sku,p.barcode,b.batch_number,b.expiration_date, sl.code source_location_code
+  L59 [products] SELECT ri.*,p.name product_name,p.sku,b.batch_number FROM inventory_transfer_receipt_items ri JOIN inventory_t
+  L114 [storage_locations] SELECT i.*,l.status location_status FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id WH
+  L124 [inventory_transfers] UPDATE inventory_transfers SET status='approved',approved_by=$1,approval_notes=$2,approved_at=CURRENT_TIMESTAM
+  L146 [products] SELECT ti.*,p.name product_name,p.weight_kg,p.volume_m3,p.units_per_pallet FROM inventory_transfer_items ti JO
+  L151 [storage_locations] SELECT i.*,l.warehouse_id FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id WHERE i.id=$
+  L167 [inventory_transfers] UPDATE inventory_transfers SET status=$1,shipped_by=$2,last_shipped_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TI
+  L200 [products] SELECT ti.*,p.name product_name,p.weight_kg,p.volume_m3,p.units_per_pallet FROM inventory_transfer_items ti JO
+  L206 [storage_locations] SELECT i.*,l.warehouse_id,l.id location_id FROM inventory i JOIN storage_locations l ON l.id=i.storage_locatio
+  L230 [inventory_transfers] UPDATE inventory_transfers SET status=$1,last_received_by=$2,completed_at=CASE WHEN $1='received' THEN CURRENT
+  L249 [storage_locations] SELECT i.*,l.warehouse_id FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id WHERE i.id=$
+  L256 [inventory_transfers] UPDATE inventory_transfers SET status='cancelled',cancelled_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP 
+  L272 [products] SELECT COALESCE(SUM(i.quantity),0) units,COALESCE(SUM(i.quantity*p.weight_kg),0) weight, COALESCE(SUM(i.quanti
+  L275 [products] SELECT p.weight_kg,p.volume_m3,p.units_per_pallet FROM product_batches b JOIN products p ON p.id=b.product_id 
+## dispatch/dispatch.repository.ts (13)
+  L49 [products, storage_locations] SELECT fi.*,p.name product_name,p.sku,p.barcode,p.weight_kg,p.volume_m3,b.batch_number,b.expiration_date, src.
+  L63 [products] SELECT dei.*,p.name product_name,fe.batch_id FROM dispatch_event_items dei JOIN fulfillment_items fe ON fe.id=
+  L67 [products] SELECT pi.*,fi.product_id,p.name product_name FROM fulfillment_package_items pi JOIN fulfillment_items fi ON f
+  L81 [products] SELECT si.id sale_item_id,si.batch_id,si.inventory_id,si.storage_location_id,si.quantity,b.product_id,p.name p
+  L138 [fulfillment_waves] SELECT 1 FROM fulfillment_wave_orders wo JOIN fulfillment_waves w ON w.id=wo.wave_id WHERE wo.fulfillment_orde
+  L150 [fulfillment_orders] UPDATE fulfillment_orders SET status='picking',assigned_to=COALESCE($1,assigned_to),updated_at=CURRENT_TIMESTA
+  L161 [customers, fulfillment_orders, products, sales, storage_locations] SELECT wi.id wave_item_id,wi.quantity,wi.picked_quantity, fi.id fulfillment_item_id,fi.ordered_quantity,fi.pic
+  L195 [products] SELECT COALESCE(SUM(i.quantity),0) units,COALESCE(SUM(i.quantity*p.weight_kg),0) weight, COALESCE(SUM(i.quanti
+  L214 [fulfillment_orders] UPDATE fulfillment_orders f SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM fulfillment_items x WHERE x.fulfillm
+  L215 [fulfillment_waves] UPDATE fulfillment_waves SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM fulfillment_wave_items x WHERE x.wave_i
+  L247 [fulfillment_orders] UPDATE fulfillment_orders f SET status=CASE WHEN f.status='partially_dispatched' THEN f.status WHEN NOT EXISTS
+  L295 [storage_locations] SELECT i.id inventory_id,i.quantity,i.batch_id,i.storage_location_id,sl.warehouse_id FROM inventory i JOIN sto
+  L338 [fulfillment_orders] UPDATE fulfillment_orders SET status=$1,dispatched_by=$2,completed_at=CASE WHEN $1=\'dispatched\' THEN CURRENT
+## receiving/receiving.repository.ts (8)
+  L131 [storage_locations] SELECT id,code FROM storage_locations WHERE warehouse_id=$1 AND is_default=true AND status='active' LIMIT 1
+  L237 [products] SELECT i.*,p.name AS product_name,p.sku FROM goods_receipt_items i JOIN products p ON p.id=i.product_id WHERE 
+  L328 [warehouse_transfers] UPDATE warehouse_transfers SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM warehouse_transfer_items WHERE transf
+  L359 [purchase_orders] UPDATE purchase_orders SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM purchase_order_items WHERE purchase_order
+  L360 [imports] UPDATE imports SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM import_items WHERE import_id=$1 AND received_quan
+  L361 [goods_receipts] UPDATE goods_receipts SET status='closed',closed_by=$1,closed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAM
+  L378 [product_logistics_profiles, products] SELECT p.category,COALESCE(lp.gross_weight,p.weight_kg) weight_kg, COALESCE(lp.volume,p.volume_m3) volume_m3,p
+  L387 [products] SELECT COALESCE(SUM(i.quantity),0) units,COALESCE(SUM(i.quantity*p.weight_kg),0) weight, COALESCE(SUM(i.quanti
+## tms/tms.repository.ts (8)
+  L60 [fulfillment_orders, sales] SELECT st.*,f.fulfillment_number,f.status fulfillment_status,f.recipient_name,f.shipping_address,f.shipping_ci
+  L67 [tms_incidents] SELECT i.*,u.full_name created_by_name,ru.full_name resolved_by_name FROM tms_incidents i LEFT JOIN users u ON
+  L68 [fulfillment_orders, sales] SELECT m.*,f.fulfillment_number,s.sale_number,f.recipient_name,f.shipping_address,f.shipping_city FROM tms_tri
+  L71 [products] SELECT si.*,fi.product_id,p.name product_name,p.sku,b.batch_number FROM tms_stop_items si JOIN fulfillment_ite
+  L142 [tms_trips] SELECT 1 FROM tms_trip_stops st JOIN tms_trips tr ON tr.id=st.trip_id WHERE st.fulfillment_order_id=ANY($1::uu
+  L192 [fulfillment_orders] SELECT COUNT(*)::int count FROM tms_trip_stops st JOIN fulfillment_orders f ON f.id=st.fulfillment_order_id WH
+  L195 [tms_trips] UPDATE tms_trips SET status='in_route',departed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1
+  L282 [tms_trips] UPDATE tms_trips SET status='closed',returned_at=CURRENT_TIMESTAMP,actual_cost=$1,invoiced_amount=$2,invoice_r
+## logistics/operations.repository.ts (7)
+  L66 [returns] SELECT COALESCE(SUM(ri.quantity),0)::int units FROM return_items ri JOIN returns r ON r.id=ri.return_id WHERE 
+  L72 [returns] SELECT COALESCE(SUM(ri.quantity),0)::int units FROM return_items ri JOIN returns r ON r.id=ri.return_id WHERE 
+  L147 [products] SELECT ri.*,b.product_id,p.name product_name FROM return_items ri JOIN product_batches b ON b.id=ri.batch_id J
+  L155 [storage_locations] SELECT warehouse_id FROM storage_locations WHERE id=$1
+  L161 [storage_locations] SELECT warehouse_id FROM storage_locations WHERE id=$1
+  L201 [products, storage_locations] SELECT l.*,p.name product_name,p.sku,b.batch_number,b.expiration_date,sl.code location_code,i.stock_status FRO
+  L229 [products] SELECT l.*,i.quantity current_quantity,i.batch_id,i.warehouse_id,i.stock_status,p.name product_name FROM logis
+## sales/sales.repository.ts (7)
+  L26 [sales] SELECT COUNT(*) as total FROM sales WHERE EXTRACT(YEAR FROM sale_date) = $1
+  L65 [products] SELECT si.id, si.quantity, si.input_quantity, si.unit_code_snapshot,si.conversion_factor_snapshot,si.unit_pric
+  L297 [sales] UPDATE sales SET subtotal = $1, discount = $2, tax = $3, total_amount = $4, cogs_total = $5, gross_margin = $6
+  L330 [sales] UPDATE sales SET payment_status = $1 WHERE id = $2
+  L404 [sales] UPDATE sales SET payment_status = $1, updated_at = CURRENT_TIMESTAMP WHERE id = $2
+  L434 [fulfillment_orders] SELECT status FROM fulfillment_orders WHERE sale_id=$1 AND status<>'cancelled' LIMIT 1
+  L465 [sales] UPDATE sales SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = $1
+## customers/customers.repository.ts (3)
+  L164 [customers] UPDATE customers SET credit_limit=$1,payment_terms=$2,credit_review_date=CURRENT_DATE,updated_at=NOW() WHERE i
+  L174 [customer_contacts] UPDATE customer_contacts SET ${keys.map((k,i)=>
+  L176 [customer_addresses] UPDATE customer_addresses SET ${keys.map((k,i)=>
+## storage/storage.repository.ts (3)
+  L36 [products, storage_locations, warehouses] SELECT i.id AS inventory_id,i.batch_id,i.quantity,i.stock_status, p.id AS product_id,p.name AS product_name,p.
+  L159 [products] SELECT COALESCE(SUM(i.quantity),0) quantity,COALESCE(SUM(i.quantity*p.weight_kg),0) weight, COALESCE(SUM(i.qua
+  L175 [products] SELECT 1 FROM inventory i JOIN product_batches b ON b.id=i.batch_id JOIN products p ON p.id=b.product_id WHERE
+## inventory/fifo.service.ts (2)
+  L126 [inventory_cost_layers] UPDATE inventory_cost_layers SET remaining_quantity = $1, status = $2, updated_at = CURRENT_TIMESTAMP WHERE id
+  L192 [inventory_cost_layers, inventory_lots, products, storage_locations, warehouses] SELECT l.*, p.name AS product_name, p.sku, w.name AS warehouse_name, loc.code AS location_code, lot.lot_number
+## logistics/control-center.service.ts (2)
+  L51 [logistics_incidents] UPDATE logistics_incidents SET ${keys.map((k,i)=>
+  L61 [logistics_assets] UPDATE logistics_assets SET ${keys.map((k,i)=>
+## logistics/expeditions.service.ts (2)
+  L32 [logistics_import_expeditions] UPDATE logistics_import_expeditions SET ${f.map((k,i)=>
+  L50 [logistics_export_shipments] UPDATE logistics_export_shipments SET ${f.map((k,i)=>
+## logistics/quality-costs.service.ts (2)
+  L46 [logistics_quality_inspections] UPDATE logistics_quality_inspections SET inventory_id=$1 WHERE id=$2
+  L77 [tms_tariffs] UPDATE tms_tariffs SET ${keys.map((k,i)=>
+## sales/returns.repository.ts (2)
+  L19 [fulfillment_orders] SELECT status FROM fulfillment_orders WHERE sale_id=$1 AND status NOT IN ('cancelled','dispatched') LIMIT 1
+  L86 [returns] UPDATE returns SET refund_amount = $1 WHERE id = $2
+## security/security.service.ts (2)
+  L48 [approval_requests] UPDATE approval_requests SET status=$1,decided_by=$2,decision_note=$3,decided_at=NOW() WHERE id=$4 RETURNING *
+  L50 [user_invitations] UPDATE user_invitations SET accepted_at=NOW() WHERE id=$1
+## users/users.repository.ts (2)
+  L87 [user_sessions] UPDATE user_sessions SET revoked_at=NOW() WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL
+  L92 [login_attempts] DELETE FROM login_attempts WHERE attempted_at < NOW()-INTERVAL '90 days'
+## inventory/inventory.repository.ts (1)
+  L118 [inventory_balances, inventory_lots, products, storage_locations, warehouses] SELECT COUNT(*) FROM inventory_balances b JOIN products p ON p.id = b.product_id JOIN warehouses w ON w.id = b
+## inventory/inventory.service.ts (1)
+  L221 [storage_locations] SELECT id, code FROM storage_locations WHERE warehouse_id = $1 AND is_default = true AND status = 'active' LIM
+## inventory/warehouses.repository.ts (1)
+  L14 [warehouses] SELECT * FROM warehouses WHERE id = $1
+## sales/quotes.repository.ts (1)
+  L48 [quotes] UPDATE quotes SET subtotal=$2,discount=$3,tax=$4,total_amount=$5 WHERE id=$1 RETURNING *
+## suppliers/suppliers.repository.ts (1)
+  L440 [suppliers] UPDATE suppliers SET ${keys.map((key,index)=>

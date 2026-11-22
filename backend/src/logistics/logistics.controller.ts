@@ -28,25 +28,33 @@ export class LogisticsController {
 
   @Get('deliveries/upcoming')
   @Permissions('logistics.read')
-  getUpcomingDeliveries() {
-    return this.logisticsService.getUpcomingDeliveries();
+  getUpcomingDeliveries(@Req() request: AuthenticatedRequest) {
+    return this.logisticsService.getUpcomingDeliveries(request.user?.company_id || legacyCompanyId);
   }
 
   @Get('stats')
   @Permissions('logistics.read')
-  getStats() {
-    return this.logisticsService.getStats();
+  getStats(@Req() request: AuthenticatedRequest) {
+    return this.logisticsService.getStats(request.user?.company_id || legacyCompanyId);
   }
 
   @Patch('deliveries/:id/status')
   @Permissions('logistics.write')
-  updateDeliveryStatus(@Param('id') id: string, @Body('status') status: string) {
-    return this.logisticsService.updateDeliveryStatus(id, status);
+  updateDeliveryStatus(
+    @Req() request: AuthenticatedRequest,
+    @Param('id') id: string,
+    @Body('status') status: string,
+  ) {
+    return this.logisticsService.updateDeliveryStatus(
+      request.user?.company_id || legacyCompanyId,
+      id,
+      status,
+    );
   }
 
   @Patch('deliveries/:id/assign')
   @Permissions('logistics.write')
-  assignDriver(@Param('id') id: string, @Body() data: any) {
-    return this.logisticsService.assignDriver(id, data);
+  assignDriver(@Req() request: AuthenticatedRequest, @Param('id') id: string, @Body() data: any) {
+    return this.logisticsService.assignDriver(request.user?.company_id || legacyCompanyId, id, data);
   }
 }

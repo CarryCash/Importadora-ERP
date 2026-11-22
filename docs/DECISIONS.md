@@ -16,9 +16,10 @@ Cada decisión indica estado: **propuesta** (pendiente de aprobación), **aproba
 | D10 | Registro de módulos único (familia, rutas, permiso, icono, estado) que genera menú, Setup y activación por empresa | **implementada** para el menú (Etapa 1): `modules/registry.ts`; Setup y activación en la Etapa 3 |
 | D11 | Alcance ampliado a backend y base de datos | **aprobada** por el propietario (2026-11-22) |
 | D12 | El POS se apoya en **sesiones de caja** (apertura, movimientos, cierre, arqueo) en backend; cada venta del POS queda ligada a sesión, punto de venta y sucursal | propuesta (Etapa 2) |
-| D13 | Aislamiento multiempresa (P0) antes de construir módulos nuevos sobre el backend | propuesta (Etapa 1) |
+| D13 | Aislamiento multiempresa (P0) antes de construir módulos nuevos sobre el backend | **en curso**: pruebas de integración en `importadora_test` y 5 fugas corregidas; 82 consultas pendientes de revisión manual por módulo (`docs/backend/ISOLATION_AUDIT.md`) |
 | D14 | SRI y motor tributario al final; mientras tanto, el modelo de datos reserva sus campos y el registro de módulos lo muestra como planificado | **aprobada** (especificación maestra y pedido del propietario) |
 | D15 | Reglas legales como parámetros versionados (fuente, vigencia, revisión), nunca constantes en código; el IVA fijo actual se migra cuando exista el registro de parámetros | propuesta |
+| D16 | Numeración de ventas con contador transaccional por empresa, sucursal y año (como `invoice_internal_sequences`) y `UNIQUE (company_id, sale_number)` | propuesta (Etapa 2, POS) |
 
 ## D9 — Back-office y POS en el mismo sistema
 
@@ -42,3 +43,12 @@ Cada decisión indica estado: **propuesta** (pendiente de aprobación), **aproba
 2. **Modelo propuesto** (a detallar antes de la Etapa 2): `pos_terminals` (punto de venta por sucursal), `cash_sessions` (apertura, fondo inicial, cajero, estado, cierre, efectivo contado, diferencia), `cash_movements` (ingresos/egresos manuales con motivo), y `sales.cash_session_id`.
 3. **Regla**: no se puede vender en el POS sin sesión abierta; una sesión cerrada es inmutable (correcciones por movimientos de ajuste auditados).
 4. **Verificación**: pruebas de integración de apertura → ventas → cierre con diferencia; reporte Z coincide con la suma de ventas por forma de pago.
+
+## D16 — Numeración de ventas
+
+1. **Problema**: `sale_number` (`VTA-AAAA-NNNN`) se calcula con `COUNT(*)` de las ventas de **todas** las empresas del año, y tiene `UNIQUE` global.
+2. **Consecuencias**: (a) dos ventas simultáneas —habitual con varias cajas en el POS— calculan el mismo número y una falla por la restricción única; (b) la numeración es compartida entre empresas y deja ver su volumen; (c) filtrar el conteo por empresa sin cambiar la restricción produciría duplicados entre empresas.
+3. **Alternativas**: secuencia de PostgreSQL global (resuelve la carrera, no la numeración por empresa); `pg_advisory_xact_lock` + `COUNT` por empresa (como cotizaciones: correcto pero recuenta toda la tabla en cada venta); **tabla de contadores** por empresa/sucursal/año actualizada con `INSERT … ON CONFLICT DO UPDATE … RETURNING` dentro de la transacción.
+4. **Recomendación**: tabla de contadores (patrón ya usado en `invoice_internal_sequences`), formato con código de sucursal (`VTA-MATRIZ-2026-000001`) y `UNIQUE (company_id, sale_number)`.
+5. **Riesgo de migración**: bajo; la base real no tiene ventas a 2026-11-22. Los números existentes se conservarían.
+6. **Verificación**: prueba de integración con ventas concurrentes (sin números repetidos ni fallos) y dos empresas con la misma secuencia.

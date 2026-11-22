@@ -1,0 +1,88 @@
+# Auditoría de aislamiento multiempresa (P0)
+
+> Etapa 1 del roadmap · 2026-11-22 · Decisión D13.
+> Objetivo: demostrar que una empresa no puede **ver** ni **modificar** datos de otra.
+
+## 1. Cómo se prueba
+
+### Base de pruebas separada
+- Base `importadora_test` en el mismo contenedor PostgreSQL, propiedad del rol `erp_test`.
+- `erp_test` **no tiene permisos** sobre la base real `importadora` (verificado: `permission denied for table users`).
+- Credenciales en `backend/.env.test` (ignorado por git, generado con contraseñas aleatorias).
+- `test/integration/setup-env.ts` aborta si `DATABASE_NAME` no termina en `_test`.
+- La base se crea desde cero con `scripts/init-db.js`: las 46 migraciones se aplicaron limpias.
+
+Recrear la base de pruebas (si se borra):
+
+```powershell
+cd backend
+$env:DOTENV_CONFIG_PATH = ".env.test"; node -r dotenv/config scripts/init-db.js
+```
+
+### Ejecutar
+
+```powershell
+cd backend
+npm run test:integration
+```
+
+### Estrategia (caja negra)
+`test/integration/company-isolation.int-spec.ts`:
+
+1. Se crean dos empresas con un administrador cada una (la B con roles y permisos copiados de la A).
+2. La empresa B crea registros con un **marcador único** en el texto: por su API (clientes, proveedores, productos, gastos) o por SQL con su `company_id` explícito (bodegas, ventas, entregas).
+3. **Escritura**: lo creado por la API de B queda con `company_id = B`. Importa porque varias tablas (`products`, `customers`, `suppliers`, `sales`, `expenses`, `imports`, `warehouses`, `quotes`) tienen `DEFAULT company_id = empresa A`: un `INSERT` que olvide la empresa escribiría en la A sin error.
+4. **Lectura**: el administrador de A recorre **84 listados GET**; ninguna respuesta puede contener el marcador ni el usuario de B.
+5. **Por id**: A no puede abrir clientes, proveedores, productos ni ventas de B, ni modificar sus entregas.
+
+Una fuga se detecta sin importar en qué consulta SQL esté. Límite: solo cubre los tipos de dato sembrados (ver §4).
+
+## 2. Fugas encontradas y corregidas
+
+| # | Dónde | Problema | Corrección | Prueba |
+|---|---|---|---|---|
+| 1 | `GET /api/reports/dashboard` (`reports.service.ts`) | Las **16 consultas** del dashboard (ingresos, ventas del día, lotes críticos, stock bajo, mejores clientes, deudores, cotizaciones, proveedores, importaciones, flujo semanal…) sumaban datos de **todas las empresas** | `getDashboardData(companyId)`; cada subconsulta filtra por la empresa | listado sin marcador |
+| 2 | `GET /api/logistics/deliveries/upcoming` | Entregas de todas las empresas | filtro `d.company_id` | listado sin marcador |
+| 3 | `GET /api/logistics/stats` | Contadores de entregas e inventario total globales | filtro por empresa; el inventario se filtra por la empresa de su bodega | `inTransit` de A no cambia al crear entregas en B |
+| 4 | `PATCH /api/logistics/deliveries/:id/status` y `/assign` | Modificaban una entrega **solo por id**: B podía cambiar entregas de A | `WHERE id AND company_id`; si no pertenece → **404** (no revela si existe) | A recibe 404 y la entrega de B no cambia |
+| 5 | `WarehousesRepository.findAll` | Si no recibía empresa, devolvía las bodegas de todas | la empresa pasa a ser obligatoria | tipado |
+
+Se verificó que las pruebas **fallan sin las correcciones** (3 fallos al revertir logística) y pasan con ellas: **8/8**.
+
+## 3. Revisión del módulo de Ventas (antes de la Etapa 2)
+
+Pruebas: `test/integration/sales.int-spec.ts` (10/10). Se verificó que las de rutas **fallan sin la corrección**.
+
+| Punto | Resultado |
+|---|---|
+| `GET /api/sales/quotes` y `/returns` respondían **500** | **Corregido.** `SalesController` se registraba primero y su `GET /api/sales/:id` capturaba "quotes"/"returns" como id (PostgreSQL rechazaba el UUID). Ahora los controladores de rutas fijas se registran antes y los `:id` usan `ParseUUIDPipe` (id inválido → 400). Las pantallas de cotizaciones y devoluciones vuelven a cargar. |
+| Crear venta | Correcto: cliente, lista de precios, unidades e inventario se validan por empresa; el stock, además, por sucursal y bodega física. |
+| Ver, anular y cobrar una venta | Correcto: `SELECT … AND company_id … FOR UPDATE` antes de actualizar. A no puede ver, anular ni cobrar ventas de B (prueba). |
+| Cotizaciones | Correcto: producto y cliente por empresa; B no puede cotizar productos de A (prueba). Numeración por empresa con `pg_advisory_xact_lock`. |
+| `ReturnsRepository.createReturn` | **Eliminado.** Código sin ruta que no validaba la empresa y habría creado devoluciones en la empresa por defecto. Las devoluciones reales van por `POST /api/logistics/returns`, acotado por empresa. |
+| Numeración `sale_number` | **Pendiente (decisión D16, Etapa 2).** Ver §6. |
+
+## 4. Revisado y correcto (otros)
+
+- `sales`: `addPayment` y `cancel` validan la venta con `SELECT … AND company_id … FOR UPDATE` antes de los `UPDATE … WHERE id`.
+- Acceso por id a clientes, proveedores, productos y ventas de otra empresa: no devuelve datos (prueba automática).
+- Importaciones y facturas internas: corregidas en revisiones anteriores (`docs/FASE_0_analisis_requisitos_ecuador.md` §13–14).
+
+## 5. Pendiente (inventario estático)
+
+`docs/backend/isolation-scan-2026-11-22.txt` lista **82 consultas** que leen o modifican tablas con `company_id` sin mencionarlo, en 20 archivos. La mayoría son `UPDATE … WHERE id=$1` dentro de transacciones donde el registro **probablemente** se validó antes, pero muchas funciones del backend están comprimidas en líneas largas y la revisión automática por función no fue fiable. Se revisan **a mano, módulo por módulo**, con su prueba, antes de construir encima:
+
+| Módulo | Consultas | Cuándo |
+|---|---|---|
+| Ventas (`sales.repository.ts`, `returns`, `quotes`) | 10 | **Revisado** (§3) |
+| Transferencias, despacho, recepción, TMS, operaciones, almacenaje | 47 | Al reconstruir cada módulo (Etapa 3) |
+| Inventario y FIFO | 5 | Etapa 3 |
+| Resto (clientes, proveedores, seguridad, usuarios, logística) | 20 | Etapa 3 |
+
+## 6. Otros hallazgos (no son de aislamiento)
+
+| Hallazgo | Impacto | Propuesta |
+|---|---|---|
+| `POST /api/finance/expenses` sin `date` responde **500** en lugar de 400 | Error de validación mal reportado | Validar el cuerpo |
+| `sale_number` es `UNIQUE` **global** y se genera con `COUNT(*)` de todas las empresas | Numeración compartida entre empresas y **condición de carrera**: dos ventas simultáneas calculan el mismo número y una falla | Diseño de la Etapa 2: contador transaccional por empresa/sucursal (como `internal_number` de facturas) y restricción única por empresa |
+| Columnas `company_id` con `DEFAULT` de la empresa A | Un `INSERT` sin empresa escribe silenciosamente en la A | Migración futura: quitar el `DEFAULT` cuando todos los `INSERT` estén revisados (la prueba de escritura lo vigila) |

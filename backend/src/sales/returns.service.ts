@@ -5,10 +5,6 @@ import { ReturnsRepository } from './returns.repository';
 export class ReturnsService {
   constructor(private readonly repository: ReturnsRepository) {}
 
-  async create(dto: any) {
-    return this.repository.createReturn(dto);
-  }
-
   async findAll(companyId:string) {
     return this.repository.findAll(companyId);
   }

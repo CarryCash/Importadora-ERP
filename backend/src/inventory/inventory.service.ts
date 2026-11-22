@@ -175,7 +175,7 @@ export class InventoryService {
     return this.inventoryRepository.updateReorderSettings(companyId, productId, data.min_stock, data.lead_time_days);
   }
 
-  async getWarehouses(companyId?: string, branchId?: string | null, restrictedWarehouseId?: string | null) {
+  async getWarehouses(companyId: string, branchId?: string | null, restrictedWarehouseId?: string | null) {
     return this.warehousesRepository.findAll(companyId, branchId, restrictedWarehouseId);
   }
 

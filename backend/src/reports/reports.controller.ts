@@ -11,8 +11,8 @@ export class ReportsController {
 
   @Get('dashboard')
   @Permissions('dashboard.read')
-  async getDashboard() {
-    return this.reportsService.getDashboardData();
+  async getDashboard(@Req() req: any) {
+    return this.reportsService.getDashboardData(req.user.company_id);
   }
 
   @Get('customers')

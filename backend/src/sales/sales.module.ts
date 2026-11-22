@@ -13,7 +13,10 @@ import { InventoryModule } from '../inventory/inventory.module';
 
 @Module({
   imports: [InventoryModule],
-  controllers: [SalesController, ReturnsController, QuotesController],
+  // El orden importa: Nest registra las rutas en este orden. SalesController
+  // tiene GET /api/sales/:id, que capturaría /api/sales/quotes y /returns si se
+  // registrara primero (con id="quotes" → 500 al convertirlo en UUID).
+  controllers: [ReturnsController, QuotesController, SalesController],
   providers: [
     SalesService, SalesRepository, 
     ReturnsService, ReturnsRepository, 

@@ -179,7 +179,7 @@ export class InventoryController {
   @Permissions('inventory.read')
   getWarehouses(@Req() request: InventoryRequest) {
     const scope = this.scope(request.user!);
-    return this.inventoryService.getWarehouses(request.user?.company_id, scope.branchId, scope.warehouseId);
+    return this.inventoryService.getWarehouses(request.user!.company_id!, scope.branchId, scope.warehouseId);
   }
 
   @Post('transfer')

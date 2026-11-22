@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { LogisticsRepository } from './logistics.repository';
 
 @Injectable()
@@ -43,19 +43,30 @@ export class LogisticsService {
     return this.repository.saveConfiguration(companyId, userId, configuration);
   }
 
-  async getUpcomingDeliveries() {
-    return this.repository.getUpcomingDeliveries();
+  async getUpcomingDeliveries(companyId: string) {
+    return this.repository.getUpcomingDeliveries(companyId);
   }
 
-  async getStats() {
-    return this.repository.getStats();
+  async getStats(companyId: string) {
+    return this.repository.getStats(companyId);
   }
 
-  async updateDeliveryStatus(id: string, status: string) {
-    return this.repository.updateDeliveryStatus(id, status);
+  // Una entrega de otra empresa responde 404: no se revela si el id existe.
+  async updateDeliveryStatus(companyId: string, id: string, status: string) {
+    const delivery = await this.repository.updateDeliveryStatus(companyId, id, status);
+    if (!delivery) throw new NotFoundException('Entrega no encontrada.');
+    return delivery;
   }
 
-  async assignDriver(id: string, data: any) {
-    return this.repository.assignDriver(id, data.driver_name, data.vehicle_plate, data.scheduled_time);
+  async assignDriver(companyId: string, id: string, data: any) {
+    const delivery = await this.repository.assignDriver(
+      companyId,
+      id,
+      data.driver_name,
+      data.vehicle_plate,
+      data.scheduled_time,
+    );
+    if (!delivery) throw new NotFoundException('Entrega no encontrada.');
+    return delivery;
   }
 }

@@ -27,36 +27,36 @@ export class LogisticsRepository {
     return result.rows[0];
   }
 
-  async getUpcomingDeliveries() {
+  async getUpcomingDeliveries(companyId: string) {
     const res = await this.db.query(`
       SELECT d.*, s.sale_number 
       FROM deliveries d
       JOIN sales s ON d.sale_id = s.id
-      WHERE d.status != 'Entregado' AND d.status != 'Cancelado'
+      WHERE d.company_id = $1 AND d.status != 'Entregado' AND d.status != 'Cancelado'
       ORDER BY d.scheduled_time ASC
-    `);
+    `, [companyId]);
     return res.rows;
   }
 
-  async getStats() {
+  async getStats(companyId: string) {
     // En Tránsito (En Ruta)
-    const inTransitRes = await this.db.query(`SELECT COUNT(*) FROM deliveries WHERE status = 'En Ruta'`);
+    const inTransitRes = await this.db.query(`SELECT COUNT(*) FROM deliveries WHERE company_id = $1 AND status = 'En Ruta'`, [companyId]);
     
     // Entregados Hoy
     const deliveredTodayRes = await this.db.query(`
       SELECT COUNT(*) FROM deliveries 
-      WHERE status = 'Entregado' AND DATE(updated_at) = CURRENT_DATE
-    `);
+      WHERE company_id = $1 AND status = 'Entregado' AND DATE(updated_at) = CURRENT_DATE
+    `, [companyId]);
 
     // Flota Activa % (asumiendo max 5 vehículos para este ejemplo, calculado dinámicamente)
     // Número de entregas 'En Ruta' o 'Preparando' / capacidad flota (ej. 10)
-    const activeDeliveriesRes = await this.db.query(`SELECT COUNT(*) FROM deliveries WHERE status IN ('En Ruta', 'Preparando')`);
+    const activeDeliveriesRes = await this.db.query(`SELECT COUNT(*) FROM deliveries WHERE company_id = $1 AND status IN ('En Ruta', 'Preparando')`, [companyId]);
     const activeDeliveries = parseInt(activeDeliveriesRes.rows[0].count);
     const fleetCapacity = 5; // Valor fijo de ejemplo
     const activeFleetPercent = Math.min(Math.round((activeDeliveries / fleetCapacity) * 100), 100);
 
     // Capacidad de bodega
-    const inventoryRes = await this.db.query(`SELECT COALESCE(SUM(quantity), 0) as total FROM inventory`);
+    const inventoryRes = await this.db.query(`SELECT COALESCE(SUM(i.quantity), 0) as total FROM inventory i JOIN warehouses w ON w.id = i.warehouse_id WHERE w.company_id = $1`, [companyId]);
     const warehouseCapacity = 5000; // Valor de ejemplo
     const currentInventory = parseInt(inventoryRes.rows[0].total) || 0;
     const warehousePercent = Math.min(Math.round((currentInventory / warehouseCapacity) * 100), 100);
@@ -73,23 +73,29 @@ export class LogisticsRepository {
     };
   }
 
-  async updateDeliveryStatus(id: string, status: string) {
+  async updateDeliveryStatus(companyId: string, id: string, status: string) {
     const res = await this.db.query(`
       UPDATE deliveries 
       SET status = $1, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $2
+      WHERE id = $2 AND company_id = $3
       RETURNING *
-    `, [status, id]);
+    `, [status, id, companyId]);
     return res.rows[0];
   }
 
-  async assignDriver(id: string, driverName: string, vehiclePlate: string, scheduledTime: string) {
+  async assignDriver(
+    companyId: string,
+    id: string,
+    driverName: string,
+    vehiclePlate: string,
+    scheduledTime: string,
+  ) {
     const res = await this.db.query(`
       UPDATE deliveries
       SET driver_name = $1, vehicle_plate = $2, scheduled_time = $3, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $4
+      WHERE id = $4 AND company_id = $5
       RETURNING *
-    `, [driverName, vehiclePlate, scheduledTime, id]);
+    `, [driverName, vehiclePlate, scheduledTime, id, companyId]);
     return res.rows[0];
   }
 }

@@ -1,4 +1,14 @@
-import { Controller, Get, Post, Patch, Body, Param, Req, UseGuards } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Req,
+  UseGuards,
+} from '@nestjs/common';
 import { SalesService } from './sales.service';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -34,14 +44,15 @@ export class SalesController {
   // GET /api/sales/:id — Detalle de venta
   @Get(':id')
   @Permissions('sales.read')
-  findOne(@Param('id') id: string,@Req() req:any) {
+  // ParseUUIDPipe: un id que no es UUID responde 400 en lugar de un 500 de PostgreSQL.
+  findOne(@Param('id', ParseUUIDPipe) id: string,@Req() req:any) {
     return this.salesService.findOne(req.user.company_id,id,this.branchScope(req.user));
   }
 
   // POST /api/sales/:id/payments — Agregar pago
   @Post(':id/payments')
   @Permissions('sales.payments')
-  addPayment(@Param('id') id: string, @Body() dto: any,@Req() req:any) {
+  addPayment(@Param('id', ParseUUIDPipe) id: string, @Body() dto: any,@Req() req:any) {
     return this.salesService.addPayment(req.user.company_id,id, dto,this.branchScope(req.user));
   }
 
@@ -50,7 +61,7 @@ export class SalesController {
   @UseGuards(RolesGuard)
   @Roles('admin', 'erp_admin', 'sales', 'jefe_ventas')
   @Permissions('sales.cancel')
-  cancel(@Param('id') id: string,@Req() req:any) {
+  cancel(@Param('id', ParseUUIDPipe) id: string,@Req() req:any) {
     return this.salesService.cancel(req.user.company_id,id,this.branchScope(req.user));
   }
 }
