@@ -13,15 +13,15 @@ export default function PortAlertsWidget() {
   useEffect(() => {
     if (token) {
       fetch('/api/imports/containers/alerts', {
-        headers: { 'Authorization': `Bearer ${token}` }
+        headers: { Authorization: `Bearer ${token}` },
       })
-      .then(res => res.json())
-      .then(data => {
-        if (Array.isArray(data)) {
-          setAlerts(data);
-        }
-      })
-      .catch(err => console.error("Error fetching port alerts:", err));
+        .then((res) => res.json())
+        .then((data) => {
+          if (Array.isArray(data)) {
+            setAlerts(data);
+          }
+        })
+        .catch((err) => console.error('Error fetching port alerts:', err));
     }
   }, [token]);
 
@@ -31,7 +31,9 @@ export default function PortAlertsWidget() {
     <div className="card table-card-premium">
       <div className="card-header-premium">
         <div>
-          <h3 className="flex items-center gap-2"><AlertTriangle size={18} className="text-red-500" /> Alertas de Puerto</h3>
+          <h3 className="flex items-center gap-2">
+            <AlertTriangle size={18} className="text-red-500" /> Alertas de Puerto
+          </h3>
           <p className="card-desc">Contenedores en riesgo de sobrestadía o en aforo físico</p>
         </div>
         <button className="btn-view-all" onClick={() => router.push('/logistics')}>
@@ -50,9 +52,12 @@ export default function PortAlertsWidget() {
           </thead>
           <tbody>
             {alerts.map((alert: any) => {
-              const daysLeft = Math.ceil((new Date(alert.free_days_deadline).getTime() - new Date().getTime()) / (1000 * 3600 * 24));
+              const daysLeft = Math.ceil(
+                (new Date(alert.free_days_deadline).getTime() - new Date().getTime()) /
+                  (1000 * 3600 * 24),
+              );
               const isCritical = daysLeft <= 1 || alert.customs_status === 'Aforo Físico';
-              
+
               return (
                 <tr key={alert.id} className={isCritical ? 'bg-red-50' : ''}>
                   <td>
@@ -67,7 +72,9 @@ export default function PortAlertsWidget() {
                     <div className="text-xs text-gray-500">{alert.supplier_name}</div>
                   </td>
                   <td>
-                    <span className={`badge ${alert.customs_status === 'Aforo Físico' ? 'badge-danger' : 'badge-warning'}`}>
+                    <span
+                      className={`badge ${alert.customs_status === 'Aforo Físico' ? 'badge-danger' : 'badge-warning'}`}
+                    >
                       {alert.customs_status}
                     </span>
                   </td>
@@ -76,7 +83,9 @@ export default function PortAlertsWidget() {
                       {new Date(alert.free_days_deadline).toLocaleDateString()}
                     </div>
                     <div className="text-xs text-gray-600">
-                      {daysLeft < 0 ? `Vencido hace ${Math.abs(daysLeft)} días` : `Faltan ${daysLeft} días`}
+                      {daysLeft < 0
+                        ? `Vencido hace ${Math.abs(daysLeft)} días`
+                        : `Faltan ${daysLeft} días`}
                     </div>
                   </td>
                 </tr>
@@ -92,7 +101,7 @@ export default function PortAlertsWidget() {
           border-radius: 24px;
           border: 1px solid var(--border);
           overflow: hidden;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
           margin-bottom: 24px;
         }
 
@@ -172,23 +181,57 @@ export default function PortAlertsWidget() {
           text-transform: uppercase;
         }
 
-        .badge-danger { background: #fee2e2; color: #dc2626; }
-        .badge-warning { background: #fff7ed; color: #ea580c; }
-        
-        .bg-red-50 { background-color: #fef2f2; }
-        .text-red-500 { color: #ef4444; }
-        .text-red-600 { color: #dc2626; }
-        .text-orange-500 { color: #f97316; }
-        .text-gray-500 { color: #6b7280; }
-        .text-gray-600 { color: #4b5563; }
-        .text-gray-800 { color: #1f2937; }
-        .font-semibold { font-weight: 600; }
-        .font-bold { font-weight: 700; }
-        .font-medium { font-weight: 500; }
-        .text-xs { font-size: 0.75rem; }
-        .flex { display: flex; }
-        .items-center { align-items: center; }
-        .gap-2 { gap: 0.5rem; }
+        .badge-danger {
+          background: #fee2e2;
+          color: #dc2626;
+        }
+        .badge-warning {
+          background: #fff7ed;
+          color: #ea580c;
+        }
+
+        .bg-red-50 {
+          background-color: #fef2f2;
+        }
+        .text-red-500 {
+          color: #ef4444;
+        }
+        .text-red-600 {
+          color: #dc2626;
+        }
+        .text-orange-500 {
+          color: #f97316;
+        }
+        .text-gray-500 {
+          color: #6b7280;
+        }
+        .text-gray-600 {
+          color: #4b5563;
+        }
+        .text-gray-800 {
+          color: #1f2937;
+        }
+        .font-semibold {
+          font-weight: 600;
+        }
+        .font-bold {
+          font-weight: 700;
+        }
+        .font-medium {
+          font-weight: 500;
+        }
+        .text-xs {
+          font-size: 0.75rem;
+        }
+        .flex {
+          display: flex;
+        }
+        .items-center {
+          align-items: center;
+        }
+        .gap-2 {
+          gap: 0.5rem;
+        }
       `}</style>
     </div>
   );

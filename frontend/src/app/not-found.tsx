@@ -9,25 +9,30 @@ export default function NotFound() {
   return (
     <div className="not-found-layout">
       <Navbar />
-      
+
       <main className="not-found-content">
         <div className="error-container">
           <div className="icon-wrapper">
             <SearchX size={54} strokeWidth={1.5} className="error-icon" />
-            <div className="sparkle-1"><Sparkles size={20} strokeWidth={1.5} /></div>
-            <div className="sparkle-2"><Sparkles size={16} strokeWidth={1.5} /></div>
+            <div className="sparkle-1">
+              <Sparkles size={20} strokeWidth={1.5} />
+            </div>
+            <div className="sparkle-2">
+              <Sparkles size={16} strokeWidth={1.5} />
+            </div>
           </div>
-          
+
           <h1 className="error-code">404</h1>
           <h2 className="error-title">Lote Extraviado</h2>
-          
+
           <p className="error-message">
-            Lo sentimos, la página que buscas parece haberse perdido en la aduana o el cosmético ya no forma parte de nuestro catálogo de importación.
+            Lo sentimos, la página que buscas parece haberse perdido en la aduana o el cosmético ya
+            no forma parte de nuestro catálogo de importación.
           </p>
-          
+
           <div className="action-buttons">
             <Link href="/dashboard" className="btn-primary">
-              <ArrowLeft size={18} />  Volver al Panel de Control
+              <ArrowLeft size={18} /> Volver al Panel de Control
             </Link>
           </div>
         </div>
@@ -40,7 +45,7 @@ export default function NotFound() {
           flex-direction: column;
           background: var(--background);
         }
-        
+
         .not-found-content {
           flex: 1;
           display: flex;
@@ -103,9 +108,15 @@ export default function NotFound() {
         }
 
         @keyframes float {
-          0% { transform: translateY(0px); }
-          50% { transform: translateY(-10px); }
-          100% { transform: translateY(0px); }
+          0% {
+            transform: translateY(0px);
+          }
+          50% {
+            transform: translateY(-10px);
+          }
+          100% {
+            transform: translateY(0px);
+          }
         }
 
         .error-code {

@@ -35,7 +35,7 @@ export default function UpcomingImportsWidget({ imports }: Props) {
     const today = new Date();
     const diffTime = eta.getTime() - today.getTime();
     const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-    
+
     if (diffDays < 0) return 'Atrasado';
     if (diffDays === 0) return 'Hoy';
     return `En ${diffDays} días`;
@@ -45,7 +45,9 @@ export default function UpcomingImportsWidget({ imports }: Props) {
     <div className="card upcoming-imports-widget">
       <div className="widget-header">
         <div>
-          <h3><Ship size={17} /> Próximos Arribos</h3>
+          <h3>
+            <Ship size={17} /> Próximos Arribos
+          </h3>
           <p className="widget-desc">Contenedores en tránsito y aduana</p>
         </div>
         <button className="btn-view-all" onClick={() => router.push('/imports')}>
@@ -54,7 +56,7 @@ export default function UpcomingImportsWidget({ imports }: Props) {
       </div>
 
       <div className="widget-body">
-        {(!imports || imports.length === 0) ? (
+        {!imports || imports.length === 0 ? (
           <div className="empty-state">
             <PackageOpen size={32} className="empty-icon" />
             <p>No hay importaciones en tránsito actualmente.</p>
@@ -65,23 +67,28 @@ export default function UpcomingImportsWidget({ imports }: Props) {
               const statusDisplay = getStatusDisplay(item.status);
               return (
                 <div key={item.id} className="import-item">
-                  
                   <div className="import-origin">
-                    <span className="country-flag"><Globe size={18} aria-hidden="true" /></span>
+                    <span className="country-flag">
+                      <Globe size={18} aria-hidden="true" />
+                    </span>
                   </div>
 
                   <div className="import-main-info">
                     <div className="supplier-name">{item.supplier_name}</div>
                     <div className="import-details">
                       <span className="detail-pill">BL: {item.bl_number || 'N/A'}</span>
-                      <span className="detail-pill"><MapPin size={12} /> {item.country || 'Desconocido'}</span>
+                      <span className="detail-pill">
+                        <MapPin size={12} /> {item.country || 'Desconocido'}
+                      </span>
                     </div>
                   </div>
 
                   <div className="import-timing">
                     <div className="eta-badge">
                       <Calendar size={14} />
-                      {item.estimated_arrival ? new Date(item.estimated_arrival).toLocaleDateString() : 'Sin fecha'}
+                      {item.estimated_arrival
+                        ? new Date(item.estimated_arrival).toLocaleDateString()
+                        : 'Sin fecha'}
                     </div>
                     <div className="days-left">{calculateDaysLeft(item.estimated_arrival)}</div>
                   </div>
@@ -105,7 +112,7 @@ export default function UpcomingImportsWidget({ imports }: Props) {
           border-radius: 24px;
           border: 1px solid var(--border);
           overflow: hidden;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
           display: flex;
           flex-direction: column;
         }
@@ -190,7 +197,7 @@ export default function UpcomingImportsWidget({ imports }: Props) {
 
         .import-item:hover {
           border-color: #bae6fd;
-          box-shadow: 0 4px 12px rgba(0,0,0,0.03);
+          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.03);
           transform: translateY(-2px);
         }
 
@@ -300,7 +307,8 @@ export default function UpcomingImportsWidget({ imports }: Props) {
             flex-direction: column;
             align-items: flex-start;
           }
-          .import-timing, .import-status {
+          .import-timing,
+          .import-status {
             align-items: flex-start;
           }
         }

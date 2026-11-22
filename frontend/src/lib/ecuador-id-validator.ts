@@ -72,8 +72,10 @@ const validateRuc = (ruc: string): { isValid: boolean; error?: string } => {
       suma += parseInt(ruc.substring(i, i + 1), 10) * coeficientes[i];
     }
     const residuo = 11 - (suma % 11);
-    const resultado = (residuo === 11) ? 0 : residuo;
-    return resultado === digitoVerificador ? { isValid: true } : { isValid: false, error: 'RUC Público inválido' };
+    const resultado = residuo === 11 ? 0 : residuo;
+    return resultado === digitoVerificador
+      ? { isValid: true }
+      : { isValid: false, error: 'RUC Público inválido' };
   } else if (tercerDigito === 9) {
     // Persona Jurídica / Privada
     const coeficientes = [4, 3, 2, 7, 6, 5, 4, 3, 2];
@@ -83,8 +85,10 @@ const validateRuc = (ruc: string): { isValid: boolean; error?: string } => {
       suma += parseInt(ruc.substring(i, i + 1), 10) * coeficientes[i];
     }
     const residuo = 11 - (suma % 11);
-    const resultado = (residuo === 11) ? 0 : residuo;
-    return resultado === digitoVerificador ? { isValid: true } : { isValid: false, error: 'RUC Jurídico inválido' };
+    const resultado = residuo === 11 ? 0 : residuo;
+    return resultado === digitoVerificador
+      ? { isValid: true }
+      : { isValid: false, error: 'RUC Jurídico inválido' };
   }
 
   return { isValid: false, error: 'Tercer dígito inválido' };

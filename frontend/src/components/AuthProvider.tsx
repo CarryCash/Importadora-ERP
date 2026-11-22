@@ -47,7 +47,8 @@ function isSessionRequest(input: RequestInfo | URL, init: RequestInit | undefine
   if (url.origin !== window.location.origin || !url.pathname.startsWith('/api/')) return false;
 
   const method = (init?.method || request?.method || 'GET').toUpperCase();
-  if (NON_SESSION_401.some((rule) => rule.method === method && rule.path === url.pathname)) return false;
+  if (NON_SESSION_401.some((rule) => rule.method === method && rule.path === url.pathname))
+    return false;
 
   // Solo cuenta si la petición llevaba el token vigente: una respuesta tardía
   // de una sesión anterior no debe cerrar la sesión nueva.
@@ -107,7 +108,11 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   };
 
   const logout = () => {
-    if (token) void fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${token}` } }).catch(() => undefined);
+    if (token)
+      void fetch('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+      }).catch(() => undefined);
     setToken(null);
     setUser(null);
     localStorage.removeItem('token');

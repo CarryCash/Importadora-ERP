@@ -8,7 +8,7 @@ import { Moon, Sun } from 'lucide-react';
 export default function LoginPage() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [otp,setOtp]=useState('');
+  const [otp, setOtp] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
@@ -44,7 +44,19 @@ export default function LoginPage() {
     <div className="login-container">
       <div className="login-card glass-card">
         <div className="login-header">
-          {preferences.logoDataUrl && <img src={preferences.logoDataUrl} alt="" style={{ width: 52, height: 52, objectFit: 'contain', marginBottom: 12, borderRadius: 12 }} />}
+          {preferences.logoDataUrl && (
+            <img
+              src={preferences.logoDataUrl}
+              alt=""
+              style={{
+                width: 52,
+                height: 52,
+                objectFit: 'contain',
+                marginBottom: 12,
+                borderRadius: 12,
+              }}
+            />
+          )}
           <h1>{preferences.companyName}</h1>
           <p>Bienvenido, por favor inicia sesión</p>
         </div>
@@ -76,7 +88,15 @@ export default function LoginPage() {
 
           <div className="form-group">
             <label htmlFor="otp">Código MFA (si está activado)</label>
-            <input id="otp" inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={otp} onChange={(e)=>setOtp(e.target.value.replace(/\D/g,'').slice(0,6))} placeholder="000000" />
+            <input
+              id="otp"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={6}
+              value={otp}
+              onChange={(e) => setOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="000000"
+            />
           </div>
 
           {error && <div className="error-message">{error}</div>}
@@ -88,7 +108,15 @@ export default function LoginPage() {
 
         <div className="theme-toggle-container">
           <button onClick={toggleTheme} className="theme-toggle">
-            {theme === 'light' ? <><Moon size={16} /> Modo Oscuro</> : <><Sun size={16} /> Modo Claro</>}
+            {theme === 'light' ? (
+              <>
+                <Moon size={16} /> Modo Oscuro
+              </>
+            ) : (
+              <>
+                <Sun size={16} /> Modo Claro
+              </>
+            )}
           </button>
         </div>
       </div>

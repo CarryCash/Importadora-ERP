@@ -9,16 +9,7 @@ import QuickStatsBanner from '../../components/dashboard/QuickStatsBanner';
 import UpcomingImportsWidget from '../../components/dashboard/UpcomingImportsWidget';
 import RoleBasedQuickActions from '../../components/dashboard/RoleBasedQuickActions';
 import PortAlertsWidget from '../../components/dashboard/PortAlertsWidget';
-import {
-  Truck,
-  Ship,
-  Package,
-  Clock3,
-  DollarSign,
-  Calendar,
-  ChevronRight
-} from 'lucide-react';
-
+import { Truck, Ship, Package, Clock3, DollarSign, Calendar, ChevronRight } from 'lucide-react';
 
 interface DashboardData {
   totalRevenue: number;
@@ -35,17 +26,25 @@ interface DashboardData {
 // chunk aparte, después de la página. ssr:false porque el gráfico mide su
 // contenedor en el navegador. El marcador reserva la misma altura (380px)
 // para que el contenido no salte cuando aparece el gráfico.
-const WeeklyFlowChartWidget = dynamic(() => import('../../components/dashboard/WeeklyFlowChartWidget'), {
-  ssr: false,
-  loading: () => (
-    <div
-      className="card"
-      role="status"
-      aria-label="Cargando gráfico de flujo de caja"
-      style={{ minHeight: 380, borderRadius: 24, border: '1px solid var(--border)', background: 'var(--card)' }}
-    />
-  ),
-});
+const WeeklyFlowChartWidget = dynamic(
+  () => import('../../components/dashboard/WeeklyFlowChartWidget'),
+  {
+    ssr: false,
+    loading: () => (
+      <div
+        className="card"
+        role="status"
+        aria-label="Cargando gráfico de flujo de caja"
+        style={{
+          minHeight: 380,
+          borderRadius: 24,
+          border: '1px solid var(--border)',
+          background: 'var(--card)',
+        }}
+      />
+    ),
+  },
+);
 
 export default function DashboardPage() {
   const { user, token, isLoading } = useAuth();
@@ -63,8 +62,8 @@ export default function DashboardPage() {
     try {
       const response = await fetch('/api/reports/dashboard', {
         headers: {
-          'Authorization': `Bearer ${token}`
-        }
+          Authorization: `Bearer ${token}`,
+        },
       });
 
       if (response.ok) {
@@ -88,7 +87,8 @@ export default function DashboardPage() {
     return <div className="loading-screen">Verificando sesión...</div>;
   }
 
-  const hasQuickStatsPermission = user?.role === 'admin' || user?.role === 'manager' || user?.role === 'sales';
+  const hasQuickStatsPermission =
+    user?.role === 'admin' || user?.role === 'manager' || user?.role === 'sales';
 
   return (
     <div className="dashboard-wrapper">
@@ -99,16 +99,23 @@ export default function DashboardPage() {
           <div className="dashboard-header-row">
             <div>
               <h1 className="page-title">Panel de Control</h1>
-              <p className="page-subtitle">Bienvenido de nuevo, <span className="user-highlight">{user?.username}</span></p>
+              <p className="page-subtitle">
+                Bienvenido de nuevo, <span className="user-highlight">{user?.username}</span>
+              </p>
             </div>
             <div className="header-date">
               <Calendar size={18} />
-              {new Date().toLocaleDateString('es-EC', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
+              {new Date().toLocaleDateString('es-EC', {
+                weekday: 'long',
+                year: 'numeric',
+                month: 'long',
+                day: 'numeric',
+              })}
             </div>
           </div>
           {/* Quick Stats Banner */}
           {hasQuickStatsPermission && data && (
-            <QuickStatsBanner 
+            <QuickStatsBanner
               inTransitImports={data.inTransitImports || 0}
               pendingOrders={data.pendingOrders || 0}
               salesToday={data.salesToday || 0}
@@ -132,8 +139,12 @@ export default function DashboardPage() {
               <div className="card table-card-premium">
                 <div className="card-header-premium">
                   <div>
-                    <h3><Clock3 size={17} /> Lotes Próximos a Vencer</h3>
-                    <p className="card-desc">Acciones preventivas para productos con menos de 90 días</p>
+                    <h3>
+                      <Clock3 size={17} /> Lotes Próximos a Vencer
+                    </h3>
+                    <p className="card-desc">
+                      Acciones preventivas para productos con menos de 90 días
+                    </p>
                   </div>
                   <button className="btn-view-all" onClick={() => router.push('/inventory')}>
                     Ver Inventario <ChevronRight size={16} />
@@ -151,17 +162,28 @@ export default function DashboardPage() {
                     </thead>
                     <tbody>
                       {data?.criticalBatches.length === 0 && (
-                        <tr><td colSpan={4} className="empty-cell">No hay lotes críticos actualmente.</td></tr>
+                        <tr>
+                          <td colSpan={4} className="empty-cell">
+                            No hay lotes críticos actualmente.
+                          </td>
+                        </tr>
                       )}
                       {data?.criticalBatches.map((batch: any) => {
-                        const daysLeft = Math.ceil((new Date(batch.expiration_date).getTime() - new Date().getTime()) / (1000 * 3600 * 24));
+                        const daysLeft = Math.ceil(
+                          (new Date(batch.expiration_date).getTime() - new Date().getTime()) /
+                            (1000 * 3600 * 24),
+                        );
                         return (
                           <tr key={batch.id}>
                             <td className="font-semibold">{batch.product_name}</td>
-                            <td><code className="batch-code">{batch.batch_number}</code></td>
+                            <td>
+                              <code className="batch-code">{batch.batch_number}</code>
+                            </td>
                             <td>{new Date(batch.expiration_date).toLocaleDateString()}</td>
                             <td>
-                              <span className={`badge ${daysLeft < 30 ? 'badge-danger' : 'badge-warning'}`}>
+                              <span
+                                className={`badge ${daysLeft < 30 ? 'badge-danger' : 'badge-warning'}`}
+                              >
                                 {daysLeft <= 0 ? 'Caducado' : `${daysLeft} días`}
                               </span>
                             </td>
@@ -176,9 +198,7 @@ export default function DashboardPage() {
 
             <div className="right-column">
               {/* Port Alerts Widget */}
-              {hasQuickStatsPermission && (
-                <PortAlertsWidget />
-              )}
+              {hasQuickStatsPermission && <PortAlertsWidget />}
 
               {/* Widget: Chart */}
               {hasQuickStatsPermission && data?.weeklyFlow && (
@@ -189,7 +209,9 @@ export default function DashboardPage() {
               <div className="card table-card-premium">
                 <div className="card-header-premium">
                   <div>
-                    <h3><Package size={17} /> Stock Crítico</h3>
+                    <h3>
+                      <Package size={17} /> Stock Crítico
+                    </h3>
                     <p className="card-desc">Productos que requieren reposición inmediata</p>
                   </div>
                 </div>
@@ -203,7 +225,11 @@ export default function DashboardPage() {
                     </thead>
                     <tbody>
                       {data?.lowStockProducts.length === 0 && (
-                        <tr><td colSpan={2} className="empty-cell">Todo el stock está saludable.</td></tr>
+                        <tr>
+                          <td colSpan={2} className="empty-cell">
+                            Todo el stock está saludable.
+                          </td>
+                        </tr>
                       )}
                       {data?.lowStockProducts.map((prod: any) => (
                         <tr key={prod.name}>
@@ -212,7 +238,10 @@ export default function DashboardPage() {
                             <div className="stock-level-cell">
                               <span className="stock-count">{prod.total_quantity}</span>
                               <div className="mini-progress-bar">
-                                <div className="progress-fill" style={{ width: `${(prod.total_quantity / 50) * 100}%` }}></div>
+                                <div
+                                  className="progress-fill"
+                                  style={{ width: `${(prod.total_quantity / 50) * 100}%` }}
+                                ></div>
                               </div>
                             </div>
                           </td>
@@ -225,7 +254,7 @@ export default function DashboardPage() {
             </div>
           </div>
         </div>
-      </main> 
+      </main>
 
       <style jsx>{`
         .dashboard-wrapper {
@@ -281,7 +310,7 @@ export default function DashboardPage() {
           font-size: 0.85rem;
           font-weight: 600;
           color: var(--muted-foreground);
-          box-shadow: 0 1px 2px rgba(0,0,0,0.05);
+          box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
         }
 
         /* KPI GRID STYLES REMOVED */
@@ -293,7 +322,8 @@ export default function DashboardPage() {
           gap: 24px;
         }
 
-        .left-column, .right-column {
+        .left-column,
+        .right-column {
           display: flex;
           flex-direction: column;
           gap: 24px;
@@ -304,7 +334,7 @@ export default function DashboardPage() {
           border-radius: 24px;
           border: 1px solid var(--border);
           overflow: hidden;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
         }
 
         .card-header-premium {
@@ -391,8 +421,14 @@ export default function DashboardPage() {
           text-transform: uppercase;
         }
 
-        .badge-danger { background: #fee2e2; color: #dc2626; }
-        .badge-warning { background: #fff7ed; color: #ea580c; }
+        .badge-danger {
+          background: #fee2e2;
+          color: #dc2626;
+        }
+        .badge-warning {
+          background: #fff7ed;
+          color: #ea580c;
+        }
 
         .empty-cell {
           text-align: center;
@@ -526,11 +562,20 @@ export default function DashboardPage() {
           color: var(--muted-foreground);
         }
 
-        .text-success { color: #10b981; }
-        .text-danger { color: #ef4444; }
-        .quote-id-text { color: #3b82f6; font-weight: 700; }
-        .font-extrabold { font-weight: 800; }
-        
+        .text-success {
+          color: #10b981;
+        }
+        .text-danger {
+          color: #ef4444;
+        }
+        .quote-id-text {
+          color: #3b82f6;
+          font-weight: 700;
+        }
+        .font-extrabold {
+          font-weight: 800;
+        }
+
         .mini-action-btn {
           background: #f0f9ff;
           color: #0369a1;
@@ -548,8 +593,12 @@ export default function DashboardPage() {
         }
 
         @media (max-width: 1024px) {
-          .dashboard-main-grid { grid-template-columns: 1fr; }
-          .content-inner { padding: 0 24px; }
+          .dashboard-main-grid {
+            grid-template-columns: 1fr;
+          }
+          .content-inner {
+            padding: 0 24px;
+          }
         }
       `}</style>
     </div>

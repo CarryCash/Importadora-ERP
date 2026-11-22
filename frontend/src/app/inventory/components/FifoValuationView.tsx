@@ -43,7 +43,11 @@ export default function FifoValuationView() {
           <div className="stat-info">
             <span className="stat-label">Valoración Total Inventario</span>
             <span className="stat-value" style={{ color: '#059669' }}>
-              ${valuationData?.summary?.totalValuation?.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) || '0.00'}
+              $
+              {valuationData?.summary?.totalValuation?.toLocaleString('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
+              }) || '0.00'}
             </span>
           </div>
         </div>
@@ -129,7 +133,9 @@ export default function FifoValuationView() {
                     <strong>{p.product_name}</strong>
                   </td>
                   <td>
-                    <span className="sub-text" style={{ fontFamily: 'monospace' }}>{p.sku}</span>
+                    <span className="sub-text" style={{ fontFamily: 'monospace' }}>
+                      {p.sku}
+                    </span>
                   </td>
                   <td style={{ textAlign: 'center' }}>
                     <span className="layers-tag">{p.active_layers_count}</span>
@@ -140,8 +146,19 @@ export default function FifoValuationView() {
                   <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 600 }}>
                     ${Number(p.average_fifo_unit_cost).toFixed(4)}
                   </td>
-                  <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 800, color: '#059669' }}>
-                    ${Number(p.total_valuation).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                  <td
+                    style={{
+                      textAlign: 'right',
+                      fontFamily: 'monospace',
+                      fontWeight: 800,
+                      color: '#059669',
+                    }}
+                  >
+                    $
+                    {Number(p.total_valuation).toLocaleString('en-US', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}
                   </td>
                 </tr>
               ))}
@@ -188,8 +205,17 @@ export default function FifoValuationView() {
                   <td>
                     <span className="origin-tag">{l.origin_doc_type}</span>
                   </td>
-                  <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>{l.initial_quantity}</td>
-                  <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 700, color: '#059669' }}>
+                  <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>
+                    {l.initial_quantity}
+                  </td>
+                  <td
+                    style={{
+                      textAlign: 'right',
+                      fontFamily: 'monospace',
+                      fontWeight: 700,
+                      color: '#059669',
+                    }}
+                  >
                     {l.remaining_quantity}
                   </td>
                   <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 600 }}>
@@ -199,7 +225,9 @@ export default function FifoValuationView() {
                     ${(Number(l.remaining_quantity) * Number(l.functional_unit_cost)).toFixed(2)}
                   </td>
                   <td style={{ textAlign: 'center' }}>
-                    <span className={`status-pill ${l.status === 'active' ? 'active' : 'exhausted'}`}>
+                    <span
+                      className={`status-pill ${l.status === 'active' ? 'active' : 'exhausted'}`}
+                    >
                       {l.status === 'active' ? 'Activa' : 'Agotada'}
                     </span>
                   </td>

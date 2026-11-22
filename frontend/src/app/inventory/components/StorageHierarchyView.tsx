@@ -44,7 +44,8 @@ export default function StorageHierarchyView() {
         <div>
           <h3>Almacenamiento y Jerarquía Física</h3>
           <p className="subtitle">
-            Estructura física multinivel: Empresa → Sucursal → Bodega → Zona → Pasillo → Estantería → Nivel → Posición
+            Estructura física multinivel: Empresa → Sucursal → Bodega → Zona → Pasillo → Estantería
+            → Nivel → Posición
           </p>
         </div>
 
@@ -94,12 +95,16 @@ export default function StorageHierarchyView() {
                     <div className="meta-row">
                       <span>Política Comercial:</span>
                       <strong style={{ color: isRestricted ? '#ea580c' : '#059669' }}>
-                        {isRestricted ? 'Restringida (Sin venta directa)' : 'Habilitada para despacho'}
+                        {isRestricted
+                          ? 'Restringida (Sin venta directa)'
+                          : 'Habilitada para despacho'}
                       </strong>
                     </div>
                     <div className="meta-row">
                       <span>Ubicaciones configuradas:</span>
-                      <strong>{locations.filter((l) => l.warehouse_id === wh.id).length} posiciones</strong>
+                      <strong>
+                        {locations.filter((l) => l.warehouse_id === wh.id).length} posiciones
+                      </strong>
                     </div>
                   </div>
                 </div>
@@ -166,7 +171,8 @@ export default function StorageHierarchyView() {
                       </td>
                       <td>{loc.zone || 'Sin zona'}</td>
                       <td style={{ fontFamily: 'monospace', color: 'var(--muted-foreground)' }}>
-                        {loc.aisle || '-'}-{loc.rack || '-'}-{loc.level || '-'}-{loc.position || '-'}
+                        {loc.aisle || '-'}-{loc.rack || '-'}-{loc.level || '-'}-
+                        {loc.position || '-'}
                       </td>
                       <td>
                         <span className="type-tag">{loc.location_type || 'Almacenamiento'}</span>
@@ -181,13 +187,21 @@ export default function StorageHierarchyView() {
                               style={{ width: `${Math.min(100, occupancy)}%` }}
                             />
                           </div>
-                          <span style={{ fontFamily: 'monospace', fontSize: '0.75rem', fontWeight: 700 }}>
+                          <span
+                            style={{
+                              fontFamily: 'monospace',
+                              fontSize: '0.75rem',
+                              fontWeight: 700,
+                            }}
+                          >
                             {occupancy}%
                           </span>
                         </div>
                       </td>
                       <td style={{ textAlign: 'center' }}>
-                        <span className={`status-pill ${loc.status === 'active' ? 'active' : 'restricted'}`}>
+                        <span
+                          className={`status-pill ${loc.status === 'active' ? 'active' : 'restricted'}`}
+                        >
                           {loc.status || 'Activa'}
                         </span>
                       </td>

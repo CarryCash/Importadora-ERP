@@ -19,15 +19,17 @@ export default function Home() {
   }, [token, isLoading, router]);
 
   return (
-    <div style={{ 
-      display: 'flex', 
-      justifyContent: 'center', 
-      alignItems: 'center', 
-      height: '100vh', 
-      fontFamily: 'var(--font-inter), sans-serif',
-      background: 'var(--background)',
-      color: 'var(--foreground)'
-    }}>
+    <div
+      style={{
+        display: 'flex',
+        justifyContent: 'center',
+        alignItems: 'center',
+        height: '100vh',
+        fontFamily: 'var(--font-inter), sans-serif',
+        background: 'var(--background)',
+        color: 'var(--foreground)',
+      }}
+    >
       <p>Cargando ERP...</p>
     </div>
   );

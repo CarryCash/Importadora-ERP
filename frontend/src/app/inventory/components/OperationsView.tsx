@@ -140,7 +140,9 @@ export default function OperationsView({
           border: 1px solid var(--border-color, #e5eaf0);
           box-shadow: 0 4px 14px #0f172a06;
           gap: 16px;
-          transition: border-color 0.15s, box-shadow 0.15s;
+          transition:
+            border-color 0.15s,
+            box-shadow 0.15s;
         }
         .ops-card:hover {
           border-color: #cbd5e1;
@@ -160,12 +162,30 @@ export default function OperationsView({
           border-radius: 14px;
           flex-shrink: 0;
         }
-        .op-color-green  { background: #d1fae5; color: #065f46; }
-        .op-color-red    { background: #fee2e2; color: #991b1b; }
-        .op-color-blue   { background: #dbeafe; color: #1e40af; }
-        .op-color-amber  { background: #fef3c7; color: #92400e; }
-        .op-color-purple { background: #ede9fe; color: #5b21b6; }
-        .op-color-indigo { background: #e0e7ff; color: #3730a3; }
+        .op-color-green {
+          background: #d1fae5;
+          color: #065f46;
+        }
+        .op-color-red {
+          background: #fee2e2;
+          color: #991b1b;
+        }
+        .op-color-blue {
+          background: #dbeafe;
+          color: #1e40af;
+        }
+        .op-color-amber {
+          background: #fef3c7;
+          color: #92400e;
+        }
+        .op-color-purple {
+          background: #ede9fe;
+          color: #5b21b6;
+        }
+        .op-color-indigo {
+          background: #e0e7ff;
+          color: #3730a3;
+        }
         .ops-card-title {
           font-size: 14px;
           font-weight: 800;

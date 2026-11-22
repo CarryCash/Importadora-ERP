@@ -94,9 +94,7 @@ export default function KardexView() {
             {filteredMovements.map((m) => (
               <tr key={m.id} className="table-row">
                 <td>
-                  <span className="sub-text">
-                    {new Date(m.created_at).toLocaleString()}
-                  </span>
+                  <span className="sub-text">{new Date(m.created_at).toLocaleString()}</span>
                 </td>
                 <td>
                   <strong>{m.product_name}</strong>
@@ -105,7 +103,13 @@ export default function KardexView() {
                 <td>
                   <span className="op-tag">{m.movement_type}</span>
                 </td>
-                <td style={{ fontFamily: 'monospace', fontSize: '0.8rem', color: 'var(--muted-foreground)' }}>
+                <td
+                  style={{
+                    fontFamily: 'monospace',
+                    fontSize: '0.8rem',
+                    color: 'var(--muted-foreground)',
+                  }}
+                >
                   {m.from_location_code || 'Exterior'} → {m.to_location_code || 'Exterior'}
                 </td>
                 <td style={{ fontFamily: 'monospace', fontSize: '0.8rem' }}>

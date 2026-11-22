@@ -90,7 +90,9 @@ export default function InventoryPage() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [debouncedSearch, setDebouncedSearch] = useState('');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'expired' | 'critical' | 'warning' | 'healthy'>('all');
+  const [filterStatus, setFilterStatus] = useState<
+    'all' | 'expired' | 'critical' | 'warning' | 'healthy'
+  >('all');
   const [filterWarehouse, setFilterWarehouse] = useState('all');
 
   const [currentPage, setCurrentPage] = useState(1);
@@ -263,7 +265,10 @@ export default function InventoryPage() {
   };
 
   return (
-    <div className="dashboard-layout" style={{ minHeight: '100vh', background: 'var(--background)' }}>
+    <div
+      className="dashboard-layout"
+      style={{ minHeight: '100vh', background: 'var(--background)' }}
+    >
       <Navbar />
 
       <div className="inventory-page">
@@ -272,7 +277,8 @@ export default function InventoryPage() {
           <div>
             <h1>Módulo de Inventario</h1>
             <p className="page-subtitle">
-              Control multinivel de existencias · Valoración FIFO auditada · Auditoría física y trazabilidad inmutable
+              Control multinivel de existencias · Valoración FIFO auditada · Auditoría física y
+              trazabilidad inmutable
             </p>
           </div>
           <div className="header-actions">
@@ -400,7 +406,10 @@ export default function InventoryPage() {
               </div>
 
               <div className="filter-group">
-                <select value={filterWarehouse} onChange={(e) => setFilterWarehouse(e.target.value)}>
+                <select
+                  value={filterWarehouse}
+                  onChange={(e) => setFilterWarehouse(e.target.value)}
+                >
                   <option value="all">Todas las Bodegas</option>
                   {warehouses.map((w) => (
                     <option key={w.id} value={w.id}>
@@ -409,7 +418,10 @@ export default function InventoryPage() {
                   ))}
                 </select>
 
-                <select value={filterStatus} onChange={(e) => setFilterStatus(e.target.value as any)}>
+                <select
+                  value={filterStatus}
+                  onChange={(e) => setFilterStatus(e.target.value as any)}
+                >
                   <option value="all">Todos los Estados</option>
                   <option value="critical">Crítico (Vence en 90d)</option>
                   <option value="expired">Vencidos</option>
@@ -450,7 +462,9 @@ export default function InventoryPage() {
                       const physical = Number(item.physical_stock ?? item.quantity ?? 0);
                       const reserved = Number(item.reserved_stock ?? 0);
                       const blocked = Number(item.blocked_stock ?? 0);
-                      const available = Number(item.available_stock ?? Math.max(0, physical - reserved - blocked));
+                      const available = Number(
+                        item.available_stock ?? Math.max(0, physical - reserved - blocked),
+                      );
 
                       return (
                         <tr key={item.balance_id || idx} className="table-row">
@@ -469,12 +483,20 @@ export default function InventoryPage() {
                             </div>
                           </td>
                           <td>
-                            <span className="lot-tag">{item.lot_number || item.batch_number || 'General'}</span>
+                            <span className="lot-tag">
+                              {item.lot_number || item.batch_number || 'General'}
+                            </span>
                           </td>
                           <td style={{ textAlign: 'right', fontWeight: 700 }}>{physical}</td>
-                          <td style={{ textAlign: 'right', color: '#ea580c', fontWeight: 600 }}>{reserved}</td>
-                          <td style={{ textAlign: 'right', color: '#059669', fontWeight: 800 }}>{available}</td>
-                          <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 600 }}>
+                          <td style={{ textAlign: 'right', color: '#ea580c', fontWeight: 600 }}>
+                            {reserved}
+                          </td>
+                          <td style={{ textAlign: 'right', color: '#059669', fontWeight: 800 }}>
+                            {available}
+                          </td>
+                          <td
+                            style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 600 }}
+                          >
                             ${Number(item.unit_cost_fifo ?? item.unit_cost ?? 0).toFixed(4)}
                           </td>
                           <td style={{ textAlign: 'center' }}>
@@ -645,7 +667,8 @@ export default function InventoryPage() {
                 <div style={{ marginBottom: 16 }}>
                   <strong>{adjustItem.product_name}</strong>
                   <span className="sub-text">
-                    SKU: {adjustItem.sku} · Stock Físico: {adjustItem.physical_stock ?? adjustItem.quantity}
+                    SKU: {adjustItem.sku} · Stock Físico:{' '}
+                    {adjustItem.physical_stock ?? adjustItem.quantity}
                   </span>
                 </div>
 
@@ -733,7 +756,9 @@ export default function InventoryPage() {
                   <label>Bodega Destino</label>
                   <select
                     value={transferData.to_warehouse_id}
-                    onChange={(e) => setTransferData({ ...transferData, to_warehouse_id: e.target.value })}
+                    onChange={(e) =>
+                      setTransferData({ ...transferData, to_warehouse_id: e.target.value })
+                    }
                   >
                     <option value="">Seleccione bodega destino...</option>
                     {warehouses
@@ -753,7 +778,9 @@ export default function InventoryPage() {
                     min="1"
                     max={transferItem.available_stock ?? transferItem.quantity}
                     value={transferData.qty}
-                    onChange={(e) => setTransferData({ ...transferData, qty: Number(e.target.value) })}
+                    onChange={(e) =>
+                      setTransferData({ ...transferData, qty: Number(e.target.value) })
+                    }
                   />
                 </div>
 
@@ -774,7 +801,9 @@ export default function InventoryPage() {
                 </button>
                 <button
                   className="btn-confirm"
-                  disabled={savingTransfer || !transferData.to_warehouse_id || transferData.qty <= 0}
+                  disabled={
+                    savingTransfer || !transferData.to_warehouse_id || transferData.qty <= 0
+                  }
                   onClick={handleSaveTransfer}
                 >
                   {savingTransfer ? 'Procesando...' : 'Iniciar Traslado'}
@@ -841,15 +870,15 @@ export default function InventoryPage() {
                                 f.days_left <= f.lead_time_days
                                   ? 'critical'
                                   : f.days_left <= f.lead_time_days * 1.5
-                                  ? 'warning'
-                                  : 'healthy'
+                                    ? 'warning'
+                                    : 'healthy'
                               }`}
                             >
                               {f.days_left <= f.lead_time_days
                                 ? 'Reorden Urgente'
                                 : f.days_left <= f.lead_time_days * 1.5
-                                ? 'Atención'
-                                : 'Óptimo'}
+                                  ? 'Atención'
+                                  : 'Óptimo'}
                             </span>
                           </td>
                         </tr>

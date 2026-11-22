@@ -3,16 +3,16 @@
 import React from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '../AuthProvider';
-import { 
-  PackagePlus, 
-  Settings, 
-  ShoppingCart, 
-  FileText, 
-  Users, 
+import {
+  PackagePlus,
+  Settings,
+  ShoppingCart,
+  FileText,
+  Users,
   Truck,
   PlusCircle,
   FileBox,
-  Zap
+  Zap,
 } from 'lucide-react';
 
 export default function RoleBasedQuickActions() {
@@ -27,13 +27,13 @@ export default function RoleBasedQuickActions() {
     case 'warehouse':
       actions = [
         { label: 'Hacer Ajuste', icon: <Settings size={24} />, path: '/inventory' },
-        { label: 'Recibir Carga', icon: <Truck size={24} />, path: '/logistics' }
+        { label: 'Recibir Carga', icon: <Truck size={24} />, path: '/logistics' },
       ];
       break;
     case 'sales':
       actions = [
         { label: 'Nueva Venta', icon: <ShoppingCart size={24} />, path: '/sales' },
-        { label: 'Ver Cotizaciones', icon: <FileText size={24} />, path: '/sales' }
+        { label: 'Ver Cotizaciones', icon: <FileText size={24} />, path: '/sales' },
       ];
       break;
     case 'admin':
@@ -42,7 +42,7 @@ export default function RoleBasedQuickActions() {
         { label: 'Nueva Venta', icon: <ShoppingCart size={24} />, path: '/sales' },
         { label: 'Recibir Carga', icon: <Truck size={24} />, path: '/logistics' },
         { label: 'Gestionar Usuarios', icon: <Users size={24} />, path: '/users' },
-        { label: 'Hacer Ajuste', icon: <Settings size={24} />, path: '/inventory' }
+        { label: 'Hacer Ajuste', icon: <Settings size={24} />, path: '/inventory' },
       ];
       break;
     default:
@@ -53,14 +53,12 @@ export default function RoleBasedQuickActions() {
 
   return (
     <div className="quick-actions-card">
-      <h3><Zap size={17} /> Acciones Rápidas</h3>
+      <h3>
+        <Zap size={17} /> Acciones Rápidas
+      </h3>
       <div className="actions-grid">
         {actions.map((action, idx) => (
-          <button 
-            key={idx} 
-            className="action-btn" 
-            onClick={() => router.push(action.path)}
-          >
+          <button key={idx} className="action-btn" onClick={() => router.push(action.path)}>
             {action.icon}
             <span>{action.label}</span>
           </button>
@@ -73,7 +71,7 @@ export default function RoleBasedQuickActions() {
           background: var(--card);
           border-radius: 24px;
           border: 1px solid var(--border);
-          box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
           margin-bottom: 24px;
         }
 

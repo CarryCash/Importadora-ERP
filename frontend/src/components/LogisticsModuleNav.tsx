@@ -1,9 +1,27 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { BadgeDollarSign, CalendarDays, ClipboardList, MapPinned, PackageCheck, ShieldCheck, Truck, ChartNoAxesCombined } from 'lucide-react';
+import {
+  BadgeDollarSign,
+  CalendarDays,
+  ClipboardList,
+  MapPinned,
+  PackageCheck,
+  ShieldCheck,
+  Truck,
+  ChartNoAxesCombined,
+} from 'lucide-react';
 
-export type LogisticsSection = 'operations' | 'configuration' | 'receiving' | 'storage' | 'exports' | 'quality' | 'costs' | 'control' | 'docks';
+export type LogisticsSection =
+  | 'operations'
+  | 'configuration'
+  | 'receiving'
+  | 'storage'
+  | 'exports'
+  | 'quality'
+  | 'costs'
+  | 'control'
+  | 'docks';
 
 const sections: { id: LogisticsSection; label: string; icon: typeof Truck }[] = [
   { id: 'operations', label: 'Operaciones', icon: Truck },
@@ -17,7 +35,13 @@ const sections: { id: LogisticsSection; label: string; icon: typeof Truck }[] = 
   { id: 'docks', label: 'Citas y muelles', icon: CalendarDays },
 ];
 
-export default function LogisticsModuleNav({ active, onSectionChange }: { active: LogisticsSection; onSectionChange?: (section: LogisticsSection) => void }) {
+export default function LogisticsModuleNav({
+  active,
+  onSectionChange,
+}: {
+  active: LogisticsSection;
+  onSectionChange?: (section: LogisticsSection) => void;
+}) {
   const router = useRouter();
   const select = (section: LogisticsSection) => {
     if (section === 'operations' || section === 'configuration') {
@@ -25,11 +49,34 @@ export default function LogisticsModuleNav({ active, onSectionChange }: { active
       else router.push(`/logistics${section === 'configuration' ? '?view=configuration' : ''}`);
       return;
     }
-    const routes:Record<LogisticsSection,string>={receiving:'/receiving',storage:'/storage',exports:'/logistics/exports',quality:'/logistics/quality',costs:'/logistics/costs',control:'/logistics/control',docks:'/logistics/docks',operations:'/logistics',configuration:'/logistics?view=configuration'};
+    const routes: Record<LogisticsSection, string> = {
+      receiving: '/receiving',
+      storage: '/storage',
+      exports: '/logistics/exports',
+      quality: '/logistics/quality',
+      costs: '/logistics/costs',
+      control: '/logistics/control',
+      docks: '/logistics/docks',
+      operations: '/logistics',
+      configuration: '/logistics?view=configuration',
+    };
     router.push(routes[section]);
   };
 
-  return <nav className="logistics-module-nav" aria-label="Secciones del módulo de logística">
-    {sections.map(({ id, label, icon: Icon }) => <button key={id} type="button" className={active === id ? 'active' : ''} aria-current={active === id ? 'page' : undefined} onClick={() => select(id)}><Icon size={16} />{label}</button>)}
-  </nav>;
+  return (
+    <nav className="logistics-module-nav" aria-label="Secciones del módulo de logística">
+      {sections.map(({ id, label, icon: Icon }) => (
+        <button
+          key={id}
+          type="button"
+          className={active === id ? 'active' : ''}
+          aria-current={active === id ? 'page' : undefined}
+          onClick={() => select(id)}
+        >
+          <Icon size={16} />
+          {label}
+        </button>
+      ))}
+    </nav>
+  );
 }

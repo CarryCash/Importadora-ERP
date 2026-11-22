@@ -17,40 +17,54 @@ export default function QuickStatsBanner({
   return (
     <div className="quick-stats-banner">
       <div className="stat-item">
-        <div className="stat-icon imports"><Truck size={18} /></div>
+        <div className="stat-icon imports">
+          <Truck size={18} />
+        </div>
         <div className="stat-info">
           <span className="stat-label">En Tránsito</span>
           <span className="stat-value">{inTransitImports}</span>
         </div>
       </div>
-      
+
       <div className="stat-divider" />
-      
+
       <div className="stat-item">
-        <div className="stat-icon orders"><Package size={18} /></div>
+        <div className="stat-icon orders">
+          <Package size={18} />
+        </div>
         <div className="stat-info">
           <span className="stat-label">Pedidos Pendientes</span>
           <span className="stat-value">{pendingOrders}</span>
         </div>
       </div>
-      
+
       <div className="stat-divider" />
-      
+
       <div className="stat-item">
-        <div className="stat-icon sales"><TrendingUp size={18} /></div>
+        <div className="stat-icon sales">
+          <TrendingUp size={18} />
+        </div>
         <div className="stat-info">
           <span className="stat-label">Ventas Hoy</span>
           <span className="stat-value">{salesToday}</span>
         </div>
       </div>
-      
+
       <div className="stat-divider" />
-      
+
       <div className="stat-item">
-        <div className="stat-icon revenue"><DollarSign size={18} /></div>
+        <div className="stat-icon revenue">
+          <DollarSign size={18} />
+        </div>
         <div className="stat-info">
           <span className="stat-label">Ingresos Totales (Mes)</span>
-          <span className="stat-value">${Number(totalRevenue || 0).toLocaleString('es-EC', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+          <span className="stat-value">
+            $
+            {Number(totalRevenue || 0).toLocaleString('es-EC', {
+              minimumFractionDigits: 2,
+              maximumFractionDigits: 2,
+            })}
+          </span>
         </div>
       </div>
 
@@ -69,8 +83,14 @@ export default function QuickStatsBanner({
         }
 
         @keyframes slideDown {
-          from { opacity: 0; transform: translateY(-10px); }
-          to { opacity: 1; transform: translateY(0); }
+          from {
+            opacity: 0;
+            transform: translateY(-10px);
+          }
+          to {
+            opacity: 1;
+            transform: translateY(0);
+          }
         }
 
         .stat-item {
@@ -91,10 +111,18 @@ export default function QuickStatsBanner({
           flex-shrink: 0;
         }
 
-        .stat-icon.imports { background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%); }
-        .stat-icon.orders { background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); }
-        .stat-icon.sales { background: linear-gradient(135deg, #10b981 0%, #059669 100%); }
-        .stat-icon.revenue { background: linear-gradient(135deg, #064035 0%, #032a22 100%); }
+        .stat-icon.imports {
+          background: linear-gradient(135deg, #3b82f6 0%, #2563eb 100%);
+        }
+        .stat-icon.orders {
+          background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%);
+        }
+        .stat-icon.sales {
+          background: linear-gradient(135deg, #10b981 0%, #059669 100%);
+        }
+        .stat-icon.revenue {
+          background: linear-gradient(135deg, #064035 0%, #032a22 100%);
+        }
 
         .stat-info {
           display: flex;

@@ -7,7 +7,7 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend
+  Legend,
 } from 'recharts';
 import { Activity } from 'lucide-react';
 
@@ -63,59 +63,58 @@ export default function WeeklyFlowChartWidget({ data }: Props) {
     <div className="card chart-widget-container">
       <div className="widget-header">
         <div>
-          <h3><Activity size={18} className="header-icon" /> Flujo de Caja (Últimos 7 días)</h3>
+          <h3>
+            <Activity size={18} className="header-icon" /> Flujo de Caja (Últimos 7 días)
+          </h3>
           <p className="widget-desc">Entradas por ventas vs. Salidas por importaciones</p>
         </div>
       </div>
       <div className="chart-wrapper">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart
-            data={data}
-            margin={{ top: 10, right: 10, left: -20, bottom: 0 }}
-          >
+          <AreaChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
             <defs>
               <linearGradient id="colorIncome" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#10b981" stopOpacity={0.3}/>
-                <stop offset="95%" stopColor="#10b981" stopOpacity={0}/>
+                <stop offset="5%" stopColor="#10b981" stopOpacity={0.3} />
+                <stop offset="95%" stopColor="#10b981" stopOpacity={0} />
               </linearGradient>
               <linearGradient id="colorExpense" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="5%" stopColor="#ef4444" stopOpacity={0.3}/>
-                <stop offset="95%" stopColor="#ef4444" stopOpacity={0}/>
+                <stop offset="5%" stopColor="#ef4444" stopOpacity={0.3} />
+                <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
               </linearGradient>
             </defs>
             <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e2e8f0" />
-            <XAxis 
-              dataKey="day" 
-              axisLine={false} 
-              tickLine={false} 
-              tick={{ fontSize: 12, fill: '#64748b' }} 
+            <XAxis
+              dataKey="day"
+              axisLine={false}
+              tickLine={false}
+              tick={{ fontSize: 12, fill: '#64748b' }}
               dy={10}
             />
-            <YAxis 
-              axisLine={false} 
-              tickLine={false} 
-              tick={{ fontSize: 12, fill: '#64748b' }} 
+            <YAxis
+              axisLine={false}
+              tickLine={false}
+              tick={{ fontSize: 12, fill: '#64748b' }}
               tickFormatter={(value) => `$${value}`}
             />
             <Tooltip content={<CustomTooltip />} />
             <Legend verticalAlign="top" height={36} iconType="circle" />
-            <Area 
-              type="monotone" 
-              dataKey="income" 
-              name="Ingresos" 
-              stroke="#10b981" 
+            <Area
+              type="monotone"
+              dataKey="income"
+              name="Ingresos"
+              stroke="#10b981"
               strokeWidth={3}
-              fillOpacity={1} 
-              fill="url(#colorIncome)" 
+              fillOpacity={1}
+              fill="url(#colorIncome)"
             />
-            <Area 
-              type="monotone" 
-              dataKey="expense" 
-              name="Gastos" 
-              stroke="#ef4444" 
+            <Area
+              type="monotone"
+              dataKey="expense"
+              name="Gastos"
+              stroke="#ef4444"
               strokeWidth={3}
-              fillOpacity={1} 
-              fill="url(#colorExpense)" 
+              fillOpacity={1}
+              fill="url(#colorExpense)"
             />
           </AreaChart>
         </ResponsiveContainer>
@@ -127,7 +126,7 @@ export default function WeeklyFlowChartWidget({ data }: Props) {
           border-radius: 24px;
           border: 1px solid var(--border);
           overflow: hidden;
-          box-shadow: 0 1px 3px rgba(0,0,0,0.02);
+          box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
           display: flex;
           flex-direction: column;
           height: 100%;
@@ -170,7 +169,7 @@ export default function WeeklyFlowChartWidget({ data }: Props) {
         :global(.custom-tooltip) {
           background: rgba(255, 255, 255, 0.95);
           border: 1px solid var(--border);
-          box-shadow: 0 4px 12px rgba(0,0,0,0.08);
+          box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
           border-radius: 12px;
           padding: 12px 16px;
           backdrop-filter: blur(8px);

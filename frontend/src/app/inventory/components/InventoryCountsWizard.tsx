@@ -172,7 +172,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
       const finalized = await res.json();
       setCurrentCount(finalized);
       setActiveStep(4);
-      setNotice(`Conteo ${finalized.count_number} conciliado y ajustado exitosamente. Congelamiento liberado.`);
+      setNotice(
+        `Conteo ${finalized.count_number} conciliado y ajustado exitosamente. Congelamiento liberado.`,
+      );
       fetchCounts();
       if (onCountReconciled) onCountReconciled();
     } catch (err: any) {
@@ -201,7 +203,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
         <div>
           <h2>Auditoría Física y Congelamiento</h2>
           <p className="subtitle">
-            Toma de inventario estructurada por pasos: congelamiento de movimientos, registro ciego o asistido, cálculo de discrepancias y regularización automática con capas de costo FIFO.
+            Toma de inventario estructurada por pasos: congelamiento de movimientos, registro ciego
+            o asistido, cálculo de discrepancias y regularización automática con capas de costo
+            FIFO.
           </p>
         </div>
         <div className="header-actions">
@@ -251,7 +255,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
           </div>
           <div className="stat-info">
             <span className="stat-label">En Conteo / Congeladas</span>
-            <span className="stat-value">{counts.filter((c) => c.status === 'counting').length}</span>
+            <span className="stat-value">
+              {counts.filter((c) => c.status === 'counting').length}
+            </span>
           </div>
         </div>
 
@@ -261,7 +267,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
           </div>
           <div className="stat-info">
             <span className="stat-label">Conciliadas</span>
-            <span className="stat-value">{counts.filter((c) => c.status === 'reconciled').length}</span>
+            <span className="stat-value">
+              {counts.filter((c) => c.status === 'reconciled').length}
+            </span>
           </div>
         </div>
 
@@ -271,7 +279,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
           </div>
           <div className="stat-info">
             <span className="stat-label">Líneas Auditadas</span>
-            <span className="stat-value">{counts.reduce((a, c) => a + Number(c.total_lines || 0), 0)}</span>
+            <span className="stat-value">
+              {counts.reduce((a, c) => a + Number(c.total_lines || 0), 0)}
+            </span>
           </div>
         </div>
       </div>
@@ -337,7 +347,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                       </span>
                     </td>
                     <td>
-                      <span className="sub-text">{new Date(c.cut_off_date || c.created_at).toLocaleString()}</span>
+                      <span className="sub-text">
+                        {new Date(c.cut_off_date || c.created_at).toLocaleString()}
+                      </span>
                     </td>
                     <td style={{ textAlign: 'center', fontWeight: 600 }}>{c.total_lines || 0}</td>
                     <td style={{ textAlign: 'center' }}>
@@ -438,7 +450,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                       <select
                         required
                         value={createForm.warehouse_id}
-                        onChange={(e) => setCreateForm({ ...createForm, warehouse_id: e.target.value })}
+                        onChange={(e) =>
+                          setCreateForm({ ...createForm, warehouse_id: e.target.value })
+                        }
                         disabled={Boolean(currentCount)}
                       >
                         <option value="">Seleccione bodega...</option>
@@ -454,7 +468,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                       <label>Modalidad de Conteo *</label>
                       <select
                         value={createForm.count_type}
-                        onChange={(e) => setCreateForm({ ...createForm, count_type: e.target.value as any })}
+                        onChange={(e) =>
+                          setCreateForm({ ...createForm, count_type: e.target.value as any })
+                        }
                         disabled={Boolean(currentCount)}
                       >
                         <option value="full">Conteo General (Toda la Bodega)</option>
@@ -484,19 +500,27 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                       type="checkbox"
                       id="freeze_locations_chk"
                       checked={createForm.freeze_locations}
-                      onChange={(e) => setCreateForm({ ...createForm, freeze_locations: e.target.checked })}
+                      onChange={(e) =>
+                        setCreateForm({ ...createForm, freeze_locations: e.target.checked })
+                      }
                       disabled={Boolean(currentCount)}
                     />
                     <label htmlFor="freeze_locations_chk">
                       <strong>Activar Congelamiento Transaccional Temporal:</strong>
                       <span>
-                        Bloquea inmediatamente las salidas comerciales y despachos de esta bodega mientras dure el conteo para garantizar un corte exacto y evitar discrepancias artificiales.
+                        Bloquea inmediatamente las salidas comerciales y despachos de esta bodega
+                        mientras dure el conteo para garantizar un corte exacto y evitar
+                        discrepancias artificiales.
                       </span>
                     </label>
                   </div>
 
                   <div className="modal-footer" style={{ padding: '16px 0 0', marginTop: 20 }}>
-                    <button type="button" className="btn-secondary" onClick={() => setShowWizard(false)}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setShowWizard(false)}
+                    >
                       Cancelar
                     </button>
                     {currentCount ? (
@@ -513,7 +537,8 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                         className="btn-confirm"
                         disabled={busy || !createForm.warehouse_id}
                       >
-                        {busy ? 'Iniciando...' : 'Iniciar Conteo y Congelar'} <ArrowRight size={16} />
+                        {busy ? 'Iniciando...' : 'Iniciar Conteo y Congelar'}{' '}
+                        <ArrowRight size={16} />
                       </button>
                     )}
                   </div>
@@ -523,7 +548,14 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
               {/* PASO 2: TOMA FÍSICA */}
               {activeStep === 2 && (
                 <div>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+                  <div
+                    style={{
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      marginBottom: 16,
+                    }}
+                  >
                     <span className="sub-text">
                       Ingrese la cantidad física real hallada en cada posición auditada.
                     </span>
@@ -547,7 +579,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                         {countLines.map((line, idx) => (
                           <tr key={line.id} className="table-row">
                             <td>
-                              <strong style={{ fontFamily: 'monospace' }}>{line.location_code}</strong>
+                              <strong style={{ fontFamily: 'monospace' }}>
+                                {line.location_code}
+                              </strong>
                             </td>
                             <td>
                               <strong>{line.product_name}</strong>
@@ -592,7 +626,11 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                   </div>
 
                   <div className="modal-footer" style={{ padding: '16px 0 0', marginTop: 20 }}>
-                    <button type="button" className="btn-secondary" onClick={() => setActiveStep(1)}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setActiveStep(1)}
+                    >
                       <ArrowLeft size={16} /> Parámetros
                     </button>
                     <button
@@ -614,7 +652,10 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                     <div className="stat-card">
                       <div className="stat-info">
                         <span className="stat-label">Posiciones con Diferencias</span>
-                        <span className="stat-value" style={{ color: totalVariances > 0 ? '#ea580c' : '#059669' }}>
+                        <span
+                          className="stat-value"
+                          style={{ color: totalVariances > 0 ? '#ea580c' : '#059669' }}
+                        >
                           {totalVariances}
                         </span>
                       </div>
@@ -625,7 +666,10 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                         <span className="stat-label">Impacto Neto en Costo FIFO</span>
                         <span
                           className="stat-value"
-                          style={{ color: netValuationImpact < 0 ? '#dc2626' : '#059669', fontFamily: 'monospace' }}
+                          style={{
+                            color: netValuationImpact < 0 ? '#dc2626' : '#059669',
+                            fontFamily: 'monospace',
+                          }}
                         >
                           ${netValuationImpact.toFixed(2)} USD
                         </span>
@@ -635,7 +679,16 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                     <div className="stat-card">
                       <div className="stat-info">
                         <span className="stat-label">Congelamiento Bodega</span>
-                        <span className="stat-value" style={{ fontSize: '1rem', color: '#ea580c', display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span
+                          className="stat-value"
+                          style={{
+                            fontSize: '1rem',
+                            color: '#ea580c',
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 6,
+                          }}
+                        >
                           <Lock size={16} /> Activo
                         </span>
                       </div>
@@ -659,7 +712,8 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                         {countLines.map((line) => {
                           const variance = Number(
                             line.variance ??
-                              Number(line.counted_quantity || 0) - Number(line.expected_quantity || 0),
+                              Number(line.counted_quantity || 0) -
+                                Number(line.expected_quantity || 0),
                           );
                           const costImpact = variance * Number(line.unit_cost_fifo || 0);
 
@@ -675,7 +729,13 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                               <td style={{ textAlign: 'right', fontFamily: 'monospace' }}>
                                 {line.expected_quantity}
                               </td>
-                              <td style={{ textAlign: 'right', fontFamily: 'monospace', fontWeight: 700 }}>
+                              <td
+                                style={{
+                                  textAlign: 'right',
+                                  fontFamily: 'monospace',
+                                  fontWeight: 700,
+                                }}
+                              >
                                 {line.counted_quantity ?? line.expected_quantity}
                               </td>
                               <td style={{ textAlign: 'right' }}>
@@ -691,7 +751,8 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                                 ${costImpact.toFixed(2)}
                               </td>
                               <td style={{ fontStyle: 'italic', color: 'var(--muted-foreground)' }}>
-                                {line.reason || (variance === 0 ? 'Sin diferencia' : 'Pendiente justificación')}
+                                {line.reason ||
+                                  (variance === 0 ? 'Sin diferencia' : 'Pendiente justificación')}
                               </td>
                             </tr>
                           );
@@ -701,7 +762,11 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                   </div>
 
                   <div className="modal-footer" style={{ padding: '16px 0 0', marginTop: 20 }}>
-                    <button type="button" className="btn-secondary" onClick={() => setActiveStep(2)}>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setActiveStep(2)}
+                    >
                       <ArrowLeft size={16} /> Recontar Físico
                     </button>
                     <button
@@ -710,7 +775,8 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                       disabled={busy || currentCount?.status === 'reconciled'}
                       onClick={handleReconcileAndAdjust}
                     >
-                      {busy ? 'Aplicando Ajustes...' : 'Aprobar Conciliación y Aplicar FIFO'} <CheckCircle2 size={16} />
+                      {busy ? 'Aplicando Ajustes...' : 'Aprobar Conciliación y Aplicar FIFO'}{' '}
+                      <CheckCircle2 size={16} />
                     </button>
                   </div>
                 </div>
@@ -737,8 +803,17 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                   <h3 style={{ fontSize: '1.25rem', fontWeight: 800, margin: '0 0 8px' }}>
                     Conteo Conciliado y Regularizado
                   </h3>
-                  <p style={{ color: 'var(--muted-foreground)', fontSize: '0.9rem', maxWidth: 480, margin: '0 auto 24px' }}>
-                    Se han generado los movimientos inmutables de ajuste físico-contable con consumo y creación de capas FIFO correspondientes. El congelamiento transaccional de la bodega ha sido liberado automáticamente.
+                  <p
+                    style={{
+                      color: 'var(--muted-foreground)',
+                      fontSize: '0.9rem',
+                      maxWidth: 480,
+                      margin: '0 auto 24px',
+                    }}
+                  >
+                    Se han generado los movimientos inmutables de ajuste físico-contable con consumo
+                    y creación de capas FIFO correspondientes. El congelamiento transaccional de la
+                    bodega ha sido liberado automáticamente.
                   </p>
 
                   <div className="summary-box">
@@ -752,7 +827,9 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                     </div>
                     <div className="summary-row">
                       <span>Impacto Neto en Costo FIFO:</span>
-                      <strong style={{ color: '#059669' }}>${netValuationImpact.toFixed(2)} USD</strong>
+                      <strong style={{ color: '#059669' }}>
+                        ${netValuationImpact.toFixed(2)} USD
+                      </strong>
                     </div>
                     <div className="summary-row">
                       <span>Estado Final:</span>
@@ -762,7 +839,10 @@ export default function InventoryCountsWizard({ onCountReconciled }: InventoryCo
                     </div>
                   </div>
 
-                  <div className="modal-footer" style={{ padding: '24px 0 0', justifyContent: 'center' }}>
+                  <div
+                    className="modal-footer"
+                    style={{ padding: '24px 0 0', justifyContent: 'center' }}
+                  >
                     <button
                       className="btn-primary"
                       onClick={() => {

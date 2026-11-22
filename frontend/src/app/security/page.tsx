@@ -1,7 +1,7 @@
-"use client";
+'use client';
 
-import { useCallback, useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Activity,
   Building2,
@@ -13,31 +13,31 @@ import {
   RefreshCw,
   ShieldCheck,
   Users,
-} from "lucide-react";
-import Navbar from "../../components/Navbar";
-import { useAuth } from "../../components/AuthProvider";
+} from 'lucide-react';
+import Navbar from '../../components/Navbar';
+import { useAuth } from '../../components/AuthProvider';
 
 type Tab =
-  | "overview"
-  | "departments"
-  | "branches"
-  | "approvals"
-  | "sessions"
-  | "attempts"
-  | "audit"
-  | "policies"
-  | "invitations";
+  | 'overview'
+  | 'departments'
+  | 'branches'
+  | 'approvals'
+  | 'sessions'
+  | 'attempts'
+  | 'audit'
+  | 'policies'
+  | 'invitations';
 type AnyRow = Record<string, any>;
 const tabs: { id: Tab; label: string; icon: any }[] = [
-  { id: "overview", label: "Panel general", icon: ShieldCheck },
-  { id: "departments", label: "Departamentos y cargos", icon: Building2 },
-  { id: "branches", label: "Sucursales y accesos", icon: Users },
-  { id: "approvals", label: "Aprobaciones", icon: ClipboardCheck },
-  { id: "sessions", label: "Sesiones", icon: Monitor },
-  { id: "attempts", label: "Intentos de acceso", icon: KeyRound },
-  { id: "audit", label: "Auditoría", icon: Activity },
-  { id: "policies", label: "Políticas", icon: KeyRound },
-  { id: "invitations", label: "Invitaciones", icon: MailPlus },
+  { id: 'overview', label: 'Panel general', icon: ShieldCheck },
+  { id: 'departments', label: 'Departamentos y cargos', icon: Building2 },
+  { id: 'branches', label: 'Sucursales y accesos', icon: Users },
+  { id: 'approvals', label: 'Aprobaciones', icon: ClipboardCheck },
+  { id: 'sessions', label: 'Sesiones', icon: Monitor },
+  { id: 'attempts', label: 'Intentos de acceso', icon: KeyRound },
+  { id: 'audit', label: 'Auditoría', icon: Activity },
+  { id: 'policies', label: 'Políticas', icon: KeyRound },
+  { id: 'invitations', label: 'Invitaciones', icon: MailPlus },
 ];
 const initialPolicy = {
   min_password_length: 10,
@@ -50,10 +50,10 @@ const initialPolicy = {
 export default function SecurityPage() {
   const { user, token, isLoading } = useAuth(),
     router = useRouter();
-  const [tab, setTab] = useState<Tab>("overview"),
+  const [tab, setTab] = useState<Tab>('overview'),
     [loading, setLoading] = useState(true),
-    [error, setError] = useState(""),
-    [notice, setNotice] = useState("");
+    [error, setError] = useState(''),
+    [notice, setNotice] = useState('');
   const [users, setUsers] = useState<AnyRow[]>([]),
     [roles, setRoles] = useState<AnyRow[]>([]),
     [departments, setDepartments] = useState<AnyRow[]>([]),
@@ -66,34 +66,33 @@ export default function SecurityPage() {
     [invitations, setInvitations] = useState<AnyRow[]>([]),
     [policy, setPolicy] = useState(initialPolicy);
   const [departmentForm, setDepartmentForm] = useState({
-      name: "",
-      description: "",
+      name: '',
+      description: '',
     }),
-    [position, setPosition] = useState({ department_id: "", name: "" }),
+    [position, setPosition] = useState({ department_id: '', name: '' }),
     [workflowForm, setWorkflowForm] = useState({
-      name: "",
-      module: "imports",
-      operation: "settlement",
+      name: '',
+      module: 'imports',
+      operation: 'settlement',
       amount_threshold: 0,
-      approver_role: "gerente_general",
+      approver_role: 'gerente_general',
       require_distinct_actor: true,
     }),
     [requestForm, setRequestForm] = useState({
-      workflow_id: "",
-      record_type: "",
-      record_id: "",
+      workflow_id: '',
+      record_type: '',
+      record_id: '',
       amount: 0,
-      reason: "",
+      reason: '',
     }),
-    [inviteForm, setInviteForm] = useState({ email: "", role_key: "user" }),
-    [inviteLink, setInviteLink] = useState("");
+    [inviteForm, setInviteForm] = useState({ email: '', role_key: 'user' }),
+    [inviteLink, setInviteLink] = useState('');
   const canAdmin = Boolean(
-    user?.roles?.some((role) => ["admin", "erp_admin"].includes(role)) ||
-    user?.role === "admin",
+    user?.roles?.some((role) => ['admin', 'erp_admin'].includes(role)) || user?.role === 'admin',
   );
   const headers = {
-    Authorization: `Bearer ${token || ""}`,
-    "Content-Type": "application/json",
+    Authorization: `Bearer ${token || ''}`,
+    'Content-Type': 'application/json',
   };
   const fetchJson = useCallback(
     async (path: string, options?: RequestInit) => {
@@ -109,13 +108,8 @@ export default function SecurityPage() {
         body = { message: raw.slice(0, 240) };
       }
       if (!response.ok) {
-        const detail = Array.isArray(body.message)
-          ? body.message.join(", ")
-          : body.message;
-        throw new Error(
-          detail ||
-            `El servidor respondió ${response.status} al consultar ${path}.`,
-        );
+        const detail = Array.isArray(body.message) ? body.message.join(', ') : body.message;
+        throw new Error(detail || `El servidor respondió ${response.status} al consultar ${path}.`);
       }
       return body;
     },
@@ -124,24 +118,24 @@ export default function SecurityPage() {
   const loadAll = useCallback(async () => {
     if (!token) return;
     setLoading(true);
-    setError("");
+    setError('');
     try {
       const pairs = await Promise.allSettled([
-        fetchJson("/users"),
-        fetchJson("/company/roles/catalog"),
-        fetchJson("/security/departments"),
-        fetchJson("/security/branches"),
-        fetchJson("/security/sessions"),
-        fetchJson("/security/login-attempts?limit=200"),
-        fetchJson("/security/audit?limit=100"),
-        fetchJson("/security/approval-workflows"),
-        fetchJson("/security/approval-requests"),
-        fetchJson("/security/invitations"),
-        fetchJson("/security/policy"),
+        fetchJson('/users'),
+        fetchJson('/company/roles/catalog'),
+        fetchJson('/security/departments'),
+        fetchJson('/security/branches'),
+        fetchJson('/security/sessions'),
+        fetchJson('/security/login-attempts?limit=200'),
+        fetchJson('/security/audit?limit=100'),
+        fetchJson('/security/approval-workflows'),
+        fetchJson('/security/approval-requests'),
+        fetchJson('/security/invitations'),
+        fetchJson('/security/policy'),
       ]);
       const put = (index: number, setter: (v: any) => void) => {
         const result = pairs[index];
-        if (result.status === "fulfilled") setter(result.value);
+        if (result.status === 'fulfilled') setter(result.value);
       };
       put(0, setUsers);
       put(1, setRoles);
@@ -154,99 +148,95 @@ export default function SecurityPage() {
       put(8, setRequests);
       put(9, setInvitations);
       put(10, (value) => setPolicy({ ...initialPolicy, ...value }));
-      const failed = pairs.find((item) => item.status === "rejected");
-      if (failed?.status === "rejected")
+      const failed = pairs.find((item) => item.status === 'rejected');
+      if (failed?.status === 'rejected')
         setError(
           failed.reason instanceof Error
             ? failed.reason.message
-            : "Algunas secciones no se pudieron cargar.",
+            : 'Algunas secciones no se pudieron cargar.',
         );
     } finally {
       setLoading(false);
     }
   }, [fetchJson, token]);
   useEffect(() => {
-    if (!isLoading && !canAdmin) router.replace("/dashboard");
+    if (!isLoading && !canAdmin) router.replace('/dashboard');
   }, [isLoading, canAdmin, router]);
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
   const run = async (action: () => Promise<void>) => {
-    setError("");
-    setNotice("");
+    setError('');
+    setNotice('');
     try {
       await action();
-      setNotice("Cambios guardados.");
+      setNotice('Cambios guardados.');
       await loadAll();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Ocurrió un error.");
+      setError(e instanceof Error ? e.message : 'Ocurrió un error.');
     }
   };
   const createDepartment = () =>
     run(async () => {
-      await fetchJson("/security/departments", {
-        method: "POST",
+      await fetchJson('/security/departments', {
+        method: 'POST',
         body: JSON.stringify(departmentForm),
       });
-      setDepartmentForm({ name: "", description: "" });
+      setDepartmentForm({ name: '', description: '' });
     });
   const createPosition = () =>
     run(async () => {
-      await fetchJson(
-        `/security/departments/${position.department_id}/positions`,
-        { method: "POST", body: JSON.stringify({ name: position.name }) },
-      );
-      setPosition({ ...position, name: "" });
+      await fetchJson(`/security/departments/${position.department_id}/positions`, {
+        method: 'POST',
+        body: JSON.stringify({ name: position.name }),
+      });
+      setPosition({ ...position, name: '' });
     });
   const createWorkflow = () =>
     run(async () => {
-      await fetchJson("/security/approval-workflows", {
-        method: "POST",
+      await fetchJson('/security/approval-workflows', {
+        method: 'POST',
         body: JSON.stringify(workflowForm),
       });
-      setWorkflowForm({ ...workflowForm, name: "" });
+      setWorkflowForm({ ...workflowForm, name: '' });
     });
   const createApprovalRequest = () =>
     run(async () => {
-      await fetchJson("/security/approval-requests", {
-        method: "POST",
+      await fetchJson('/security/approval-requests', {
+        method: 'POST',
         body: JSON.stringify(requestForm),
       });
       setRequestForm({
         ...requestForm,
-        record_type: "",
-        record_id: "",
+        record_type: '',
+        record_id: '',
         amount: 0,
-        reason: "",
+        reason: '',
       });
     });
   const createInvitation = () =>
     run(async () => {
-      const result = await fetchJson("/security/invitations", {
-        method: "POST",
+      const result = await fetchJson('/security/invitations', {
+        method: 'POST',
         body: JSON.stringify(inviteForm),
       });
       const link = `${window.location.origin}/accept-invitation?token=${result.invitation_token}`;
       setInviteLink(link);
       await navigator.clipboard?.writeText(link);
-      setInviteForm({ ...inviteForm, email: "" });
+      setInviteForm({ ...inviteForm, email: '' });
     });
-  const decision = (
-    request: AnyRow,
-    value: "approved" | "rejected" | "returned",
-  ) => {
-    const note = window.prompt("Escribe la justificación de la decisión:");
+  const decision = (request: AnyRow, value: 'approved' | 'rejected' | 'returned') => {
+    const note = window.prompt('Escribe la justificación de la decisión:');
     if (!note?.trim()) return;
     void run(async () => {
       await fetchJson(`/security/approval-requests/${request.id}`, {
-        method: "PATCH",
+        method: 'PATCH',
         body: JSON.stringify({ decision: value, decision_note: note }),
       });
     });
   };
-  if (isLoading || !canAdmin)
-    return <div className="security-wait">Cargando seguridad…</div>;
-  const pending = requests.filter((r) => r.status === "pending").length;
+  if (isLoading || !canAdmin) return <div className="security-wait">Cargando seguridad…</div>;
+  const pending = requests.filter((r) => r.status === 'pending').length;
   return (
     <div className="dashboard-layout">
       <Navbar />
@@ -255,9 +245,7 @@ export default function SecurityPage() {
           <div>
             <span className="security-eyebrow">ADMINISTRACIÓN Y CONTROL</span>
             <h1>Usuarios y seguridad</h1>
-            <p>
-              Identidades, permisos, actividad y aprobaciones de la empresa.
-            </p>
+            <p>Identidades, permisos, actividad y aprobaciones de la empresa.</p>
           </div>
           <button className="security-refresh" onClick={() => void loadAll()}>
             <RefreshCw size={16} />
@@ -270,12 +258,12 @@ export default function SecurityPage() {
             return (
               <button
                 key={item.id}
-                className={tab === item.id ? "active" : ""}
+                className={tab === item.id ? 'active' : ''}
                 onClick={() => setTab(item.id)}
               >
                 <Icon size={16} />
                 {item.label}
-                {item.id === "approvals" && pending > 0 && <b>{pending}</b>}
+                {item.id === 'approvals' && pending > 0 && <b>{pending}</b>}
               </button>
             );
           })}
@@ -287,7 +275,7 @@ export default function SecurityPage() {
             <RefreshCw className="spin" /> Cargando registros…
           </div>
         )}
-        {!loading && tab === "overview" && (
+        {!loading && tab === 'overview' && (
           <>
             <div className="security-metrics">
               <Metric
@@ -295,29 +283,14 @@ export default function SecurityPage() {
                 label="Usuarios activos"
                 value={users.filter((x) => x.is_active).length}
               />
-              <Metric
-                icon={<ShieldCheck />}
-                label="Roles configurados"
-                value={roles.length}
-              />
-              <Metric
-                icon={<Monitor />}
-                label="Sesiones activas"
-                value={sessions.length}
-              />
-              <Metric
-                icon={<ClipboardCheck />}
-                label="Aprobaciones pendientes"
-                value={pending}
-              />
+              <Metric icon={<ShieldCheck />} label="Roles configurados" value={roles.length} />
+              <Metric icon={<Monitor />} label="Sesiones activas" value={sessions.length} />
+              <Metric icon={<ClipboardCheck />} label="Aprobaciones pendientes" value={pending} />
             </div>
             <div className="security-overview-grid">
               <section className="security-panel">
                 <h2>Centro de control</h2>
-                <p>
-                  Administra permisos desde Configuración y cuentas desde
-                  Usuarios.
-                </p>
+                <p>Administra permisos desde Configuración y cuentas desde Usuarios.</p>
                 <div className="security-shortcuts">
                   <a href="/users">
                     <Users size={18} />
@@ -327,11 +300,11 @@ export default function SecurityPage() {
                     <ShieldCheck size={18} />
                     Roles y permisos
                   </a>
-                  <button onClick={() => setTab("audit")}>
+                  <button onClick={() => setTab('audit')}>
                     <Activity size={18} />
                     Ver auditoría
                   </button>
-                  <button onClick={() => setTab("policies")}>
+                  <button onClick={() => setTab('policies')}>
                     <KeyRound size={18} />
                     Políticas de acceso
                   </button>
@@ -344,18 +317,13 @@ export default function SecurityPage() {
                     <span className="activity-dot" />
                     <div>
                       <strong>
-                        {row.actor_name || row.actor_id || "Sistema"} ·{" "}
-                        {row.action}
+                        {row.actor_name || row.actor_id || 'Sistema'} · {row.action}
                       </strong>
                       <small>
                         {row.resource} · {date(row.created_at)}
                       </small>
                     </div>
-                    <span
-                      className={
-                        row.status_code < 400 ? "status-ok" : "status-fail"
-                      }
-                    >
+                    <span className={row.status_code < 400 ? 'status-ok' : 'status-fail'}>
                       {row.status_code}
                     </span>
                   </div>
@@ -365,7 +333,7 @@ export default function SecurityPage() {
             </div>
           </>
         )}
-        {!loading && tab === "departments" && (
+        {!loading && tab === 'departments' && (
           <div className="security-columns">
             <section className="security-panel">
               <h2>Departamentos</h2>
@@ -390,10 +358,7 @@ export default function SecurityPage() {
                     })
                   }
                 />
-                <button
-                  onClick={() => void createDepartment()}
-                  disabled={!departmentForm.name}
-                >
+                <button onClick={() => void createDepartment()} disabled={!departmentForm.name}>
                   <Plus size={16} />
                   Crear departamento
                 </button>
@@ -403,8 +368,7 @@ export default function SecurityPage() {
                   <div>
                     <strong>{d.name}</strong>
                     <small>
-                      {d.description || "Sin descripción"} ·{" "}
-                      {d.positions?.length || 0} cargos
+                      {d.description || 'Sin descripción'} · {d.positions?.length || 0} cargos
                     </small>
                   </div>
                 </div>
@@ -415,9 +379,7 @@ export default function SecurityPage() {
               <div className="security-form">
                 <select
                   value={position.department_id}
-                  onChange={(e) =>
-                    setPosition({ ...position, department_id: e.target.value })
-                  }
+                  onChange={(e) => setPosition({ ...position, department_id: e.target.value })}
                 >
                   <option value="">Departamento</option>
                   {departments.map((d) => (
@@ -429,9 +391,7 @@ export default function SecurityPage() {
                 <input
                   placeholder="Nombre del cargo"
                   value={position.name}
-                  onChange={(e) =>
-                    setPosition({ ...position, name: e.target.value })
-                  }
+                  onChange={(e) => setPosition({ ...position, name: e.target.value })}
                 />
                 <button
                   onClick={() => void createPosition()}
@@ -454,12 +414,12 @@ export default function SecurityPage() {
             </section>
           </div>
         )}
-        {!loading && tab === "branches" && (
+        {!loading && tab === 'branches' && (
           <section className="security-panel">
             <h2>Sucursales y alcance</h2>
             <p className="security-muted">
-              Asigna sucursales desde la edición de cada usuario. Las
-              autorizaciones se guardan en el servidor por empresa.
+              Asigna sucursales desde la edición de cada usuario. Las autorizaciones se guardan en
+              el servidor por empresa.
             </p>
             <div className="security-table-wrap">
               <table>
@@ -476,10 +436,10 @@ export default function SecurityPage() {
                   {branches.map((b) => (
                     <tr key={b.id}>
                       <td>{b.name}</td>
-                      <td>{b.city || "—"}</td>
+                      <td>{b.city || '—'}</td>
                       <td>{b.code}</td>
                       <td>{b.member_count}</td>
-                      <td>{b.is_active ? "Activa" : "Inactiva"}</td>
+                      <td>{b.is_active ? 'Activa' : 'Inactiva'}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -487,7 +447,7 @@ export default function SecurityPage() {
             </div>
           </section>
         )}
-        {!loading && tab === "approvals" && (
+        {!loading && tab === 'approvals' && (
           <>
             <div className="security-columns">
               <section className="security-panel">
@@ -496,9 +456,7 @@ export default function SecurityPage() {
                   <input
                     placeholder="Nombre del flujo"
                     value={workflowForm.name}
-                    onChange={(e) =>
-                      setWorkflowForm({ ...workflowForm, name: e.target.value })
-                    }
+                    onChange={(e) => setWorkflowForm({ ...workflowForm, name: e.target.value })}
                   />
                   <div className="security-form-pair">
                     <select
@@ -510,13 +468,7 @@ export default function SecurityPage() {
                         })
                       }
                     >
-                      {[
-                        "imports",
-                        "sales",
-                        "inventory",
-                        "finance",
-                        "purchases",
-                      ].map((x) => (
+                      {['imports', 'sales', 'inventory', 'finance', 'purchases'].map((x) => (
                         <option key={x} value={x}>
                           {x}
                         </option>
@@ -575,10 +527,7 @@ export default function SecurityPage() {
                     />
                     Exigir que solicitante y aprobador sean personas distintas
                   </label>
-                  <button
-                    onClick={() => void createWorkflow()}
-                    disabled={!workflowForm.name}
-                  >
+                  <button onClick={() => void createWorkflow()} disabled={!workflowForm.name}>
                     <Plus size={16} />
                     Guardar flujo
                   </button>
@@ -592,7 +541,7 @@ export default function SecurityPage() {
                       <strong>{w.name}</strong>
                       <small>
                         {w.module}.{w.operation} · desde $
-                        {Number(w.amount_threshold).toLocaleString()} · aprueba{" "}
+                        {Number(w.amount_threshold).toLocaleString()} · aprueba{' '}
                         {w.approver_role_name}
                       </small>
                     </div>
@@ -623,22 +572,15 @@ export default function SecurityPage() {
                           <small className="table-sub">{r.reason}</small>
                         </td>
                         <td>{r.workflow_name}</td>
-                        <td>{r.requester_name || "—"}</td>
+                        <td>{r.requester_name || '—'}</td>
                         <td>${Number(r.amount).toLocaleString()}</td>
                         <td>{r.status}</td>
                         <td>
-                          {r.status === "pending" && (
+                          {r.status === 'pending' && (
                             <div className="security-row-actions">
-                              <button onClick={() => decision(r, "approved")}>
-                                Aprobar
-                              </button>
-                              <button onClick={() => decision(r, "returned")}>
-                                Devolver
-                              </button>
-                              <button
-                                className="danger"
-                                onClick={() => decision(r, "rejected")}
-                              >
+                              <button onClick={() => decision(r, 'approved')}>Aprobar</button>
+                              <button onClick={() => decision(r, 'returned')}>Devolver</button>
+                              <button className="danger" onClick={() => decision(r, 'rejected')}>
                                 Rechazar
                               </button>
                             </div>
@@ -653,35 +595,27 @@ export default function SecurityPage() {
             </section>
           </>
         )}
-        {!loading && tab === "sessions" && (
+        {!loading && tab === 'sessions' && (
           <section className="security-panel">
             <h2>Sesiones activas</h2>
             <p className="security-muted">
-              Revocar una sesión cierra el acceso en la siguiente solicitud del
-              dispositivo.
+              Revocar una sesión cierra el acceso en la siguiente solicitud del dispositivo.
             </p>
             <Rows
               rows={sessions}
               columns={[
-                "full_name",
-                "username",
-                "ip_address",
-                "user_agent",
-                "last_seen_at",
-                "expires_at",
+                'full_name',
+                'username',
+                'ip_address',
+                'user_agent',
+                'last_seen_at',
+                'expires_at',
               ]}
-              labels={[
-                "Usuario",
-                "Cuenta",
-                "IP",
-                "Dispositivo",
-                "Actividad",
-                "Vence",
-              ]}
+              labels={['Usuario', 'Cuenta', 'IP', 'Dispositivo', 'Actividad', 'Vence']}
               action={(r) =>
                 void run(async () => {
                   await fetchJson(`/security/sessions/${r.id}`, {
-                    method: "DELETE",
+                    method: 'DELETE',
                   });
                 })
               }
@@ -689,21 +623,21 @@ export default function SecurityPage() {
             />
           </section>
         )}
-        {!loading && tab === "attempts" && (
+        {!loading && tab === 'attempts' && (
           <section className="security-panel">
             <h2>Intentos de inicio de sesión</h2>
             <p className="security-muted">
-              Los bloqueos temporales se calculan con el límite y periodo
-              configurados en la política.
+              Los bloqueos temporales se calculan con el límite y periodo configurados en la
+              política.
             </p>
             <Rows
               rows={attempts}
-              columns={["username", "ip_address", "succeeded", "attempted_at"]}
-              labels={["Usuario", "IP", "Resultado", "Fecha"]}
+              columns={['username', 'ip_address', 'succeeded', 'attempted_at']}
+              labels={['Usuario', 'IP', 'Resultado', 'Fecha']}
             />
           </section>
         )}
-        {!loading && tab === "audit" && (
+        {!loading && tab === 'audit' && (
           <section className="security-panel">
             <h2>Registro de auditoría</h2>
             <p className="security-muted">
@@ -712,32 +646,24 @@ export default function SecurityPage() {
             <Rows
               rows={audit}
               columns={[
-                "actor_name",
-                "action",
-                "resource",
-                "resource_id",
-                "ip_address",
-                "status_code",
-                "created_at",
+                'actor_name',
+                'action',
+                'resource',
+                'resource_id',
+                'ip_address',
+                'status_code',
+                'created_at',
               ]}
-              labels={[
-                "Usuario",
-                "Acción",
-                "Recurso",
-                "Registro",
-                "IP",
-                "Resultado",
-                "Fecha",
-              ]}
+              labels={['Usuario', 'Acción', 'Recurso', 'Registro', 'IP', 'Resultado', 'Fecha']}
             />
           </section>
         )}
-        {!loading && tab === "policies" && (
+        {!loading && tab === 'policies' && (
           <section className="security-panel policy-panel">
             <h2>Políticas de seguridad</h2>
             <p className="security-muted">
-              Se aplican a toda la empresa. Las sesiones existentes vencen según
-              su tiempo de expiración original.
+              Se aplican a toda la empresa. Las sesiones existentes vencen según su tiempo de
+              expiración original.
             </p>
             <div className="policy-grid">
               <NumberField
@@ -745,18 +671,14 @@ export default function SecurityPage() {
                 min={8}
                 max={128}
                 value={policy.min_password_length}
-                onChange={(v) =>
-                  setPolicy({ ...policy, min_password_length: v })
-                }
+                onChange={(v) => setPolicy({ ...policy, min_password_length: v })}
               />
               <NumberField
                 label="Intentos antes del bloqueo"
                 min={3}
                 max={20}
                 value={policy.max_login_attempts}
-                onChange={(v) =>
-                  setPolicy({ ...policy, max_login_attempts: v })
-                }
+                onChange={(v) => setPolicy({ ...policy, max_login_attempts: v })}
               />
               <NumberField
                 label="Minutos de bloqueo"
@@ -776,9 +698,7 @@ export default function SecurityPage() {
                 <input
                   type="checkbox"
                   checked={policy.require_mfa}
-                  onChange={(e) =>
-                    setPolicy({ ...policy, require_mfa: e.target.checked })
-                  }
+                  onChange={(e) => setPolicy({ ...policy, require_mfa: e.target.checked })}
                 />
                 Exigir MFA
               </label>
@@ -787,8 +707,8 @@ export default function SecurityPage() {
               className="security-primary"
               onClick={() =>
                 void run(async () => {
-                  await fetchJson("/security/policy", {
-                    method: "PATCH",
+                  await fetchJson('/security/policy', {
+                    method: 'PATCH',
                     body: JSON.stringify(policy),
                   });
                 })
@@ -798,41 +718,34 @@ export default function SecurityPage() {
             </button>
           </section>
         )}
-        {!loading && tab === "invitations" && (
+        {!loading && tab === 'invitations' && (
           <div className="security-columns">
             <section className="security-panel">
               <h2>Invitar colaborador</h2>
               <p className="security-muted">
-                Genera un enlace de un solo uso válido por 7 días. Cópialo y
-                compártelo con la persona.
+                Genera un enlace de un solo uso válido por 7 días. Cópialo y compártelo con la
+                persona.
               </p>
               <div className="security-form vertical">
                 <input
                   type="email"
                   placeholder="correo@empresa.com"
                   value={inviteForm.email}
-                  onChange={(e) =>
-                    setInviteForm({ ...inviteForm, email: e.target.value })
-                  }
+                  onChange={(e) => setInviteForm({ ...inviteForm, email: e.target.value })}
                 />
                 <select
                   value={inviteForm.role_key}
-                  onChange={(e) =>
-                    setInviteForm({ ...inviteForm, role_key: e.target.value })
-                  }
+                  onChange={(e) => setInviteForm({ ...inviteForm, role_key: e.target.value })}
                 >
                   {roles
-                    .filter((r) => r.role_key !== "admin")
+                    .filter((r) => r.role_key !== 'admin')
                     .map((r) => (
                       <option key={r.role_key} value={r.role_key}>
                         {r.display_name}
                       </option>
                     ))}
                 </select>
-                <button
-                  onClick={() => void createInvitation()}
-                  disabled={!inviteForm.email}
-                >
+                <button onClick={() => void createInvitation()} disabled={!inviteForm.email}>
                   <MailPlus size={16} />
                   Crear invitación
                 </button>
@@ -841,11 +754,7 @@ export default function SecurityPage() {
                 <div className="invite-link-box">
                   <strong>Enlace copiado</strong>
                   <input readOnly value={inviteLink} />
-                  <button
-                    onClick={() =>
-                      void navigator.clipboard?.writeText(inviteLink)
-                    }
-                  >
+                  <button onClick={() => void navigator.clipboard?.writeText(inviteLink)}>
                     Copiar de nuevo
                   </button>
                 </div>
@@ -858,12 +767,8 @@ export default function SecurityPage() {
                   <div>
                     <strong>{i.email}</strong>
                     <small>
-                      {i.role_name} · vence {date(i.expires_at)} ·{" "}
-                      {i.accepted_at
-                        ? "Aceptada"
-                        : i.revoked_at
-                          ? "Revocada"
-                          : "Pendiente"}
+                      {i.role_name} · vence {date(i.expires_at)} ·{' '}
+                      {i.accepted_at ? 'Aceptada' : i.revoked_at ? 'Revocada' : 'Pendiente'}
                     </small>
                   </div>
                   {!i.accepted_at && !i.revoked_at && (
@@ -872,7 +777,7 @@ export default function SecurityPage() {
                       onClick={() =>
                         void run(async () => {
                           await fetchJson(`/security/invitations/${i.id}`, {
-                            method: "DELETE",
+                            method: 'DELETE',
                           });
                         })
                       }
@@ -898,15 +803,7 @@ export default function SecurityPage() {
   );
 }
 
-function Metric({
-  icon,
-  label,
-  value,
-}: {
-  icon: any;
-  label: string;
-  value: number;
-}) {
+function Metric({ icon, label, value }: { icon: any; label: string; value: number }) {
   return (
     <div className="security-metric">
       <span>{icon}</span>
@@ -922,11 +819,11 @@ function Empty() {
 }
 function date(value: string) {
   return value
-    ? new Date(value).toLocaleString("es-EC", {
-        dateStyle: "medium",
-        timeStyle: "short",
+    ? new Date(value).toLocaleString('es-EC', {
+        dateStyle: 'medium',
+        timeStyle: 'short',
       })
-    : "—";
+    : '—';
 }
 function Rows({
   rows,
@@ -957,21 +854,18 @@ function Rows({
             <tr key={row.id || i}>
               {columns.map((key) => (
                 <td key={key}>
-                  {key.endsWith("_at")
+                  {key.endsWith('_at')
                     ? date(row[key])
-                    : key === "status_code"
+                    : key === 'status_code'
                       ? row[key] < 400
-                        ? "Correcto"
+                        ? 'Correcto'
                         : `Error ${row[key]}`
-                      : String(row[key] ?? "—")}
+                      : String(row[key] ?? '—')}
                 </td>
               ))}
               {action && (
                 <td>
-                  <button
-                    className="security-text-danger"
-                    onClick={() => action(row)}
-                  >
+                  <button className="security-text-danger" onClick={() => action(row)}>
                     {actionLabel}
                   </button>
                 </td>
