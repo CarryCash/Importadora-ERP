@@ -101,7 +101,7 @@ El carrito de `/sales` sigue funcionando sin cambios (salvo el nuevo formato de 
 |---|---|---|
 | 2.1 | Numeración D16 (migración + `createTransaction`) — **hecha** (§8) | ventas concurrentes sin números repetidos; dos empresas con su propia serie |
 | 2.2 | Cajas, sesiones, movimientos, permisos y auditoría (backend) — **hecha** (§8) | una sesión por caja y por cajero; sesión cerrada inmutable; aislamiento entre empresas |
-| 2.3 | Venta POS, vuelto, idempotencia, anulación, reportes X/Z | apertura → ventas mixtas → anulación → cierre con diferencia; Z = suma por forma de pago; reintento con la misma clave no duplica |
+| 2.3 | Venta POS, vuelto, idempotencia, anulación, reportes X/Z — **hecha** (§8) | apertura → ventas mixtas → anulación → cierre con diferencia; Z = suma por forma de pago; reintento con la misma clave no duplica |
 | 2.4 | Pantalla `/pos` | flujo completo en el navegador (escritorio y tableta), impresión del ticket |
 | 2.5 | Migración en la base real (respaldo → ensayo → aplicación) | backend arranca; venta de prueba en una caja real |
 
@@ -139,4 +139,15 @@ SRI y factura electrónica (Etapa 8), tesorería y depósitos bancarios (Etapa 4
 - Auditoría explícita en `audit_logs` (`pos.open`, `pos.cash_in`, `pos.cash_out`, `pos.close`, `pos.force_close`) con fondo, importes, esperado, contado, diferencia y Z, además del registro automático de cada petición.
 - Pruebas `pos-sessions.int-spec.ts` (12/12, 52/52 en total, repetibles): cajas y sus duplicados; el cajero no crea cajas; una sesión por caja y por cajero; validación del fondo; ingresos/egresos; X = fondo + efectivo de ventas no anuladas + ingresos − egresos; un cajero no ve la sesión de otro; cierre con diferencia y motivo; inmutabilidad por API y por SQL; conteo por denominación y Z correlativa; cierre forzado por supervisor; aislamiento entre empresas.
 - Hallazgo: `audit_logs.action` es `VARCHAR(16)`; las acciones del POS usan nombres cortos.
-- **Base real**: pendiente (se aplica junto con la 2.3, o antes si se pide).
+- **Base real**: pendiente; se aplica junto con la 2.3.
+
+### 2.3 Venta, anulación, ticket y búsquedas (2026-11-22)
+
+- `SalesRepository.createTransaction` se divide: `createInTransaction(client, …)` contiene la lógica de la venta (precios, FEFO, IVA, numeración, factura interna) sin abrir ni cerrar la transacción. El carrito de `/sales` sigue usando `createTransaction`, que la envuelve; su comportamiento no cambia. Lo mismo con `cancel` → `cancelInTransaction`.
+- Venta del POS (`POST /api/pos/sales`, `pos.access`, cabecera `Idempotency-Key` obligatoria), en una sola transacción: registra la clave de idempotencia, bloquea la sesión abierta del cajero con `FOR SHARE` (no se puede cerrar la caja a mitad de una venta), vende con la sucursal y la caja de la sesión y la fecha de negocio del servidor, exige el pago completo y guarda el efectivo entregado (`tendered_amount`, solo en efectivo, ≥ importe). Un reintento con la misma clave devuelve la misma venta (`replayed: true`); con otros datos, 409.
+- Anulación (`POST /api/pos/sales/:id/void`, `pos.void`, motivo obligatorio): solo mientras la sesión de la venta siga abierta (decisión C); revierte el stock, guarda `voided_at`, `voided_by`, `void_reason` (migración `20261126_pos_sales.sql`) y deja `pos.void` en `audit_logs`.
+- Back-office: `PATCH /api/sales/:id/cancel` rechaza las ventas del POS (se anulan desde el POS o, cerrada la caja, por Devoluciones) y `POST /api/sales/:id/payments` no admite pagos sobre ventas del POS. **Corrección de paso**: `addPayment` no validaba el pago (aceptaba montos negativos, métodos inválidos y pagos por encima del saldo); ahora valida monto > 0, método y saldo pendiente.
+- Ticket (`GET /api/pos/sales/:id`): empresa, sucursal, caja, cajero, cliente (o "Consumidor final"), líneas con IVA, pagos con efectivo entregado y vuelto, y número de factura interna. Lo ve el cajero de la sesión o quien tenga `pos.reports`.
+- Búsquedas para el cajero, que no tiene acceso a Productos ni Clientes: `GET /api/pos/catalog?q=` (código de barras o SKU exactos primero, luego nombre; con el stock disponible en la sucursal de la caja) y `GET /api/pos/customers?q=` (clientes activos, mínimo 2 caracteres).
+- Pruebas `pos-sales.int-spec.ts` (11/11, 63/63 en total, repetibles): sin caja o sin clave no se vende; venta en efectivo con vuelto ligada a caja y stock; reintento idempotente; pago incompleto o efectivo entregado inválido sin dejar rastro; pagos mixtos; ticket y su acceso; catálogo y clientes; anulación por supervisor con stock devuelto y efectivo esperado corregido; back-office bloqueado; **la Z cuadra con la suma por forma de pago**; tras el cierre no se anula ni se vende; aislamiento entre empresas. Se verificó que las pruebas del pago completo fallan si se quita esa regla.
+- **Base real**: pendientes `20261125_pos_cash_sessions.sql` y `20261126_pos_sales.sql`.

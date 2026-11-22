@@ -23,6 +23,6 @@ import { InventoryModule } from '../inventory/inventory.module';
     InvoicesRepository, 
     QuotesService, QuotesRepository
   ],
-  exports: [SalesService, ReturnsService, QuotesService],
+  exports: [SalesService, SalesRepository, ReturnsService, QuotesService],
 })
 export class SalesModule {}

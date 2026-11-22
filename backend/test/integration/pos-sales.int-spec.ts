@@ -1,0 +1,212 @@
+import { INestApplication } from '@nestjs/common';
+import { randomUUID } from 'node:crypto';
+import { Pool } from 'pg';
+import request from 'supertest';
+import {
+  api,
+  createPool,
+  createTestApp,
+  createUserWithRole,
+  setupTwoCompanies,
+  TestCompany,
+} from './helpers';
+
+/*
+ * Etapa 2.3 — Venta, anulación, ticket y reportes del POS.
+ * Ver docs/pos/DISENO_POS.md §3. Producto de prueba: $10 + IVA 15 % → $11,50 por unidad.
+ */
+describe('POS: ventas (Etapa 2.3)', () => {
+  const MARK = `ZZS${randomUUID().slice(0, 6).toUpperCase()}`;
+  let app: INestApplication;
+  let pool: Pool;
+  let a: TestCompany;
+  let b: TestCompany;
+  let cashier: { userId: string; token: string };
+  let otherCashier: { userId: string; token: string };
+  let terminal: string;
+  let session: string;
+  let product: { id: string; sku: string; inventoryId: string };
+  let cashSale: string;
+  let mixedSale: string;
+
+  const stock = async () =>
+    Number((await pool.query('SELECT quantity FROM inventory WHERE id = $1', [product.inventoryId])).rows[0].quantity);
+
+  /** POST /api/pos/sales con una Idempotency-Key nueva (o la indicada; null = sin cabecera). */
+  const sell = (token: string, body: object, key: string | null = randomUUID()) => {
+    const req = request(app.getHttpServer()).post('/api/pos/sales').set('Authorization', `Bearer ${token}`);
+    return (key ? req.set('Idempotency-Key', key) : req).send(body);
+  };
+
+  const unit = (quantity: number) => ({ product_id: product.id, quantity });
+
+  beforeAll(async () => {
+    app = await createTestApp();
+    pool = createPool();
+    ({ a, b } = await setupTwoCompanies(app, pool));
+    cashier = await createUserWithRole(app, pool, a, 'cajero');
+    otherCashier = await createUserWithRole(app, pool, a, 'cajero');
+
+    // Caja propia de la prueba (punto de emisión libre: la empresa A se reutiliza entre ejecuciones).
+    const used = new Set((await pool.query('SELECT emission_point FROM pos_terminals WHERE branch_id = $1', [a.branchId])).rows.map((r) => r.emission_point));
+    const point = Array.from({ length: 999 }, (_, i) => String(i + 1).padStart(3, '0')).find((p) => !used.has(p));
+    const created = await api(app, a.token).post('/api/pos/terminals', { branch_id: a.branchId, code: `${MARK}`, name: 'Caja ventas', emission_point: point });
+    terminal = created.body.id;
+
+    // Producto con 20 unidades disponibles en una bodega física de la sucursal.
+    const code = `S${randomUUID().slice(0, 6)}`;
+    const warehouse = await pool.query(
+      `INSERT INTO warehouses (company_id, branch_id, name, code, type) VALUES ($1, $2, $3, $4, 'physical') RETURNING id`,
+      [a.companyId, a.branchId, `${MARK} Bodega`, code],
+    );
+    const location = await pool.query(
+      `INSERT INTO storage_locations (company_id, warehouse_id, code, name, is_default) VALUES ($1, $2, $3, 'Predeterminada', true) RETURNING id`,
+      [a.companyId, warehouse.rows[0].id, `${code}-DEF`],
+    );
+    const sku = `${MARK}-SKU`;
+    const row = await pool.query(
+      `INSERT INTO products (company_id, name, sku, barcode, sale_price, iva_rate) VALUES ($1, $2, $3, $4, 10, 15) RETURNING id`,
+      [a.companyId, `${MARK} Producto`, sku, `${MARK}BAR`],
+    );
+    const batch = await pool.query(
+      `INSERT INTO product_batches (product_id, batch_number, expiration_date, unit_cost) VALUES ($1, $2, '2030-01-01', 4) RETURNING id`,
+      [row.rows[0].id, `L-${randomUUID().slice(0, 8)}`],
+    );
+    const inventory = await pool.query(
+      `INSERT INTO inventory (batch_id, warehouse_id, storage_location_id, quantity, stock_status) VALUES ($1, $2, $3, 20, 'available') RETURNING id`,
+      [batch.rows[0].id, warehouse.rows[0].id, location.rows[0].id],
+    );
+    product = { id: row.rows[0].id, sku, inventoryId: inventory.rows[0].id };
+
+    const opened = await api(app, cashier.token).post('/api/pos/sessions', { terminal_id: terminal, opening_float: 20 });
+    session = opened.body.session.id;
+  });
+
+  afterAll(async () => {
+    await pool?.end();
+    await app?.close();
+  });
+
+  it('sin caja abierta o sin Idempotency-Key no se vende', async () => {
+    expect((await sell(otherCashier.token, { items: [unit(1)], payments: [{ method: 'cash', amount: 11.5 }] })).status).toBe(409);
+    expect((await sell(cashier.token, { items: [unit(1)], payments: [{ method: 'cash', amount: 11.5 }] }, null)).status).toBe(400);
+  });
+
+  it('vende en efectivo con vuelto: la venta queda ligada a la caja y descuenta stock', async () => {
+    const before = await stock();
+    const response = await sell(cashier.token, { items: [unit(2)], payments: [{ method: 'cash', amount: 23, tendered_amount: 30 }] });
+    expect(response.status).toBe(201);
+    expect(response.body).toMatchObject({ total_amount: 23, payment_status: 'paid', change_given: 7, cash_session_id: session });
+    expect(response.body.sale_number).toMatch(/^VTA-[A-Z0-9]+-\d{4}-\d{6}$/);
+    cashSale = response.body.sale_id;
+
+    const row = await pool.query('SELECT cash_session_id, pos_terminal_id, cashier_id FROM sales WHERE id = $1', [cashSale]);
+    expect(row.rows[0]).toEqual({ cash_session_id: session, pos_terminal_id: terminal, cashier_id: cashier.userId });
+    expect(await stock()).toBe(before - 2);
+  });
+
+  it('un reintento con la misma clave devuelve la misma venta; con otros datos se rechaza', async () => {
+    const key = randomUUID();
+    const body = { items: [unit(1)], payments: [{ method: 'card', amount: 11.5, reference: 'VOUCHER-1' }] };
+    const first = await sell(cashier.token, body, key);
+    const before = await stock();
+    const retry = await sell(cashier.token, body, key);
+    expect(first.status).toBe(201);
+    expect(retry.status).toBe(201);
+    expect(retry.body.sale_id).toBe(first.body.sale_id);
+    expect(retry.body.replayed).toBe(true);
+    expect(await stock()).toBe(before);
+
+    const changed = await sell(cashier.token, { ...body, items: [unit(2)] }, key);
+    expect(changed.status).toBe(409);
+    // Se anula para no alterar los totales de las pruebas siguientes.
+    expect((await api(app, a.token).post(`/api/pos/sales/${first.body.sale_id}/void`, { reason: 'Prueba de idempotencia' })).status).toBe(201);
+  });
+
+  it('exige el pago completo y valida el efectivo entregado; si falla no queda nada registrado', async () => {
+    const before = await stock();
+    const sales = async () => Number((await pool.query('SELECT COUNT(*) c FROM sales WHERE cash_session_id = $1', [session])).rows[0].c);
+    const count = await sales();
+    expect((await sell(cashier.token, { items: [unit(1)], payments: [{ method: 'cash', amount: 5 }] })).status).toBe(400);
+    expect((await sell(cashier.token, { items: [unit(1)], payments: [{ method: 'card', amount: 11.5, tendered_amount: 20 }] })).status).toBe(400);
+    expect((await sell(cashier.token, { items: [unit(1)], payments: [{ method: 'cash', amount: 11.5, tendered_amount: 10 }] })).status).toBe(400);
+    expect((await sell(cashier.token, { items: [unit(1)], payments: [] })).status).toBe(400);
+    expect(await stock()).toBe(before);
+    expect(await sales()).toBe(count);
+  });
+
+  it('acepta pagos mixtos', async () => {
+    const response = await sell(cashier.token, { items: [unit(1)], payments: [{ method: 'cash', amount: 5 }, { method: 'card', amount: 6.5 }] });
+    expect(response.status).toBe(201);
+    expect(response.body.payment_status).toBe('paid');
+    mixedSale = response.body.sale_id;
+  });
+
+  it('el ticket trae líneas, pagos, vuelto y factura interna; solo para el cajero o un supervisor', async () => {
+    const ticket = await api(app, cashier.token).get(`/api/pos/sales/${cashSale}`);
+    expect(ticket.status).toBe(200);
+    expect(ticket.body).toMatchObject({ total_amount: 23, tax: 3, change_given: 7, customer_name: 'Consumidor final', terminal_code: MARK, status: 'completed' });
+    expect(ticket.body.invoice_internal_number).toMatch(/^INT-/);
+    expect(ticket.body.items[0]).toMatchObject({ quantity: 2, unit_price: 10, tax_rate: 15 });
+    expect(ticket.body.payments).toEqual([{ method: 'cash', amount: 23, tendered_amount: 30, change: 7, reference: null }]);
+
+    expect((await api(app, otherCashier.token).get(`/api/pos/sales/${cashSale}`)).status).toBe(404);
+    expect((await api(app, a.token).get(`/api/pos/sales/${cashSale}`)).status).toBe(200);
+  });
+
+  it('busca productos por código exacto con su stock, y clientes por nombre', async () => {
+    const byBarcode = await api(app, cashier.token).get(`/api/pos/catalog?q=${MARK}BAR`);
+    expect(byBarcode.status).toBe(200);
+    expect(byBarcode.body[0]).toMatchObject({ id: product.id, exact_match: true, sale_price: 10, iva_rate: 15, available: await stock() });
+    const byName = await api(app, cashier.token).get(`/api/pos/catalog?q=${MARK.toLowerCase()} prod`);
+    expect(byName.body.map((p: { id: string }) => p.id)).toContain(product.id);
+
+    expect((await api(app, cashier.token).get('/api/pos/customers?q=a')).body).toEqual([]);
+    expect((await api(app, cashier.token).get('/api/pos/customers?q=consum')).status).toBe(200);
+  });
+
+  it('solo un supervisor anula, con motivo; el stock vuelve y la venta sale del efectivo esperado', async () => {
+    const before = await stock();
+    expect((await api(app, cashier.token).post(`/api/pos/sales/${mixedSale}/void`, { reason: 'x' })).status).toBe(403);
+    expect((await api(app, a.token).post(`/api/pos/sales/${mixedSale}/void`, {})).status).toBe(400);
+    const voided = await api(app, a.token).post(`/api/pos/sales/${mixedSale}/void`, { reason: 'Cliente desistió' });
+    expect(voided.status).toBe(201);
+    expect(await stock()).toBe(before + 1);
+
+    const row = await pool.query('SELECT status, void_reason, voided_by FROM sales WHERE id = $1', [mixedSale]);
+    expect(row.rows[0]).toMatchObject({ status: 'cancelled', void_reason: 'Cliente desistió' });
+    expect(row.rows[0].voided_by).toBeTruthy();
+
+    const report = await api(app, cashier.token).get(`/api/pos/sessions/${session}/report`);
+    // Efectivo: fondo 20 + venta en efectivo 23 (la mixta anulada no cuenta).
+    expect(report.body.cash).toMatchObject({ cash_sales: 23, expected: 43 });
+    expect(report.body.sales).toMatchObject({ count: 1, total: 23, voided_count: 2 });
+  });
+
+  it('desde el back-office no se anula ni se cobra una venta del POS', async () => {
+    expect((await api(app, a.token).patch(`/api/sales/${cashSale}/cancel`)).status).toBe(400);
+    const payment = await api(app, a.token).post(`/api/sales/${cashSale}/payments`, { method: 'cash', amount: 1 });
+    expect(payment.status).toBe(400);
+    expect(payment.body.message).toMatch(/no admiten pagos posteriores/);
+  });
+
+  it('la Z cuadra con la suma de ventas por forma de pago; luego no se anula ni se vende en esa caja', async () => {
+    const closed = await api(app, cashier.token).post(`/api/pos/sessions/${session}/close`, { counted_cash: 43 });
+    expect(closed.status).toBe(201);
+    expect(closed.body.report_type).toBe('Z');
+    const byMethod = closed.body.payments_by_method.reduce((sum: number, p: { amount: number }) => sum + p.amount, 0);
+    expect(byMethod).toBe(closed.body.sales.total);
+    expect(closed.body.cash).toMatchObject({ expected: 43, counted: 43, difference: 0 });
+
+    const voidAfterClose = await api(app, a.token).post(`/api/pos/sales/${cashSale}/void`, { reason: 'Tarde' });
+    expect(voidAfterClose.status).toBe(409);
+    expect(voidAfterClose.body.message).toMatch(/devolución/);
+    expect((await sell(cashier.token, { items: [unit(1)], payments: [{ method: 'cash', amount: 11.5 }] })).status).toBe(409);
+  });
+
+  it('otra empresa no ve ni anula ventas del POS de A', async () => {
+    expect((await api(app, b.token).get(`/api/pos/sales/${cashSale}`)).status).toBe(404);
+    expect((await api(app, b.token).post(`/api/pos/sales/${cashSale}/void`, { reason: 'Intruso' })).status).toBe(404);
+    expect((await api(app, b.token).get(`/api/pos/catalog?q=${MARK}BAR`)).body).toEqual([]);
+  });
+});

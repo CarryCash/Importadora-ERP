@@ -109,10 +109,28 @@ export class SalesRepository {
   // ─── Crear venta con FEFO + pagos (transacción atómica) ───────────────────
   async createTransaction(saleData: any) {
     const client = await (this.db as any).pool.connect();
-
     try {
       await client.query('BEGIN');
+      const result = await this.createInTransaction(client, saleData);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      console.error('Transacción de venta falló:', error);
+      if (error instanceof BadRequestException) throw error;
+      throw new InternalServerErrorException(`Error al procesar venta: ${error.message}`);
+    } finally {
+      client.release();
+    }
+  }
 
+  /**
+   * Registra la venta dentro de una transacción abierta por quien llama (no hace
+   * BEGIN/COMMIT). La usan el carrito de /sales (createTransaction) y el POS, que
+   * además bloquea la sesión de caja y registra la idempotencia en la misma transacción.
+   * Para el POS: cash_session_id, pos_terminal_id y require_full_payment.
+   */
+  async createInTransaction(client: any, saleData: any) {
       const {
         customer_id,
         sale_date,
@@ -127,6 +145,9 @@ export class SalesRepository {
         branch_id,
         price_list_id = null,
         user_roles = [],
+        cash_session_id = null,
+        pos_terminal_id = null,
+        require_full_payment = false,
       } = saleData;
       const canOverrideDiscount=Array.isArray(user_roles)&&user_roles.some((role:string)=>['admin','erp_admin'].includes(role));
 
@@ -166,13 +187,13 @@ export class SalesRepository {
         `INSERT INTO sales (
           sale_number, customer_id, user_id, sale_date, status, company_id, branch_id,
           payment_status, subtotal, discount, tax, total_amount, 
-          notes, pos_terminal, cashier_id, price_list_id
+          notes, pos_terminal, cashier_id, price_list_id, cash_session_id, pos_terminal_id
         )
-         VALUES ($1, $2, $3, $4, 'completed', $5, $6, 'pending', 0, $7, 0, 0, $8, $9, $10, $11)
+         VALUES ($1, $2, $3, $4, 'completed', $5, $6, 'pending', 0, $7, 0, 0, $8, $9, $10, $11, $12, $13)
          RETURNING *`,
         [
           saleNumber, customer_id, user_id, saleDate,
-          company_id,branch.rows[0].id,discount, notes, pos_terminal, cashier_id, price_list_id
+          company_id,branch.rows[0].id,discount, notes, pos_terminal, cashier_id, price_list_id, cash_session_id, pos_terminal_id
         ],
       );
       const saleId = saleRes.rows[0].id;
@@ -321,6 +342,7 @@ export class SalesRepository {
 
       // 4. Registrar pagos
       let totalPaid = 0;
+      let changeGiven = 0;
       for (const pay of payments) {
         const amount = Number(pay.amount);
         if (!Number.isFinite(amount) || amount <= 0) {
@@ -332,12 +354,23 @@ export class SalesRepository {
         if (totalPaid + amount > totalAmount + 0.01) {
           throw new BadRequestException('El pago supera el total de la venta.');
         }
+        // Efectivo entregado por el cliente: el vuelto es entregado − aplicado.
+        let tendered: number | null = null;
+        if (pay.tendered_amount !== undefined && pay.tendered_amount !== null) {
+          tendered = Number(pay.tendered_amount);
+          if (pay.method !== 'cash') throw new BadRequestException('Solo el pago en efectivo admite efectivo entregado y vuelto.');
+          if (!Number.isFinite(tendered) || tendered < amount) throw new BadRequestException('El efectivo entregado no puede ser menor que el importe aplicado.');
+          changeGiven = roundCurrency(changeGiven + tendered - amount);
+        }
         await client.query(
-          `INSERT INTO sale_payments (sale_id, method, amount, reference, cost_center_id)
-           VALUES ($1, $2, $3, $4, $5)`,
-          [saleId, pay.method, amount, pay.reference ?? null, costCenterId],
+          `INSERT INTO sale_payments (sale_id, method, amount, reference, cost_center_id, tendered_amount)
+           VALUES ($1, $2, $3, $4, $5, $6)`,
+          [saleId, pay.method, amount, pay.reference ?? null, costCenterId, tendered],
         );
         totalPaid += amount;
+      }
+      if (require_full_payment && Math.abs(roundCurrency(totalPaid) - totalAmount) > 0.005) {
+        throw new BadRequestException(`El punto de venta exige el pago completo: total $${totalAmount.toFixed(2)}, pagado $${roundCurrency(totalPaid).toFixed(2)}.`);
       }
 
       // 5. Calcular payment_status
@@ -367,8 +400,6 @@ export class SalesRepository {
         status: 'not_issued',
       });
 
-      await client.query('COMMIT');
-
       return {
         success: true,
         message: `Venta ${saleNumber} creada correctamente.`,
@@ -378,15 +409,8 @@ export class SalesRepository {
         invoice_status: 'not_issued',
         total_amount: totalAmount,
         payment_status: paymentStatus,
+        change_given: changeGiven,
       };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      console.error('Transacción de venta falló:', error);
-      if (error instanceof BadRequestException) throw error;
-      throw new InternalServerErrorException(`Error al procesar venta: ${error.message}`);
-    } finally {
-      client.release();
-    }
   }
 
   // ─── Agregar pago a venta existente ───────────────────────────────────────
@@ -396,10 +420,17 @@ export class SalesRepository {
       await client.query('BEGIN');
 
       const saleRes = await client.query(
-        `SELECT total_amount FROM sales WHERE id = $1 AND company_id=$2 AND status != 'cancelled' AND ($3::uuid IS NULL OR branch_id=$3) FOR UPDATE`,
+        `SELECT total_amount, cash_session_id FROM sales WHERE id = $1 AND company_id=$2 AND status != 'cancelled' AND ($3::uuid IS NULL OR branch_id=$3) FOR UPDATE`,
         [saleId,companyId,branchId||null],
       );
       if (!saleRes.rows[0]) throw new NotFoundException('Venta no encontrada o cancelada.');
+      // Las ventas del POS se cobran completas en caja; un pago posterior cambiaría su arqueo.
+      if (saleRes.rows[0].cash_session_id) throw new BadRequestException('Las ventas del punto de venta se cobran completas en caja y no admiten pagos posteriores.');
+      const amount = Number(paymentDto.amount);
+      if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('El pago debe tener un monto mayor a cero.');
+      if (!['cash', 'card', 'transfer', 'mobile_payment'].includes(paymentDto.method)) throw new BadRequestException('Método de pago no válido.');
+      const alreadyPaid = await client.query('SELECT COALESCE(SUM(amount), 0) AS paid FROM sale_payments WHERE sale_id = $1', [saleId]);
+      if (Number(alreadyPaid.rows[0].paid) + amount > Number(saleRes.rows[0].total_amount) + 0.01) throw new BadRequestException('El pago supera el saldo pendiente de la venta.');
 
       await client.query(
         `INSERT INTO sale_payments (sale_id, method, amount, reference)
@@ -440,14 +471,34 @@ export class SalesRepository {
     const client = await (this.db as any).pool.connect();
     try {
       await client.query('BEGIN');
+      const result = await this.cancelInTransaction(client, companyId, id, branchId || null, null);
+      await client.query('COMMIT');
+      return result;
+    } catch (error) {
+      await client.query('ROLLBACK');
+      if (error instanceof NotFoundException || error instanceof BadRequestException) throw error;
+      throw new InternalServerErrorException('Error al cancelar venta.');
+    } finally {
+      client.release();
+    }
+  }
 
+  /**
+   * Anula la venta y revierte el stock dentro de una transacción abierta por quien llama.
+   * `posVoid` = anulación desde el POS (sesión abierta ya verificada y bloqueada por el POS);
+   * sin él, una venta del POS no se anula aquí (decisión C, docs/pos/DISENO_POS.md §3).
+   */
+  async cancelInTransaction(client: any, companyId: string, id: string, branchId: string | null, posVoid: { userId: string; reason: string } | null) {
       const saleRes = await client.query(
-        `SELECT status FROM sales WHERE id = $1 AND company_id=$2 AND ($3::uuid IS NULL OR branch_id=$3) FOR UPDATE`,
+        `SELECT status, sale_number, cash_session_id FROM sales WHERE id = $1 AND company_id=$2 AND ($3::uuid IS NULL OR branch_id=$3) FOR UPDATE`,
         [id,companyId,branchId||null],
       );
       if (!saleRes.rows[0]) throw new NotFoundException('Venta no encontrada.');
       if (saleRes.rows[0].status === 'cancelled') {
         throw new BadRequestException('La venta ya está cancelada.');
+      }
+      if (saleRes.rows[0].cash_session_id && !posVoid) {
+        throw new BadRequestException('Esta venta es del punto de venta: anúlala desde el POS mientras su caja esté abierta; si la caja ya se cerró, registra una devolución.');
       }
 
       const fulfillment = await client.query(`SELECT status FROM fulfillment_orders WHERE sale_id=$1 AND status<>'cancelled' LIMIT 1`,[id]);
@@ -475,25 +526,18 @@ export class SalesRepository {
           movement_type: 'return', // O 'adjustment' según se prefiera para cancelaciones
           quantity_change: item.quantity,
           reference_id: id,
-          notes: `Cancelación de venta ${id}`
+          notes: `${posVoid ? 'Anulación POS' : 'Cancelación'} de venta ${saleRes.rows[0].sale_number || id}`
         });
       }
 
-      // Cancelar venta
+      // Cancelar venta (con responsable y motivo cuando se anula desde el POS)
       await client.query(
-        `UPDATE sales SET status = 'cancelled', updated_at = CURRENT_TIMESTAMP WHERE id = $1`,
-        [id],
+        `UPDATE sales SET status = 'cancelled', voided_at = CASE WHEN $2::uuid IS NULL THEN voided_at ELSE NOW() END,
+           voided_by = COALESCE($2::uuid, voided_by), void_reason = COALESCE($3, void_reason), updated_at = CURRENT_TIMESTAMP
+         WHERE id = $1 AND company_id = $4`,
+        [id, posVoid?.userId ?? null, posVoid?.reason ?? null, companyId],
       );
-
-      await client.query('COMMIT');
       return { success: true, message: 'Venta cancelada y stock revertido.' };
-    } catch (error) {
-      await client.query('ROLLBACK');
-      if (error instanceof NotFoundException || error instanceof BadRequestException) throw error;
-      throw new InternalServerErrorException('Error al cancelar venta.');
-    } finally {
-      client.release();
-    }
   }
 
   // ─── KPIs / Resumen ───────────────────────────────────────────────────────
