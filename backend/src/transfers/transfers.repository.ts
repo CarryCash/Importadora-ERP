@@ -112,7 +112,7 @@ export class TransfersRepository {
       const lines=await client.query('SELECT * FROM inventory_transfer_items WHERE transfer_id=$1 ORDER BY id FOR UPDATE',[id]);
       for(const line of lines.rows) {
         const stock=await client.query(`SELECT i.*,l.status location_status FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id
-          WHERE i.id=$1 AND i.stock_status='available' FOR UPDATE OF i`,[line.source_inventory_id]);
+          JOIN warehouses w ON w.id=i.warehouse_id WHERE i.id=$1 AND w.company_id=$2 AND i.stock_status='available' FOR UPDATE OF i`,[line.source_inventory_id,companyId]);
         if(!stock.rowCount||Number(stock.rows[0].quantity)<Number(line.requested_quantity)||stock.rows[0].location_status!=='active') throw new ConflictException('El inventario de origen cambió o ya no alcanza; revisa las cantidades antes de aprobar.');
         await decrementInventory(client,line.source_inventory_id,Number(line.requested_quantity));
         const reserved=await client.query(`INSERT INTO inventory(batch_id,warehouse_id,storage_location_id,stock_status,quantity,bin_location)
@@ -121,7 +121,7 @@ export class TransfersRepository {
         await client.query('UPDATE inventory_transfer_items SET reserved_inventory_id=$1 WHERE id=$2',[reserved.rows[0].id,line.id]);
         await this.movement(client,companyId,reserved.rows[0].id,line.batch_id,line.product_id,stock.rows[0].warehouse_id,line.source_location_id,line.source_location_id,'status_change',line.requested_quantity,'available','reserved',transfer.rows[0].transfer_number,'Reserva de transferencia aprobada',userId);
       }
-      await client.query(`UPDATE inventory_transfers SET status='approved',approved_by=$1,approval_notes=$2,approved_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$3`,[userId||null,data.notes||null,id]);
+      await client.query(`UPDATE inventory_transfers SET status='approved',approved_by=$1,approval_notes=$2,approved_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND company_id=$4`,[userId||null,data.notes||null,id,companyId]);
       await this.event(client,id,'approved','requested','approved',userId,{notes:data.notes||null});
       await client.query('COMMIT');
       return {success:true,status:'approved'};
@@ -134,7 +134,8 @@ export class TransfersRepository {
     try {
       await client.query('BEGIN');
       const payload={transfer_id:id,data};const cached=await claimLogisticsRequest(client,companyId,'transfer.ship',idempotencyKey,payload);if(cached){await client.query('COMMIT');return cached;}
-      const transfer=await client.query(`SELECT t.*,w.name from_warehouse_name FROM inventory_transfers t JOIN warehouses w ON w.id=t.from_warehouse_id
+      const transfer=await client.query(`SELECT t.*,w.name from_warehouse_name,tw.name to_warehouse_name FROM inventory_transfers t JOIN warehouses w ON w.id=t.from_warehouse_id
+        JOIN warehouses tw ON tw.id=t.to_warehouse_id
         WHERE t.id=$1 AND t.company_id=$2 AND t.status IN ('approved','partially_shipped','partially_received') FOR UPDATE OF t`,[id,companyId]);
       if(!transfer.rowCount) throw new ConflictException('La transferencia debe estar aprobada y aún no recibida para despacharse.');
       const transit=await client.query(`SELECT * FROM storage_locations WHERE warehouse_id=$1 AND company_id=$2 AND code='TR-TRANSFER' AND status='active' FOR UPDATE`,[transfer.rows[0].from_warehouse_id,companyId]);
@@ -149,7 +150,7 @@ export class TransfersRepository {
         const line=result.rows[0];
         if(quantity>Number(line.requested_quantity)-Number(line.shipped_quantity)) throw new ConflictException(`La cantidad de ${line.product_name} supera lo pendiente de despacho.`);
         const reserved=await client.query(`SELECT i.*,l.warehouse_id FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id
-          WHERE i.id=$1 AND i.stock_status='reserved' FOR UPDATE OF i`,[line.reserved_inventory_id]);
+          JOIN warehouses w ON w.id=i.warehouse_id WHERE i.id=$1 AND w.company_id=$2 AND i.stock_status='reserved' FOR UPDATE OF i`,[line.reserved_inventory_id,companyId]);
         if(!reserved.rowCount||quantity>Number(reserved.rows[0].quantity)) throw new ConflictException(`No hay reserva suficiente para ${line.product_name}.`);
         await this.ensureCapacity(client,transit.rows[0],line.batch_id,quantity);
         await decrementInventory(client,reserved.rows[0].id,quantity);
@@ -164,7 +165,7 @@ export class TransfersRepository {
         SUM(received_quantity+damaged_quantity+lost_quantity)::int resolved FROM inventory_transfer_items WHERE transfer_id=$1`,[id]);
       const summary=totals.rows[0];
       const status=Number(summary.shipped)>=Number(summary.requested)&&Number(summary.resolved)>=Number(summary.requested)?'received':Number(summary.resolved)>0?'partially_received':Number(summary.shipped)>=Number(summary.requested)?'in_transit':Number(summary.shipped)>0?'partially_shipped':'approved';
-      await client.query('UPDATE inventory_transfers SET status=$1,shipped_by=$2,last_shipped_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$3',[status,userId||null,id]);
+      await client.query('UPDATE inventory_transfers SET status=$1,shipped_by=$2,last_shipped_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND company_id=$4',[status,userId||null,id,companyId]);
       await this.event(client,id,'shipped',transfer.rows[0].status,status,userId,{items:shipped,notes:data.notes||null});
       const response={success:true,status};await completeLogisticsRequest(client,companyId,'transfer.ship',idempotencyKey,payload,response);
       await client.query('COMMIT');
@@ -203,7 +204,7 @@ export class TransfersRepository {
         const line=result.rows[0],total=entry.received_quantity+entry.damaged_quantity+entry.lost_quantity;
         const pending=Number(line.shipped_quantity)-Number(line.received_quantity)-Number(line.damaged_quantity)-Number(line.lost_quantity);
         if(total>pending) throw new ConflictException(`La recepción supera lo que sigue en tránsito de ${line.product_name}.`);
-        const transit=await client.query('SELECT i.*,l.warehouse_id,l.id location_id FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id WHERE i.id=$1 AND i.stock_status=\'reserved\' FOR UPDATE OF i',[line.transit_inventory_id]);
+        const transit=await client.query('SELECT i.*,l.warehouse_id,l.id location_id FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id JOIN warehouses w ON w.id=i.warehouse_id WHERE i.id=$1 AND w.company_id=$2 AND i.stock_status=\'reserved\' FOR UPDATE OF i',[line.transit_inventory_id,companyId]);
         if(!transit.rowCount||total>Number(transit.rows[0].quantity)) throw new ConflictException(`El saldo en tránsito de ${line.product_name} no coincide.`);
         if(entry.received_quantity>0) {
           await this.ensureCapacity(client,target.rows[0],line.batch_id,entry.received_quantity);
@@ -227,7 +228,7 @@ export class TransfersRepository {
         SUM(received_quantity+damaged_quantity+lost_quantity)::int resolved FROM inventory_transfer_items WHERE transfer_id=$1`,[id]);
       const sum=totals.rows[0];
       const status=Number(sum.shipped)>=Number(sum.requested)&&Number(sum.resolved)>=Number(sum.requested)?'received':Number(sum.resolved)>0?'partially_received':Number(sum.shipped)>=Number(sum.requested)?'in_transit':'partially_shipped';
-      await client.query(`UPDATE inventory_transfers SET status=$1,last_received_by=$2,completed_at=CASE WHEN $1='received' THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE id=$3`,[status,userId||null,id]);
+      await client.query(`UPDATE inventory_transfers SET status=$1,last_received_by=$2,completed_at=CASE WHEN $5 THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND company_id=$4`,[status,userId||null,id,companyId,status==='received']);
       await this.event(client,id,'received',destination.status,status,userId,{receipt_number:receiptNumber,items:eventItems,notes:data.notes||null});
       const response={success:true,receipt_number:receiptNumber,status};await completeLogisticsRequest(client,companyId,'transfer.receive',idempotencyKey,payload,response);
       await client.query('COMMIT');
@@ -246,14 +247,14 @@ export class TransfersRepository {
       for(const line of lines.rows) {
         if(Number(line.shipped_quantity)>0) throw new ConflictException('No se puede cancelar una transferencia que ya salió de origen.');
         if(transfer.rows[0].status==='approved') {
-          const reserved=await client.query(`SELECT i.*,l.warehouse_id FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id WHERE i.id=$1 AND i.stock_status='reserved' FOR UPDATE OF i`,[line.reserved_inventory_id]);
+          const reserved=await client.query(`SELECT i.*,l.warehouse_id FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id JOIN warehouses w ON w.id=i.warehouse_id WHERE i.id=$1 AND w.company_id=$2 AND i.stock_status='reserved' FOR UPDATE OF i`,[line.reserved_inventory_id,companyId]);
           if(!reserved.rowCount||Number(reserved.rows[0].quantity)<Number(line.requested_quantity)) throw new ConflictException('No se pudo verificar la reserva; solicita revisión antes de cancelar.');
           await decrementInventory(client,reserved.rows[0].id,Number(line.requested_quantity));
           const available=await this.upsertStock(client,line.batch_id,reserved.rows[0].warehouse_id,line.source_location_id,'available',line.requested_quantity,reserved.rows[0].bin_location);
           await this.movement(client,companyId,available.id,line.batch_id,line.product_id,reserved.rows[0].warehouse_id,line.source_location_id,line.source_location_id,'status_change',line.requested_quantity,'reserved','available',transfer.rows[0].transfer_number,`Reserva liberada. ${data.reason||''}`.trim(),userId);
         }
       }
-      await client.query(`UPDATE inventory_transfers SET status='cancelled',cancelled_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1`,[id]);
+      await client.query(`UPDATE inventory_transfers SET status='cancelled',cancelled_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND company_id=$2`,[id,companyId]);
       await this.event(client,id,'cancelled',transfer.rows[0].status,'cancelled',userId,{reason:data.reason||null});
       await client.query('COMMIT');
       return {success:true,status:'cancelled'};

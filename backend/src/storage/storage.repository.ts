@@ -193,6 +193,8 @@ export class StorageRepository {
     return (await this.db.query(`SELECT r.*,p.name AS product_name,l.code AS preferred_location_code FROM storage_rules r LEFT JOIN products p ON p.id=r.product_id LEFT JOIN storage_locations l ON l.id=r.preferred_location_id WHERE r.company_id=$1 ORDER BY r.priority,r.name`,[companyId])).rows;
   }
   async saveRule(companyId: string, data: any) {
+    if (data.product_id && !(await this.db.query('SELECT 1 FROM products WHERE id=$1 AND company_id=$2',[data.product_id,companyId])).rowCount) throw new NotFoundException('Producto no encontrado para esta empresa.');
+    if (data.preferred_location_id && !(await this.db.query('SELECT 1 FROM storage_locations WHERE id=$1 AND company_id=$2',[data.preferred_location_id,companyId])).rowCount) throw new NotFoundException('Ubicación no encontrada para esta empresa.');
     const result=await this.db.query(`INSERT INTO storage_rules(company_id,name,product_id,category,required_location_type,preferred_location_id,incompatible_categories,priority,is_active)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING *`,[companyId,String(data.name).trim(),data.product_id||null,data.category||null,data.required_location_type||null,data.preferred_location_id||null,data.incompatible_categories||[],Number(data.priority||100),data.is_active!==false]);
     return result.rows[0];

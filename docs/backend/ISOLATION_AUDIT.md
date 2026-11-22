@@ -47,6 +47,7 @@ Una fuga se detecta sin importar en qué consulta SQL esté. Límite: solo cubre
 | 4 | `PATCH /api/logistics/deliveries/:id/status` y `/assign` | Modificaban una entrega **solo por id**: B podía cambiar entregas de A | `WHERE id AND company_id`; si no pertenece → **404** (no revela si existe) | A recibe 404 y la entrega de B no cambia |
 | 5 | `WarehousesRepository.findAll` | Si no recibía empresa, devolvía las bodegas de todas | la empresa pasa a ser obligatoria | tipado |
 | 6 | `POST /api/inventory/transfer` (`InventoryService.transferStock`) | La bodega **destino** no se validaba por empresa: A podía mover su stock a una bodega de B (inventario y saldo escritos en la bodega ajena) | se exige `warehouses.company_id = empresa` y bodega activa; si no → **404** | A recibe 404; el stock de B y el origen de A no cambian (falla sin la corrección) |
+| 7 | `POST /api/storage/rules` (`StorageRepository.saveRule`) | `product_id` y `preferred_location_id` no se validaban por empresa: A podía crear reglas con productos o ubicaciones de B, y `GET /api/storage/rules` le mostraba su nombre y código | ambos deben ser de la empresa; si no → **404** | A recibe 404 y no se crea la regla (falla sin la corrección) |
 
 Se verificó que las pruebas **fallan sin las correcciones** (3 fallos al revertir logística) y pasan con ellas: **8/8**.
 
@@ -81,7 +82,7 @@ Decisión D13 (actualizada 2026-11-22): se revisan **en la Etapa 1**, en 4 lotes
 |---|---|---|---|
 | — | Ventas (`sales.repository.ts`, `returns`, `quotes`) | 10 | **Revisado** (§3) |
 | 1 | Clientes, proveedores, seguridad, usuarios, inventario/FIFO/bodegas, logística (incidencias, expediciones, calidad/costos) | 19 | **Revisado** (§5.1) |
-| 2 | Transferencias + almacenaje | 17 | Pendiente |
+| 2 | Transferencias + almacenaje | 17 | **Revisado** (§5.2) |
 | 3 | Despacho + recepción | 21 | Pendiente |
 | 4 | TMS + operaciones | 15 | Pendiente |
 
@@ -108,6 +109,27 @@ Clasificación: **FP** = falso positivo (la consulta ya filtra por empresa, o lo
 | `inventory.service.ts:221` | ubicación de la bodega destino | **Fuga #6** (§2) |
 
 Pruebas: `company-isolation.int-spec.ts` → 11/11 (21/21 en total). Se agregó además una prueba de que la transferencia entre bodegas de la misma empresa sigue funcionando.
+
+### 5.2 Lote 2 (2026-11-22)
+
+Todas las operaciones de transferencias (`get`, `approve`, `ship`, `receive`, `cancel`) empiezan por `SELECT … FROM inventory_transfers WHERE id AND company_id … FOR UPDATE`; las líneas, eventos y recepciones cuelgan de esa cabecera (sus tablas no tienen `company_id`). Por eso no hay fugas, pero las consultas de inventario por id dependían solo de esa cadena.
+
+| Archivo:línea | Consulta | Resultado |
+|---|---|---|
+| `transfers.repository.ts:47`, `:59` | líneas y recepciones del detalle | FP (cabecera validada) |
+| `transfers.repository.ts:146`, `:200` | línea con producto (despacho/recepción) | FP (`ti.transfer_id` de la cabecera validada) |
+| `transfers.repository.ts:114`, `:151`, `:206`, `:249` | inventario disponible/reservado/en tránsito por id | Refuerzo: además, la bodega debe ser de la empresa |
+| `transfers.repository.ts:124`, `:167`, `:230`, `:256` | `UPDATE inventory_transfers` | Refuerzo (`AND company_id`) |
+| `transfers.repository.ts:272`, `:275` | ocupación y medidas para la capacidad | FP (ubicación y lote ya validados) |
+| `storage.repository.ts:36` | listado de inventario | FP (`w.company_id=$1`) |
+| `storage.repository.ts:159`, `:175` | ocupación y categorías de la ubicación destino | FP (destino validado por empresa y bodega) |
+| `storage.repository.ts` `saveRule` (no estaba en el escaneo) | `INSERT storage_rules` con ids del cuerpo | **Fuga #7** (§2) |
+
+También se corrigieron dos fallos funcionales del módulo:
+- **Recibir una transferencia respondía siempre 500** (`inconsistent types deduced for parameter $1`): el `UPDATE` usaba `$1` como estado y en `CASE WHEN $1='received'`. Ahora se pasa un booleano aparte.
+- La nota del despacho decía «Despacho a undefined»: la consulta no traía el nombre de la bodega destino.
+
+Pruebas: `transfers-storage.int-spec.ts` → 5/5 (26/26 en total): ciclo completo solicitar → aprobar → despachar → recibir en A; A no puede ver ni operar (aprobar, despachar, recibir, cancelar) una transferencia de B; reglas con producto o ubicación de B → 404; reglas propias siguen funcionando.
 
 ## 6. Otros hallazgos (no son de aislamiento)
 
