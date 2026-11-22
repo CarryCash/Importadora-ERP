@@ -48,6 +48,7 @@ Una fuga se detecta sin importar en qué consulta SQL esté. Límite: solo cubre
 | 5 | `WarehousesRepository.findAll` | Si no recibía empresa, devolvía las bodegas de todas | la empresa pasa a ser obligatoria | tipado |
 | 6 | `POST /api/inventory/transfer` (`InventoryService.transferStock`) | La bodega **destino** no se validaba por empresa: A podía mover su stock a una bodega de B (inventario y saldo escritos en la bodega ajena) | se exige `warehouses.company_id = empresa` y bodega activa; si no → **404** | A recibe 404; el stock de B y el origen de A no cambian (falla sin la corrección) |
 | 7 | `POST /api/storage/rules` (`StorageRepository.saveRule`) | `product_id` y `preferred_location_id` no se validaban por empresa: A podía crear reglas con productos o ubicaciones de B, y `GET /api/storage/rules` le mostraba su nombre y código | ambos deben ser de la empresa; si no → **404** | A recibe 404 y no se crea la regla (falla sin la corrección) |
+| 8 | `POST /api/dispatch/waves` (`DispatchRepository.createWave`) | `assigned_to` aceptaba un usuario de otra empresa; quedaba en la ola y en los pedidos, y `GET /api/dispatch/waves` mostraba su nombre | debe ser miembro activo de la empresa; si no → **404** | A recibe 404 y no se crea la ola (falla sin la corrección) |
 
 Se verificó que las pruebas **fallan sin las correcciones** (3 fallos al revertir logística) y pasan con ellas: **8/8**.
 
@@ -83,7 +84,7 @@ Decisión D13 (actualizada 2026-11-22): se revisan **en la Etapa 1**, en 4 lotes
 | — | Ventas (`sales.repository.ts`, `returns`, `quotes`) | 10 | **Revisado** (§3) |
 | 1 | Clientes, proveedores, seguridad, usuarios, inventario/FIFO/bodegas, logística (incidencias, expediciones, calidad/costos) | 19 | **Revisado** (§5.1) |
 | 2 | Transferencias + almacenaje | 17 | **Revisado** (§5.2) |
-| 3 | Despacho + recepción | 21 | Pendiente |
+| 3 | Despacho + recepción | 21 | **Revisado** (§5.3) |
 | 4 | TMS + operaciones | 15 | Pendiente |
 
 ### 5.1 Lote 1 (2026-11-22)
@@ -131,6 +132,34 @@ También se corrigieron dos fallos funcionales del módulo:
 
 Pruebas: `transfers-storage.int-spec.ts` → 5/5 (26/26 en total): ciclo completo solicitar → aprobar → despachar → recibir en A; A no puede ver ni operar (aprobar, despachar, recibir, cancelar) una transferencia de B; reglas con producto o ubicación de B → 404; reglas propias siguen funcionando.
 
+### 5.3 Lote 3 (2026-11-22)
+
+Igual que en transferencias, despacho y recepción anclan cada operación en su cabecera validada por empresa (`fulfillment_orders`, `fulfillment_waves`, `goods_receipts`); sus tablas hijas no tienen `company_id`.
+
+| Archivo:línea | Consulta | Resultado |
+|---|---|---|
+| `dispatch.repository.ts:49`, `:63`, `:67` | detalle del pedido (líneas, eventos, paquetes) | FP (cabecera validada) |
+| `dispatch.repository.ts:81` | líneas de la venta | FP (venta validada por empresa) |
+| `dispatch.repository.ts:138` | ¿pedido ya en una ola abierta? | FP (ids validados por empresa) |
+| `dispatch.repository.ts:161` | líneas de la ola | FP (ola validada) |
+| `dispatch.repository.ts:195`, `:295` | ocupación de la zona de despacho; inventario recogido | FP |
+| `dispatch.repository.ts:150`, `:214`, `:215`, `:247`, `:338` | `UPDATE` de pedidos y olas | Refuerzo (`AND company_id`) |
+| `dispatch.repository.ts` `createWave` (no estaba en el escaneo) | `assigned_to` del cuerpo | **Fuga #8** (§2) |
+| `receiving.repository.ts:131` | ubicación de la bodega de tránsito | Refuerzo |
+| `receiving.repository.ts:237` | líneas de la recepción | FP (cabecera validada) |
+| `receiving.repository.ts:328`, `:359`, `:360`, `:361` | `UPDATE` del documento de origen y de la recepción | Refuerzo |
+| `receiving.repository.ts:378`, `:387` | perfil del producto y ocupación de la ubicación | FP |
+
+**Fallos funcionales encontrados y corregidos** (todos impedían completar el flujo):
+- **Marcar un control de despacho** respondía 500 (`completed_by` recibía el parámetro como texto) → ningún pedido podía despacharse.
+- **Confirmar la salida** respondía 500: el mismo error de `$1` usado como estado y en la comparación que tenía la recepción de transferencias.
+- **Cerrar una recepción** respondía 500. La función `sync_goods_receipt_to_enterprise_fifo` (migración `20261122`, aplicada a la base real hoy) tenía 5 errores; se corrige en la migración `20261123_fix_goods_receipt_fifo_sync.sql`, que además cambia dos criterios por decisión del propietario (D17): bodega/ubicación/lote se toman del inventario real y las recepciones de transferencias no crean capas ni saldos.
+- **Lotes**: el cierre crea en `inventory_lots` el lote de cada batch nuevo con el mismo id. Resuelve el 500 al transferir mercancía recibida (hallazgo del Lote 1) y la clave foránea de las capas FIFO.
+
+Pruebas: `dispatch-receiving.int-spec.ts` → 5/5 (31/31 en total): cierre de recepción con lote, capa y saldo en la ubicación real, y transferencia posterior; A no puede ver, modificar ni cerrar una recepción de B; ola con responsable de B → 404; ciclo completo ola → picking → empaque → controles → salida; B no puede operar un pedido de A.
+
+**Pendiente en la base real**: aplicar `20261123_fix_goods_receipt_fifo_sync.sql` con el mismo procedimiento de §7 (respaldo → ensayo en copia → aplicación). Hasta entonces, cerrar recepciones sigue fallando allí.
+
 ## 6. Otros hallazgos (no son de aislamiento)
 
 | Hallazgo | Impacto | Propuesta |
@@ -138,7 +167,7 @@ Pruebas: `transfers-storage.int-spec.ts` → 5/5 (26/26 en total): ciclo complet
 | `POST /api/finance/expenses` sin `date` responde **500** en lugar de 400 | Error de validación mal reportado | Validar el cuerpo |
 | `sale_number` es `UNIQUE` **global** y se genera con `COUNT(*)` de todas las empresas | Numeración compartida entre empresas y **condición de carrera**: dos ventas simultáneas calculan el mismo número y una falla | Diseño de la Etapa 2: contador transaccional por empresa/sucursal (como `internal_number` de facturas) y restricción única por empresa |
 | `POST /api/inventory/transfer` aceptaba cantidades negativas, cero o texto (una negativa **aumentaba** el origen; un texto concatenaba cantidades) | Inventario corrupto | **Corregido** en el Lote 1: cantidad > 0 o **400** (prueba) |
-| La transferencia escribe `inventory_balances.lot_id = batch_id`; solo funciona con lotes que la migración `20261121` copió a `inventory_lots` con el mismo id. Recepción (`receiving.repository.ts:331`) crea `product_batches` sin su `inventory_lots` | Transferir mercancía recibida después de la migración responde **500** (violación de clave foránea) | Lote 3 (recepción) o Etapa 3 (inventario): crear el lote al recibir, o unificar batch/lote |
+| La transferencia escribe `inventory_balances.lot_id = batch_id`; solo funciona con lotes que la migración `20261121` copió a `inventory_lots` con el mismo id. Recepción (`receiving.repository.ts:331`) crea `product_batches` sin su `inventory_lots` | Transferir mercancía recibida después de la migración responde **500** (violación de clave foránea) | **Corregido** en el Lote 3: el cierre de recepción crea el lote con el mismo id. Queda para la Etapa 3 unificar batch y lote |
 | Columnas `company_id` con `DEFAULT` de la empresa A | Un `INSERT` sin empresa escribe silenciosamente en la A | Migración futura: quitar el `DEFAULT` cuando todos los `INSERT` estén revisados (la prueba de escritura lo vigila) |
 
 ## 7. Migraciones de la base real (2026-11-22)

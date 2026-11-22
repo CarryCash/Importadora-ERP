@@ -138,6 +138,7 @@ export class DispatchRepository {
       const active=await client.query(`SELECT 1 FROM fulfillment_wave_orders wo JOIN fulfillment_waves w ON w.id=wo.wave_id
         WHERE wo.fulfillment_order_id=ANY($1::uuid[]) AND w.status IN ('open','picking') LIMIT 1`,[ids]);
       if(active.rowCount) throw new ConflictException('Uno de los pedidos ya está en una ola abierta.');
+      if(data.assigned_to){const member=await client.query('SELECT 1 FROM company_memberships WHERE user_id=$1 AND company_id=$2 AND is_active=true',[data.assigned_to,companyId]);if(!member.rowCount)throw new NotFoundException('Responsable no válido para esta empresa.');}
       const seq=await client.query("SELECT nextval('fulfillment_wave_number_seq') n");
       const waveNumber=`OLA-${new Date().getFullYear()}-${String(seq.rows[0].n).padStart(5,'0')}`;
       const wave=await client.query(`INSERT INTO fulfillment_waves(company_id,wave_number,status,picking_strategy,assigned_to,created_by)
@@ -147,7 +148,7 @@ export class DispatchRepository {
         const outstanding=await client.query(`SELECT id,ordered_quantity-picked_quantity AS quantity FROM fulfillment_items
           WHERE fulfillment_order_id=$1 AND ordered_quantity>picked_quantity`,[order.id]);
         for(const item of outstanding.rows) await client.query('INSERT INTO fulfillment_wave_items(wave_id,fulfillment_item_id,quantity) VALUES($1,$2,$3)',[wave.rows[0].id,item.id,item.quantity]);
-        await client.query("UPDATE fulfillment_orders SET status='picking',assigned_to=COALESCE($1,assigned_to),updated_at=CURRENT_TIMESTAMP WHERE id=$2",[data.assigned_to||null,order.id]);
+        await client.query("UPDATE fulfillment_orders SET status='picking',assigned_to=COALESCE($1,assigned_to),updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND company_id=$3",[data.assigned_to||null,order.id,companyId]);
       }
       await client.query('COMMIT');
       return wave.rows[0];
@@ -211,9 +212,9 @@ export class DispatchRepository {
         VALUES($1,$2,$3,$4,$5,$6,$7,'relocation',$8,'reserved','reserved',$9,$10,$11)`,[companyId,staged.rows[0].id,item.batch_id,item.product_id,item.warehouse_id,item.source_location_id,location.id,item.quantity?data.quantity:data.quantity,item.fulfillment_number,'Picking verificado y llevado a zona de despacho',userId||null]);
       await client.query('UPDATE fulfillment_wave_items SET picked_quantity=picked_quantity+$1 WHERE id=$2',[data.quantity,data.wave_item_id]);
       await client.query('UPDATE fulfillment_items SET picked_quantity=picked_quantity+$1 WHERE id=$2',[data.quantity,item.fulfillment_item_id]);
-      await client.query(`UPDATE fulfillment_orders f SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM fulfillment_items x WHERE x.fulfillment_order_id=f.id AND x.picked_quantity<x.ordered_quantity) THEN 'picked' ELSE 'picking' END,updated_at=CURRENT_TIMESTAMP WHERE f.id=$1`,[item.fulfillment_order_id]);
+      await client.query(`UPDATE fulfillment_orders f SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM fulfillment_items x WHERE x.fulfillment_order_id=f.id AND x.picked_quantity<x.ordered_quantity) THEN 'picked' ELSE 'picking' END,updated_at=CURRENT_TIMESTAMP WHERE f.id=$1 AND f.company_id=$2`,[item.fulfillment_order_id,companyId]);
       await client.query(`UPDATE fulfillment_waves SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM fulfillment_wave_items x WHERE x.wave_id=$1 AND x.picked_quantity<x.quantity) THEN 'completed' ELSE 'picking' END,
-        completed_at=CASE WHEN NOT EXISTS(SELECT 1 FROM fulfillment_wave_items x WHERE x.wave_id=$1 AND x.picked_quantity<x.quantity) THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=$1`,[waveId]);
+        completed_at=CASE WHEN NOT EXISTS(SELECT 1 FROM fulfillment_wave_items x WHERE x.wave_id=$1 AND x.picked_quantity<x.quantity) THEN CURRENT_TIMESTAMP ELSE NULL END WHERE id=$1 AND company_id=$2`,[waveId,companyId]);
       await client.query('COMMIT');
       return {success:true,staging_inventory_id:staged.rows[0].id};
     } catch(error) { await client.query('ROLLBACK'); throw error; }
@@ -246,7 +247,7 @@ export class DispatchRepository {
       }
       await client.query(`UPDATE fulfillment_orders f SET status=CASE WHEN f.status='partially_dispatched' THEN f.status
         WHEN NOT EXISTS(SELECT 1 FROM fulfillment_items x WHERE x.fulfillment_order_id=f.id AND x.packed_quantity<x.picked_quantity) THEN 'packed' ELSE f.status END,
-        packed_by=$1,packed_at=COALESCE(packed_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE f.id=$2`,[userId||null,orderId]);
+        packed_by=$1,packed_at=COALESCE(packed_at,CURRENT_TIMESTAMP),updated_at=CURRENT_TIMESTAMP WHERE f.id=$2 AND f.company_id=$3`,[userId||null,orderId,companyId]);
       await client.query('COMMIT');
       return pkg.rows[0];
     } catch(error) { await client.query('ROLLBACK'); throw error; }
@@ -254,7 +255,7 @@ export class DispatchRepository {
   }
 
   async updateChecklist(companyId:string,userId:string,orderId:string,key:string,isComplete:boolean) {
-    const updated=await this.db.query(`UPDATE fulfillment_checklist fc SET is_complete=$4,completed_by=CASE WHEN $4 THEN $5 ELSE NULL END,
+    const updated=await this.db.query(`UPDATE fulfillment_checklist fc SET is_complete=$4,completed_by=CASE WHEN $4 THEN $5::uuid ELSE NULL END,
       completed_at=CASE WHEN $4 THEN CURRENT_TIMESTAMP ELSE NULL END FROM fulfillment_orders f
       WHERE fc.fulfillment_order_id=f.id AND f.company_id=$1 AND f.id=$2 AND fc.check_key=$3 RETURNING fc.*`,[companyId,orderId,key,isComplete,userId||null]);
     if(!updated.rowCount) throw new NotFoundException('Control de despacho no encontrado.');
@@ -335,7 +336,7 @@ export class DispatchRepository {
         COALESCE(SUM(picked_quantity),0)::int picked,COALESCE(SUM(packed_quantity),0)::int packed FROM fulfillment_items WHERE fulfillment_order_id=$1`,[orderId]);
       const totalsRow=totals.rows[0];
       const status=Number(totalsRow.dispatched)>=Number(totalsRow.ordered)?'dispatched':Number(totalsRow.dispatched)>0?'partially_dispatched':Number(totalsRow.packed)>=Number(totalsRow.ordered)?'packed':Number(totalsRow.picked)>=Number(totalsRow.ordered)?'picked':'picking';
-      await client.query('UPDATE fulfillment_orders SET status=$1,dispatched_by=$2,completed_at=CASE WHEN $1=\'dispatched\' THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE id=$3',[status,userId||null,orderId]);
+      await client.query('UPDATE fulfillment_orders SET status=$1,dispatched_by=$2,completed_at=CASE WHEN $5 THEN CURRENT_TIMESTAMP ELSE NULL END,updated_at=CURRENT_TIMESTAMP WHERE id=$3 AND company_id=$4',[status,userId||null,orderId,companyId,status==='dispatched']);
       const response={success:true,dispatch_number:event.rows[0].dispatch_number,status};await completeLogisticsRequest(client,companyId,'dispatch.confirm',idempotencyKey,payload,response);
       await client.query('COMMIT');
       return response;

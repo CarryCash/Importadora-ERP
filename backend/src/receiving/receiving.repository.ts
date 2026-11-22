@@ -128,7 +128,7 @@ export class ReceivingRepository {
         if (!source.rowCount || source.rows[0].stock_status!=='available' || Number(source.rows[0].quantity) < Number(item.quantity)) throw new ConflictException('Existencia disponible insuficiente para despachar la transferencia.');
         const stock = source.rows[0];
         await decrementInventory(client,stock.id,Number(item.quantity));
-        const transitLocation=await client.query("SELECT id,code FROM storage_locations WHERE warehouse_id=$1 AND is_default=true AND status='active' LIMIT 1",[transitRes.rows[0].id]);
+        const transitLocation=await client.query("SELECT id,code FROM storage_locations WHERE warehouse_id=$1 AND company_id=$2 AND is_default=true AND status='active' LIMIT 1",[transitRes.rows[0].id,companyId]);
         if(!transitLocation.rowCount) throw new NotFoundException('La bodega de tránsito no tiene una ubicación predeterminada.');
         const inTransit = await client.query(
           `INSERT INTO inventory(batch_id,warehouse_id,storage_location_id,stock_status,quantity,bin_location) VALUES($1,$2,$3,'available',$4,$5)
@@ -325,7 +325,7 @@ export class ReceivingRepository {
               await client.query(`INSERT INTO stock_movements(inventory_id,batch_id,movement_type,quantity_change,reference_id,notes,created_by) VALUES($1,$2,'adjustment',$3,$4,$5,$6)`,[inventoryId,batchId,delta,receiptId,note,userId]);
             }
           }
-          await client.query(`UPDATE warehouse_transfers SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM warehouse_transfer_items WHERE transfer_id=$1 AND received_quantity<quantity) THEN 'received' ELSE 'partial' END WHERE id=$1`,[receipt.source_id]);
+          await client.query(`UPDATE warehouse_transfers SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM warehouse_transfer_items WHERE transfer_id=$1 AND received_quantity<quantity) THEN 'received' ELSE 'partial' END WHERE id=$1 AND company_id=$2`,[receipt.source_id,companyId]);
         } else {
           if (received > 0) {
             const batch = await client.query(`INSERT INTO product_batches(import_id,product_id,batch_number,expiration_date,unit_cost)
@@ -334,6 +334,10 @@ export class ReceivingRepository {
             batchId = batch.rows[0].id;
             await client.query('UPDATE goods_receipt_items SET batch_id=$1 WHERE id=$2',[batchId,item.id]);
             const stocked = held ? received : accepted;
+            // inventory_balances.lot_id apunta a inventory_lots y el inventario usa el id del batch como lote.
+            await client.query(`INSERT INTO inventory_lots(id,company_id,product_id,supplier_id,lot_number,expiration_date,initial_quantity,current_quantity,status,origin_document_type,origin_document_id)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,'goods_receipt',$10) ON CONFLICT DO NOTHING`,
+              [batchId,companyId,item.product_id,receipt.supplier_id||null,item.batch_number||`${receipt.receipt_number}-${item.id.slice(0,8)}`,item.expiration_date||'2099-12-31',received,stocked,held?'quarantine':'available',receiptId]);
             if (stocked > 0) {
               const targetLocation=await client.query(`SELECT id,code FROM storage_locations WHERE warehouse_id=$1 AND company_id=$2 AND status='active'
                 ORDER BY CASE WHEN code=$3 THEN 0 WHEN is_default THEN 1 ELSE 2 END LIMIT 1`,[targetWarehouseId,companyId,item.temporary_location||'']);
@@ -356,9 +360,9 @@ export class ReceivingRepository {
           }
         }
       }
-      if (receipt.source_type==='purchase_order') await client.query(`UPDATE purchase_orders SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM purchase_order_items WHERE purchase_order_id=$1 AND received_quantity<ordered_quantity) THEN 'received' WHEN EXISTS(SELECT 1 FROM purchase_order_items WHERE purchase_order_id=$1 AND received_quantity>0) THEN 'partial' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=$1`,[receipt.source_id]);
-      if (receipt.source_type==='import') await client.query(`UPDATE imports SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM import_items WHERE import_id=$1 AND received_quantity<expected_quantity) THEN 'WAREHOUSE' ELSE 'PARTIAL' END,actual_arrival=COALESCE(actual_arrival,CURRENT_DATE),updated_at=CURRENT_TIMESTAMP WHERE id=$1`,[receipt.source_id]);
-      await client.query("UPDATE goods_receipts SET status='closed',closed_by=$1,closed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$2",[userId,receiptId]);
+      if (receipt.source_type==='purchase_order') await client.query(`UPDATE purchase_orders SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM purchase_order_items WHERE purchase_order_id=$1 AND received_quantity<ordered_quantity) THEN 'received' WHEN EXISTS(SELECT 1 FROM purchase_order_items WHERE purchase_order_id=$1 AND received_quantity>0) THEN 'partial' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND company_id=$2`,[receipt.source_id,companyId]);
+      if (receipt.source_type==='import') await client.query(`UPDATE imports SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM import_items WHERE import_id=$1 AND received_quantity<expected_quantity) THEN 'WAREHOUSE' ELSE 'PARTIAL' END,actual_arrival=COALESCE(actual_arrival,CURRENT_DATE),updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND company_id=$2`,[receipt.source_id,companyId]);
+      await client.query("UPDATE goods_receipts SET status='closed',closed_by=$1,closed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND company_id=$3",[userId,receiptId,companyId]);
       await client.query('SELECT sync_goods_receipt_to_enterprise_fifo($1, $2, $3)', [companyId, receiptId, userId]);
       await completeLogisticsRequest(client,companyId,'receiving.close',idempotencyKey,payload,{id:receiptId});
       await client.query('COMMIT');
