@@ -20,6 +20,11 @@ export class PosSalesController {
     return this.service.createSale(this.actor(req), req.user?.roles || [], body, key);
   }
 
+  @Post('sales/preview') @Permissions('pos.access')
+  preview(@Req() req: AuthRequest, @Body() body: unknown) {
+    return this.service.previewSale(this.actor(req), req.user?.roles || [], body);
+  }
+
   @Get('sales/:id') @Permissions('pos.access')
   ticket(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string) {
     return this.service.ticket(this.actor(req), id);

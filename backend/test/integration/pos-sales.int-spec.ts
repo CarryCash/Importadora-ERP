@@ -135,6 +135,19 @@ describe('POS: ventas (Etapa 2.3)', () => {
     expect(await sales()).toBe(count);
   });
 
+  it('la vista previa da el total exacto sin registrar nada ni consumir números', async () => {
+    const before = await stock();
+    const lastSequence = async () => Number((await pool.query(
+      `SELECT COALESCE(MAX(last_sequence), 0) n FROM sale_number_sequences WHERE company_id = $1`, [a.companyId])).rows[0].n);
+    const sequence = await lastSequence();
+    const preview = await api(app, cashier.token).post('/api/pos/sales/preview', { items: [unit(3)] });
+    expect(preview.status).toBe(201);
+    expect(preview.body).toEqual({ subtotal: 30, discount_amount: 0, tax: 4.5, total_amount: 34.5 });
+    expect(await stock()).toBe(before);
+    expect(await lastSequence()).toBe(sequence);
+    expect((await api(app, otherCashier.token).post('/api/pos/sales/preview', { items: [unit(1)] })).status).toBe(409);
+  });
+
   it('acepta pagos mixtos', async () => {
     const response = await sell(cashier.token, { items: [unit(1)], payments: [{ method: 'cash', amount: 5 }, { method: 'card', amount: 6.5 }] });
     expect(response.status).toBe(201);
@@ -147,6 +160,8 @@ describe('POS: ventas (Etapa 2.3)', () => {
     expect(ticket.status).toBe(200);
     expect(ticket.body).toMatchObject({ total_amount: 23, tax: 3, change_given: 7, customer_name: 'Consumidor final', terminal_code: MARK, status: 'completed' });
     expect(ticket.body.invoice_internal_number).toMatch(/^INT-/);
+    // La hora del ticket es la real (sales.created_at guarda UTC sin zona; se devuelve con zona).
+    expect(Math.abs(new Date(ticket.body.created_at).getTime() - Date.now())).toBeLessThan(5 * 60_000);
     expect(ticket.body.items[0]).toMatchObject({ quantity: 2, unit_price: 10, tax_rate: 15 });
     expect(ticket.body.payments).toEqual([{ method: 'cash', amount: 23, tendered_amount: 30, change: 7, reference: null }]);
 

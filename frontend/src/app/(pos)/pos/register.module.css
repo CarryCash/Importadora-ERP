@@ -1,0 +1,599 @@
+/* Pantalla del punto de venta (Etapa 2.4). Usa los tokens de styles/tokens.css. */
+
+/* ─── Estructura ──────────────────────────────────────────────────────────── */
+.screen {
+  flex: 1;
+  display: grid;
+  grid-template-rows: auto 1fr;
+  min-height: 100dvh;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.topbarInfo {
+  display: grid;
+  gap: 2px;
+  margin-right: auto;
+  min-width: 0;
+}
+
+.topbarTitle {
+  font: var(--weight-bold) var(--text-md) / var(--leading-tight) var(--font-display);
+}
+
+.topbarMeta {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.topbarActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.body {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 360px;
+  min-height: 0;
+}
+
+@media (max-width: 960px) {
+  .body {
+    grid-template-columns: 1fr;
+  }
+}
+
+.main {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  min-width: 0;
+  min-height: 0;
+}
+
+.side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border-left: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+@media (max-width: 960px) {
+  .side {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* ─── Búsqueda ────────────────────────────────────────────────────────────── */
+.search {
+  position: relative;
+}
+
+.searchInput {
+  width: 100%;
+  min-height: var(--control-height-lg);
+  padding: 0 var(--space-4) 0 calc(var(--space-4) + 24px);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  font: var(--weight-medium) var(--text-md) / 1 var(--font-body);
+}
+
+.searchInput:focus {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.searchIcon {
+  position: absolute;
+  left: var(--space-3);
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.results {
+  position: absolute;
+  z-index: var(--z-dropdown);
+  top: calc(100% + var(--space-1));
+  left: 0;
+  right: 0;
+  max-height: 360px;
+  overflow: auto;
+  margin: 0;
+  padding: var(--space-1);
+  list-style: none;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-md);
+}
+
+.result {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: var(--space-1) var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+
+.result:hover,
+.resultActive {
+  background: var(--surface-sunken);
+}
+
+.resultName {
+  font-weight: var(--weight-semibold);
+}
+
+.resultMeta {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.resultPrice {
+  grid-row: span 2;
+  align-self: center;
+  font-weight: var(--weight-bold);
+}
+
+.hint {
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+/* ─── Carrito ─────────────────────────────────────────────────────────────── */
+.cart {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.cartEmpty {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  gap: var(--space-2);
+  padding: var(--space-10) var(--space-4);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.line {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 600px) {
+  .line {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+}
+
+.lineName {
+  font-weight: var(--weight-semibold);
+  overflow-wrap: anywhere;
+}
+
+.lineMeta {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.stepper {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+}
+
+.stepper button {
+  width: 36px;
+  height: 36px;
+  border: 0;
+  background: transparent;
+  color: var(--text-strong);
+  cursor: pointer;
+}
+
+.stepper button:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: var(--radius-sm);
+}
+
+.stepper input {
+  width: 52px;
+  height: 36px;
+  border: 0;
+  border-inline: 1px solid var(--line);
+  background: transparent;
+  color: inherit;
+  text-align: center;
+  font: var(--weight-semibold) var(--text-sm) / 1 var(--font-body);
+}
+
+.lineTotal {
+  min-width: 88px;
+  text-align: right;
+  font-weight: var(--weight-bold);
+  font-variant-numeric: tabular-nums;
+}
+
+.iconButton {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.iconButton:hover {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.iconButton:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* ─── Panel lateral: cliente y totales ───────────────────────────────────── */
+.panel {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-page);
+}
+
+.panelLabel {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.customer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-weight: var(--weight-semibold);
+}
+
+.rows {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+
+.row dt {
+  color: var(--text-muted);
+}
+
+.row dd {
+  margin: 0;
+  font-weight: var(--weight-semibold);
+}
+
+.rowTotal {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  font-size: var(--text-xl);
+}
+
+.rowTotal dt,
+.rowTotal dd {
+  color: var(--text-strong);
+  font-weight: var(--weight-bold);
+}
+
+.note {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.charge {
+  margin-top: auto;
+}
+
+/* ─── Diálogos ────────────────────────────────────────────────────────────── */
+.stack {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+}
+
+.bigAmount {
+  font: var(--weight-bold) var(--text-2xl) / 1 var(--font-display);
+  font-variant-numeric: tabular-nums;
+}
+
+.paymentLine {
+  display: grid;
+  grid-template-columns: 150px minmax(0, 1fr) minmax(0, 1fr) auto;
+  align-items: end;
+  gap: var(--space-2);
+}
+
+@media (max-width: 600px) {
+  .paymentLine {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.status {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  font-weight: var(--weight-semibold);
+  font-variant-numeric: tabular-nums;
+}
+
+.statusOk {
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.statusWarn {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.statusDanger {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.error {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
+}
+
+.denominations {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+  gap: var(--space-2);
+}
+
+.denomination {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+/* width: 100% + min-width: 0 — sin esto el ancho intrínseco del <input> (~20 caracteres)
+   desborda la grilla y el diálogo de cierre muestra barra de desplazamiento horizontal. */
+.denomination input {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-height-md);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  font: var(--weight-semibold) var(--text-sm) / 1 var(--font-body);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: var(--space-1);
+}
+
+.listItem {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.listItem:hover,
+.listItem:focus-visible {
+  outline: none;
+  background: var(--surface-sunken);
+}
+
+/* ─── Apertura ────────────────────────────────────────────────────────────── */
+.center {
+  flex: 1;
+  display: grid;
+  place-items: center;
+  padding: var(--space-8) var(--space-4);
+}
+
+.card {
+  display: grid;
+  gap: var(--space-5);
+  width: min(100%, 520px);
+  padding: var(--space-8);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-sm);
+}
+
+.cardTitle {
+  font: var(--weight-bold) var(--text-xl) / var(--leading-tight) var(--font-display);
+}
+
+.cardText {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.terminals {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.terminal {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.terminal:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.terminalSelected {
+  border-color: var(--primary);
+  box-shadow: var(--focus-ring);
+}
+
+/* ─── Ticket y reportes (pantalla e impresión de 80 mm) ──────────────────── */
+.ticket {
+  display: grid;
+  gap: var(--space-2);
+  width: min(100%, 320px);
+  margin: 0 auto;
+  padding: var(--space-4);
+  border: 1px dashed var(--line-strong);
+  background: #fff;
+  color: #000;
+  font: 12px / 1.35 var(--font-mono, ui-monospace, monospace);
+}
+
+.ticketCenter {
+  text-align: center;
+}
+
+.ticketStrong {
+  font-weight: 700;
+}
+
+.ticketRule {
+  border: 0;
+  border-top: 1px dashed #000;
+  margin: var(--space-1) 0;
+}
+
+.ticketRow {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.ticketItem {
+  display: grid;
+  gap: 2px;
+}
+
+.printArea {
+  display: none;
+}
+
+@media print {
+  @page {
+    size: 80mm auto;
+    margin: 4mm;
+  }
+
+  :global(body) * {
+    visibility: hidden;
+  }
+
+  .printArea,
+  .printArea * {
+    visibility: visible;
+  }
+
+  .printArea {
+    display: block;
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 72mm;
+  }
+
+  .printArea .ticket {
+    width: 100%;
+    border: 0;
+    padding: 0;
+  }
+}

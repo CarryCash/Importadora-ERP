@@ -86,6 +86,45 @@ export class PosSalesService {
     }
   }
 
+  /**
+   * Totales exactos de un carrito antes de cobrar: ejecuta la misma lógica de la venta
+   * (precios, listas, FEFO por lote, IVA redondeado por línea) en una transacción que
+   * siempre se deshace. Así el importe que la pantalla pide cobrar coincide al centavo
+   * con el que exigirá la venta. No consume números de venta ni de factura (se revierten).
+   */
+  async previewSale(actor: PosActor, roles: string[], body: any) {
+    if (!Array.isArray(body?.items) || !body.items.length) throw new BadRequestException('Agrega al menos un producto.');
+    for (const item of body.items) if (typeof item?.product_id !== 'string' || !UUID.test(item.product_id)) throw new BadRequestException('Un producto no es válido.');
+    const client = await this.db.getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const session = await client.query(
+        `SELECT s.id, s.branch_id FROM cash_sessions s WHERE s.company_id = $1 AND s.cashier_id = $2 AND s.status = 'open'`,
+        [actor.companyId, actor.userId],
+      );
+      if (!session.rowCount) throw new ConflictException('Abre tu caja antes de vender.');
+      const sale = await this.sales.createInTransaction(client, {
+        customer_id: body.customer_id || null,
+        items: body.items,
+        payments: [],
+        discount: body.discount ?? 0,
+        price_list_id: body.price_list_id || null,
+        sale_date: null,
+        user_id: actor.userId,
+        cashier_id: actor.userId,
+        company_id: actor.companyId,
+        branch_id: session.rows[0].branch_id,
+        user_roles: roles,
+      });
+      return { subtotal: sale.subtotal, discount_amount: sale.discount_amount, tax: sale.tax, total_amount: sale.total_amount };
+    } catch (error) {
+      throw this.wrap(error, 'No se pudo calcular el total.');
+    } finally {
+      await client.query('ROLLBACK').catch(() => undefined);
+      client.release();
+    }
+  }
+
   /** Anulación por un supervisor, solo mientras la sesión de la venta siga abierta (decisión C). */
   async voidSale(actor: PosActor, saleId: string, body: any) {
     const reason = String(body?.reason ?? '').trim().slice(0, 500);
@@ -130,7 +169,9 @@ export class PosSalesService {
   async ticket(actor: PosActor, saleId: string) {
     const canSeeAll = await this.pos.hasPermission(actor, 'pos.reports');
     const header = await this.db.query(
-      `SELECT s.id, s.sale_number, s.sale_date, s.created_at, s.status, s.subtotal, s.discount, s.tax, s.total_amount,
+      // sales.created_at es "timestamp without time zone" con la hora UTC de la base: se convierte
+      // a timestamptz para que el navegador muestre la hora local correcta (hallazgo en DISENO_POS.md §8).
+      `SELECT s.id, s.sale_number, s.sale_date, (s.created_at AT TIME ZONE 'UTC') AS created_at, s.status, s.subtotal, s.discount, s.tax, s.total_amount,
               s.voided_at, s.void_reason, s.cash_session_id, t.code terminal_code, t.name terminal_name, t.emission_point,
               u.full_name cashier_name, c.name customer_name, c.identification_number customer_identification,
               co.trade_name company_trade_name, co.legal_name company_legal_name, co.tax_id company_tax_id,

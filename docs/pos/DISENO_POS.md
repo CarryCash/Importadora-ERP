@@ -102,7 +102,7 @@ El carrito de `/sales` sigue funcionando sin cambios (salvo el nuevo formato de 
 | 2.1 | Numeración D16 (migración + `createTransaction`) — **hecha** (§8) | ventas concurrentes sin números repetidos; dos empresas con su propia serie |
 | 2.2 | Cajas, sesiones, movimientos, permisos y auditoría (backend) — **hecha** (§8) | una sesión por caja y por cajero; sesión cerrada inmutable; aislamiento entre empresas |
 | 2.3 | Venta POS, vuelto, idempotencia, anulación, reportes X/Z — **hecha** (§8) | apertura → ventas mixtas → anulación → cierre con diferencia; Z = suma por forma de pago; reintento con la misma clave no duplica |
-| 2.4 | Pantalla `/pos` | flujo completo en el navegador (escritorio y tableta), impresión del ticket |
+| 2.4 | Pantalla `/pos` — **hecha** (§8) | flujo completo en el navegador (escritorio y tableta), impresión del ticket |
 | 2.5 | Migración en la base real (respaldo → ensayo → aplicación) | backend arranca; venta de prueba en una caja real |
 
 ## 7. Fuera de alcance de esta etapa
@@ -151,3 +151,20 @@ SRI y factura electrónica (Etapa 8), tesorería y depósitos bancarios (Etapa 4
 - Búsquedas para el cajero, que no tiene acceso a Productos ni Clientes: `GET /api/pos/catalog?q=` (código de barras o SKU exactos primero, luego nombre; con el stock disponible en la sucursal de la caja) y `GET /api/pos/customers?q=` (clientes activos, mínimo 2 caracteres).
 - Pruebas `pos-sales.int-spec.ts` (11/11, 63/63 en total, repetibles): sin caja o sin clave no se vende; venta en efectivo con vuelto ligada a caja y stock; reintento idempotente; pago incompleto o efectivo entregado inválido sin dejar rastro; pagos mixtos; ticket y su acceso; catálogo y clientes; anulación por supervisor con stock devuelto y efectivo esperado corregido; back-office bloqueado; **la Z cuadra con la suma por forma de pago**; tras el cierre no se anula ni se vende; aislamiento entre empresas. Se verificó que las pruebas del pago completo fallan si se quita esa regla.
 - **Base real**: pendientes `20261125_pos_cash_sessions.sql` y `20261126_pos_sales.sql`.
+
+### 2.4 Pantalla `/pos` (2026-11-22)
+
+- `frontend/src/app/(pos)/pos/`: `page.tsx` (sin permiso / apertura / venta), `pos-api.ts` (contratos y llamadas), `register.module.css` y `_components/` (`OpenSession`, `Register`, `PaymentDialog`, `Dialogs` con ticket, ingreso/egreso, reporte X, cierre con Z y cliente, `Printable` con ticket y reportes de 80 mm).
+- Venta: buscador siempre enfocado; el lector de código de barras (código + Enter) agrega el producto si hay coincidencia exacta; búsqueda por nombre con flechas y Enter; carrito con cantidades; cliente o consumidor final; atajos F2 (buscar) y F9 (cobrar).
+- Cobro: el importe exacto viene de **`POST /api/pos/sales/preview`** (nuevo), que ejecuta la misma lógica de la venta en una transacción que siempre se deshace. Motivo: el IVA se redondea por lote y por línea en el backend; un total calculado en pantalla podía diferir en un centavo y la venta (que exige pago exacto) se habría rechazado. La vista previa no registra nada ni consume números (prueba incluida).
+- Pagos mixtos, efectivo recibido con botones de billetes, vuelto. La `Idempotency-Key` se genera al cobrar y **se conserva mientras el carrito no cambie**: si la respuesta de una venta registrada se pierde, el reintento devuelve la misma venta.
+- Ticket y reportes X/Z imprimibles (CSS `@media print` de 80 mm que imprime solo el ticket o el reporte). La impresión física no se probó: requiere el diálogo de impresión del sistema.
+- El módulo `pos` del registro pasa a `available` con permiso `pos.access`; el login lleva al cajero (con `pos.access` y sin `dashboard.read`) directo a `/pos`.
+- Sistema de diseño: `Dialog` enfoca el elemento marcado con `data-autofocus` tras `showModal()`. La prop `autoFocus` de React no funciona dentro de `<dialog>` (no deja el atributo en el DOM y `showModal()` mueve el foco al primer control).
+- **Verificado en el navegador** (backend contra `importadora_test`, cajero de demostración): login → `/pos`; apertura con fondo $20; dos escaneos del mismo código suman cantidad; búsqueda por nombre; F9 → total exacto $33,64 (IVA por línea); recibido $40 → vuelto $6,36; ticket; reporte X ($53,64 esperado); egreso $3,64; cierre contando 2 × $20 + 1 × $10 = $50 → cuadra; Z N.º 1 con detalle y conteo; vuelta a la apertura; sesión recuperada al recargar; diseño en 1280 px y en 370 px (móvil).
+- Corregido durante la prueba: grilla de denominaciones que desbordaba el diálogo de cierre; "−$0,00" en egresos nulos; foco del campo "Recibido".
+
+**Hallazgos (no corregidos en esta etapa):**
+- **Horas desplazadas 5 h en el sistema**: ~30 columnas `created_at` (sales, sale_payments, invoices, products, customers, stock_movements…) son `timestamp without time zone` y guardan la hora UTC de la base; el navegador las interpreta como hora local. El ticket del POS ya convierte (`AT TIME ZONE 'UTC'`, con prueba). La corrección general es una migración a `timestamptz` (afecta a otros módulos).
+- `ThemeProvider` pide `/api/company/settings` para los colores de la empresa; el cajero no tiene ese permiso (403 en consola) y ve el tema por defecto.
+- `npx eslint` reporta un error previo en `AuthProvider.tsx` (setState dentro de un efecto al restaurar la sesión); ya estaba en el último commit.

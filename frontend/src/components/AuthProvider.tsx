@@ -115,7 +115,9 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     setUser(newUser);
     localStorage.setItem('token', newToken);
     localStorage.setItem('user', JSON.stringify(newUser));
-    router.push('/dashboard');
+    // Un cajero (POS sin acceso al tablero) entra directo al punto de venta.
+    const permissions = newUser.permissions ?? [];
+    router.push(permissions.includes('pos.access') && !permissions.includes('dashboard.read') ? '/pos' : '/dashboard');
   };
 
   const logout = () => {

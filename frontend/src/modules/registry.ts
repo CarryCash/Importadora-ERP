@@ -162,8 +162,8 @@ export const MODULES: ErpModule[] = [
     family: 'business',
     icon: Store,
     path: '/pos',
-    access: { anyPermission: ['sales.create'] },
-    status: 'in_development', // Etapa 2: sesiones de caja
+    access: { anyPermission: ['pos.access'] },
+    status: 'available', // Etapa 2.4: pantalla con sesiones de caja
   },
   {
     id: 'customers',

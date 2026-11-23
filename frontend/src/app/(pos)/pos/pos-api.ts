@@ -1,0 +1,193 @@
+import { api, toQuery } from '@/lib/api/client';
+
+/*
+ * Contratos del backend del POS (backend/src/pos, docs/pos/DISENO_POS.md).
+ * Todas las cantidades de dinero llegan como number en USD.
+ */
+
+export type PaymentMethod = 'cash' | 'card' | 'transfer' | 'mobile_payment';
+
+export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
+  cash: 'Efectivo',
+  card: 'Tarjeta',
+  transfer: 'Transferencia',
+  mobile_payment: 'Pago móvil',
+};
+
+/** Denominaciones de USD que acepta el arqueo (mismas claves que el backend). */
+export const DENOMINATIONS = ['100', '50', '20', '10', '5', '2', '1', '0.50', '0.25', '0.10', '0.05', '0.01'] as const;
+
+export interface Terminal {
+  id: string;
+  branch_id: string;
+  branch_name: string;
+  code: string;
+  name: string;
+  emission_point: string;
+  is_active: boolean;
+  open_session_id: string | null;
+  open_session_cashier_id: string | null;
+  open_session_cashier_name: string | null;
+}
+
+export interface SessionReport {
+  report_type: 'X' | 'Z';
+  session: {
+    id: string;
+    status: 'open' | 'closed';
+    terminal_id: string;
+    terminal_code: string;
+    terminal_name: string;
+    branch_name: string;
+    cashier_id: string;
+    cashier_name: string | null;
+    opened_at: string;
+    opening_float: number;
+    closed_at: string | null;
+    closed_by_name: string | null;
+    forced_close: boolean;
+    z_number: number | null;
+    closing_notes: string | null;
+    count_detail: Record<string, number> | null;
+  };
+  sales: { count: number; total: number; voided_count: number; voided_total: number };
+  payments_by_method: Array<{ method: PaymentMethod; count: number; amount: number }>;
+  cash: {
+    opening_float: number;
+    cash_sales: number;
+    cash_in: number;
+    cash_out: number;
+    expected: number;
+    counted: number | null;
+    difference: number | null;
+  };
+  movements: Array<{
+    id: string;
+    movement_type: 'cash_in' | 'cash_out';
+    amount: number;
+    reason: string;
+    created_at: string;
+    created_by_name: string | null;
+  }>;
+}
+
+export interface CatalogProduct {
+  id: string;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  category: string | null;
+  sale_price: number;
+  iva_rate: number;
+  available: number;
+  exact_match: boolean;
+}
+
+export interface PosCustomer {
+  id: string;
+  name: string;
+  identification_number: string | null;
+  customer_type: string | null;
+}
+
+export interface SalePreview {
+  subtotal: number;
+  discount_amount: number;
+  tax: number;
+  total_amount: number;
+}
+
+export interface PaymentInput {
+  method: PaymentMethod;
+  amount: number;
+  tendered_amount?: number;
+  reference?: string;
+}
+
+export interface SaleResult {
+  sale_id: string;
+  sale_number: string;
+  total_amount: number;
+  change_given: number;
+  replayed?: boolean;
+}
+
+export interface Ticket {
+  id: string;
+  sale_number: string;
+  created_at: string;
+  status: 'completed' | 'cancelled';
+  subtotal: number;
+  discount: number;
+  tax: number;
+  total_amount: number;
+  void_reason: string | null;
+  terminal_code: string;
+  emission_point: string;
+  cashier_name: string | null;
+  customer_name: string;
+  customer_identification: string | null;
+  company_trade_name: string | null;
+  company_legal_name: string | null;
+  company_tax_id: string | null;
+  branch_name: string;
+  branch_address: string | null;
+  branch_city: string | null;
+  invoice_internal_number: string | null;
+  items: Array<{
+    product_name: string;
+    sku: string | null;
+    input_quantity: number;
+    unit_code_snapshot: string | null;
+    quantity: number;
+    unit_price: number;
+    discount: number;
+    total_amount: number;
+    tax_rate: number;
+    tax_amount: number;
+  }>;
+  payments: Array<{ method: PaymentMethod; amount: number; tendered_amount: number | null; change: number; reference: string | null }>;
+  change_given: number;
+}
+
+export interface CartLine {
+  product: CatalogProduct;
+  quantity: number;
+}
+
+export const posApi = {
+  terminals: () => api.get<Terminal[]>('/api/pos/terminals'),
+  currentSession: () => api.get<SessionReport | null>('/api/pos/sessions/current'),
+  openSession: (body: { terminal_id: string; opening_float: number; notes?: string }) =>
+    api.post<SessionReport>('/api/pos/sessions', body),
+  report: (sessionId: string) => api.get<SessionReport>(`/api/pos/sessions/${sessionId}/report`),
+  addMovement: (sessionId: string, body: { movement_type: 'cash_in' | 'cash_out'; amount: number; reason: string }) =>
+    api.post(`/api/pos/sessions/${sessionId}/movements`, body),
+  close: (sessionId: string, body: { count_detail: Record<string, number>; notes?: string }) =>
+    api.post<SessionReport>(`/api/pos/sessions/${sessionId}/close`, body),
+  catalog: (q: string, signal?: AbortSignal) => api.get<CatalogProduct[]>(`/api/pos/catalog${toQuery({ q })}`, { signal }),
+  customers: (q: string, signal?: AbortSignal) => api.get<PosCustomer[]>(`/api/pos/customers${toQuery({ q })}`, { signal }),
+  preview: (body: { items: Array<{ product_id: string; quantity: number }>; customer_id?: string | null }) =>
+    api.post<SalePreview>('/api/pos/sales/preview', body),
+  /** La clave se genera al abrir el cobro y se reutiliza en cada reintento: el backend no duplica la venta. */
+  sell: (
+    body: { items: Array<{ product_id: string; quantity: number }>; customer_id?: string | null; payments: PaymentInput[] },
+    idempotencyKey: string,
+  ) => api.post<SaleResult>('/api/pos/sales', body, { headers: { 'Idempotency-Key': idempotencyKey } }),
+  ticket: (saleId: string) => api.get<Ticket>(`/api/pos/sales/${saleId}`),
+};
+
+/** Redondeo a centavos (las cantidades exactas las da siempre el backend). */
+export const cents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+
+/** Total estimado del carrito para mostrar mientras se arma; el importe a cobrar sale de la vista previa. */
+export function estimateCart(lines: CartLine[]) {
+  let subtotal = 0;
+  let tax = 0;
+  for (const { product, quantity } of lines) {
+    const line = cents(product.sale_price * quantity);
+    subtotal += line;
+    tax += cents(line * (product.iva_rate / 100));
+  }
+  return { subtotal: cents(subtotal), tax: cents(tax), total: cents(subtotal + tax) };
+}
