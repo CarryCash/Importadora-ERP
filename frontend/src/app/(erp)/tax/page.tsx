@@ -162,6 +162,7 @@ export default function TaxParametersPage() {
           </section>
         );
       })}
+      <IvaTariffsCard />
       {draft && <ParameterDialog draft={draft} codes={codes} onClose={() => setDraft(null)} onSaved={() => { setDraft(null); void data.refresh(); }} />}
     </main>
   );
@@ -237,5 +238,119 @@ function ParameterDialog({ draft, codes, onClose, onSaved }: { draft: Draft; cod
         </Field>
       </div>
     </Dialog>
+  );
+}
+
+/* ─── Tarifas de IVA (catálogo del SRI) ───────────────────────────────────── */
+
+interface IvaTariff {
+  code: string;
+  name: string;
+  rate: number;
+  is_active: boolean;
+  source: string | null;
+  updated_at: string | null;
+  updated_by_name: string | null;
+}
+
+function IvaTariffsCard() {
+  const { toast } = useFeedback();
+  const tariffs = useApiQuery<IvaTariff[]>('/api/product-admin/iva-tariffs', { staleTime: 0 });
+  const [editing, setEditing] = useState<IvaTariff | null>(null);
+  const [form, setForm] = useState({ name: '', rate: '', is_active: true, source: '' });
+  const [saving, setSaving] = useState(false);
+
+  function open(t: IvaTariff) {
+    setEditing(t);
+    setForm({ name: t.name, rate: String(t.rate), is_active: t.is_active, source: t.source ?? '' });
+  }
+
+  async function save() {
+    if (!editing) return;
+    setSaving(true);
+    try {
+      await api.patch(`/api/product-admin/iva-tariffs/${editing.code}`, { name: form.name, rate: Number(form.rate.replace(',', '.')), is_active: form.is_active, source: form.source });
+      toast('Tarifa actualizada. Los productos con este código usan el nuevo porcentaje en las próximas ventas.', 'success');
+      setEditing(null);
+      void tariffs.refresh();
+    } catch (error) {
+      toast(message(error, 'No se pudo guardar la tarifa.'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className={styles.card}>
+      <div className={styles.cardHead}>
+        <div>
+          <h2 className={styles.cardTitle}>Tarifas de IVA (SRI)</h2>
+          <span className={styles.muted}>Las que se pueden elegir en cada producto. Una tarifa inactiva no se puede asignar y marca a sus productos como «IVA no vigente».</span>
+        </div>
+      </div>
+      {tariffs.loading && <Skeleton height={120} />}
+      <table className={styles.table}>
+        <thead>
+          <tr>
+            <th>Código SRI</th>
+            <th>Tarifa</th>
+            <th>Estado</th>
+            <th>Fuente</th>
+            <th aria-label="Acciones" />
+          </tr>
+        </thead>
+        <tbody>
+          {(tariffs.data ?? []).map((t) => (
+            <tr key={t.code} className={t.is_active ? undefined : styles.inactive}>
+              <td>{t.code}</td>
+              <td>
+                <strong>{t.name}</strong> · {formatNumber(t.rate)} %
+              </td>
+              <td>{t.is_active ? <Badge tone="success">Vigente</Badge> : <Badge tone="neutral">No vigente</Badge>}</td>
+              <td className={styles.source}>{t.source}</td>
+              <td className={styles.actions}>
+                <Button variant="ghost" size="sm" icon={<Pencil size={14} />} onClick={() => open(t)}>
+                  Editar
+                </Button>
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {editing && (
+        <Dialog
+          open
+          onClose={() => setEditing(null)}
+          dismissible={!saving}
+          title={`Tarifa SRI ${editing.code}`}
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setEditing(null)} disabled={saving}>Cancelar</Button>
+              <Button loading={saving} onClick={() => void save()}>Guardar</Button>
+            </>
+          }
+        >
+          <div className={styles.form}>
+            <div className={styles.grid3}>
+              <Field label="Nombre">
+                <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              </Field>
+              <Field label="Porcentaje">
+                <Input inputMode="decimal" value={form.rate} onChange={(e) => setForm({ ...form, rate: e.target.value })} />
+              </Field>
+              <Field label="Estado">
+                <Select value={form.is_active ? 'yes' : 'no'} onChange={(e) => setForm({ ...form, is_active: e.target.value === 'yes' })}>
+                  <option value="yes">Vigente</option>
+                  <option value="no">No vigente</option>
+                </Select>
+              </Field>
+            </div>
+            <Field label="Fuente legal">
+              <Textarea rows={2} value={form.source} onChange={(e) => setForm({ ...form, source: e.target.value })} />
+            </Field>
+          </div>
+        </Dialog>
+      )}
+    </section>
   );
 }

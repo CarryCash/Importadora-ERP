@@ -26,6 +26,8 @@ interface Product {
   id: string;
   name: string;
   sku?: string;
+  ad_valorem_rate?: number | string;
+  tariff_code?: string | null;
 }
 
 interface Line {
@@ -254,7 +256,14 @@ export default function NewImportPage() {
           {lines.map((line, index) => (
             <div key={line.key} className={styles.lineRow}>
               <Field label={`Producto ${index + 1}`}>
-                <Select value={line.product_id} onChange={(e) => setLine(line.key, { product_id: e.target.value })}>
+                <Select
+                  value={line.product_id}
+                  onChange={(e) => {
+                    // El ad valorem habitual de la subpartida del producto se propone solo (se puede cambiar).
+                    const chosen = products.find((p) => p.id === e.target.value);
+                    setLine(line.key, { product_id: e.target.value, ...(chosen?.ad_valorem_rate !== undefined ? { ad_valorem_rate: String(Number(chosen.ad_valorem_rate) || 0) } : {}) });
+                  }}
+                >
                   <option value="">Elige…</option>
                   {products.map((p) => (
                     <option key={p.id} value={p.id}>

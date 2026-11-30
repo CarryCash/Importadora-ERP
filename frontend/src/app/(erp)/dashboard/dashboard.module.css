@@ -1,0 +1,219 @@
+.page {
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-6);
+  max-width: 1440px;
+}
+
+.error {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
+}
+
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: var(--space-3);
+}
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+  gap: var(--space-4);
+  align-items: start;
+}
+
+.card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.cardHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.cardHead h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+}
+
+.cardHead a {
+  color: var(--text-muted);
+  text-decoration: underline;
+}
+
+.subTitle {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.muted {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.stats,
+.list,
+.ranking {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stats li,
+.list li,
+.ranking li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  font-size: var(--text-sm);
+}
+
+.stats strong,
+.list strong,
+.ranking strong {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stats a,
+.listLink {
+  color: inherit;
+  text-decoration: none;
+}
+
+.stats a:hover,
+.listLink:hover {
+  text-decoration: underline;
+}
+
+.ranking {
+  counter-reset: rank;
+}
+
+.ranking li::before {
+  counter-increment: rank;
+  content: counter(rank);
+  min-width: 18px;
+  font-weight: var(--weight-bold);
+  color: var(--text-muted);
+}
+
+.ranking li > span {
+  flex: 1;
+}
+
+.bad {
+  background: var(--danger-bg) !important;
+  color: var(--danger-fg);
+}
+
+.warnRow {
+  background: var(--warning-bg) !important;
+  color: var(--warning-fg);
+}
+
+.badText {
+  color: var(--danger-fg);
+}
+
+/* ─── Barras de 7 días ────────────────────────────────────────────────────── */
+.bars {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: var(--space-2);
+  height: 180px;
+  align-items: end;
+}
+
+.barCol {
+  display: grid;
+  grid-template-rows: auto 1fr auto;
+  height: 100%;
+  align-items: end;
+  justify-items: center;
+  gap: 4px;
+}
+
+.bar {
+  width: 70%;
+  min-height: 2px;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
+  background: var(--text-muted);
+  opacity: 0.45;
+}
+
+.barToday {
+  background: var(--accent, var(--text-strong));
+  opacity: 1;
+}
+
+.barValue {
+  font-size: 10px;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.barLabel {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  text-transform: capitalize;
+}
+
+/* ─── Alertas ─────────────────────────────────────────────────────────────── */
+.alerts {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius-lg);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.alerts h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--text-md);
+}
+
+.alerts ul {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+  padding-left: var(--space-5);
+  font-size: var(--text-sm);
+}
+
+.alerts a {
+  color: inherit;
+}
+
+.alertArrow {
+  vertical-align: middle;
+  transform: rotate(-90deg);
+}
