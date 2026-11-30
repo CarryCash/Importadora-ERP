@@ -307,6 +307,7 @@ export class PosSalesService {
     return (await this.db.query(
       `SELECT p.id, p.name, p.sku, p.barcode, p.category, COALESCE(p.sale_price, p.price, 0)::numeric sale_price, p.iva_rate,
               COALESCE(stock.available, 0)::int available,
+              (SELECT pm.id FROM product_media pm WHERE pm.product_id = p.id AND pm.company_id = p.company_id AND pm.is_primary AND pm.archived_at IS NULL LIMIT 1) photo_id,
               (lower(p.barcode) = lower($2) OR lower(p.sku) = lower($2)) exact_match
        FROM products p
        LEFT JOIN LATERAL (

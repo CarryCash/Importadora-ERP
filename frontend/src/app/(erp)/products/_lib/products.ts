@@ -33,6 +33,7 @@ export interface ProductRow {
   margin_percent: number | null;
   is_active: boolean;
   archived_at: string | null;
+  photo_id?: string | null;
 }
 
 export interface ProductList {
@@ -46,6 +47,7 @@ export interface ProductList {
 export interface Category {
   id: string;
   name: string;
+  target_margin_percent?: number | string | null;
 }
 
 export const productApi = {

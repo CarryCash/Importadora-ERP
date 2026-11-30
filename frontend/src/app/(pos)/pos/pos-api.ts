@@ -97,6 +97,7 @@ export interface CatalogProduct {
   iva_rate: number;
   available: number;
   exact_match: boolean;
+  photo_id?: string | null;
 }
 
 export interface PosCustomer {

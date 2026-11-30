@@ -8,6 +8,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { toQuery } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatMoney, formatNumber } from '@/lib/format';
+import { ProductPhoto } from '@/components/ProductPhoto';
 import type { Category, IvaTariff, ProductList, ProductRow } from './_lib/products';
 import { QuickProductDialog } from './_lib/QuickProductDialog';
 import { BulkIvaDialog, BulkPriceDialog } from './_lib/BulkDialogs';
@@ -100,13 +101,16 @@ export default function ProductsPage() {
       key: 'name',
       header: 'Producto',
       render: (p) => (
-        <>
-          <strong>{p.name}</strong>
-          <span className={styles.muted}>
-            {[p.sku, p.barcode, p.category_name].filter(Boolean).join(' · ')}
-            {!p.is_active ? ' · inactivo' : ''}
+        <span className={styles.productCell}>
+          <ProductPhoto photoId={p.photo_id} alt={p.name} size={40} />
+          <span>
+            <strong>{p.name}</strong>
+            <span className={styles.muted}>
+              {[p.sku, p.barcode, p.category_name].filter(Boolean).join(' · ')}
+              {!p.is_active ? ' · inactivo' : ''}
+            </span>
           </span>
-        </>
+        </span>
       ),
       sortValue: (p) => p.name,
     },
@@ -262,7 +266,7 @@ export default function ProductsPage() {
         loading={list.loading}
         emptyTitle={query || alert ? 'Sin resultados' : 'Aún no hay productos'}
         emptyDescription={query || alert ? 'Prueba con otra búsqueda o quita el filtro.' : 'Crea el primero con «Nuevo producto».'}
-        onRowClick={canWrite ? (p) => setEditing(p) : undefined}
+        onRowClick={(p) => router.push(`/products/${p.id}`)}
       />
 
       {total > PAGE_SIZE && (

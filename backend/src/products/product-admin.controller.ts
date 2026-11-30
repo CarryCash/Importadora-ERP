@@ -91,6 +91,7 @@ export class ProductAdminService {
                p.iva_code, p.iva_rate, t.name iva_name, COALESCE(t.is_active, false) iva_active,
                p.tariff_code, p.ad_valorem_rate, COALESCE(p.sale_price, p.price, 0)::numeric sale_price, p.cost_price, p.min_stock,
                p.is_active, p.archived_at, p.created_at,
+               (SELECT pm.id FROM product_media pm WHERE pm.product_id = p.id AND pm.company_id = p.company_id AND pm.is_primary AND pm.archived_at IS NULL LIMIT 1) photo_id,
                ${LAST_COST_SQL}::numeric last_cost,
                COALESCE((SELECT SUM(i.quantity) FROM inventory i JOIN product_batches b ON b.id = i.batch_id JOIN warehouses w ON w.id = i.warehouse_id
                  WHERE b.product_id = p.id AND w.company_id = p.company_id AND w.type = 'physical' AND i.stock_status = 'available'), 0)::numeric available
@@ -213,6 +214,14 @@ export class ProductAdminService {
   }
 
   async create(companyId: string, userId: string, body: any) {
+    // Los productos nuevos heredan la tarifa IVA y el ad valorem por defecto de su categoría.
+    if (body?.category_id && UUID.test(String(body.category_id))) {
+      const cat = (await this.db.query('SELECT default_iva_code, default_ad_valorem_rate FROM product_categories WHERE id = $1 AND company_id = $2', [body.category_id, companyId])).rows[0];
+      if (cat) {
+        if ((body.iva_code === undefined || body.iva_code === null || body.iva_code === '') && cat.default_iva_code) body.iva_code = cat.default_iva_code;
+        if ((body.ad_valorem_rate === undefined || body.ad_valorem_rate === null || body.ad_valorem_rate === '') && cat.default_ad_valorem_rate !== null) body.ad_valorem_rate = Number(cat.default_ad_valorem_rate);
+      }
+    }
     const data = await this.quickData(companyId, body, false);
     const keys = Object.keys(data);
     try {

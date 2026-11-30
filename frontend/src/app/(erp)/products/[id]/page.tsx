@@ -1,9 +1,10 @@
 'use client';
 
 import { useParams } from 'next/navigation';
-import ProductEditor from '../ProductEditor';
+import { ProductSheet } from '../_lib/ProductSheet';
 
+/** Ficha del producto conectada al ERP (stock, lotes, kardex, importaciones, ventas, precios y fotos). */
 export default function ProductDetailPage() {
   const params = useParams<{ id: string }>();
-  return <ProductEditor productId={params.id} />;
+  return <ProductSheet productId={params.id} />;
 }

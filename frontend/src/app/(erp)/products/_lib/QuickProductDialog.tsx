@@ -40,7 +40,7 @@ export function QuickProductDialog({
     priceMode: 'net' as 'net' | 'gross',
     cost_price: product?.cost_price != null ? String(product.cost_price) : '',
     min_stock: product?.min_stock != null ? String(product.min_stock) : '',
-    margin: '35',
+    margin: String(Number(categories.find((c) => c.id === product?.category_id)?.target_margin_percent) || 35),
   });
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
@@ -126,7 +126,14 @@ export function QuickProductDialog({
               <Input value={form.barcode} onChange={(e) => set({ barcode: e.target.value })} />
             </Field>
             <Field label="Categoría">
-              <Select value={form.category_id} onChange={(e) => set({ category_id: e.target.value })}>
+              <Select
+                value={form.category_id}
+                onChange={(e) => {
+                  // El margen objetivo de la categoría se propone en la calculadora.
+                  const target = Number(categories.find((c) => c.id === e.target.value)?.target_margin_percent);
+                  set({ category_id: e.target.value, ...(target ? { margin: String(target) } : {}) });
+                }}
+              >
                 <option value="">Sin categoría</option>
                 {categories.map((c) => (
                   <option key={c.id} value={c.id}>{c.name}</option>

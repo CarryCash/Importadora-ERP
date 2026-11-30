@@ -4,6 +4,7 @@ import { FormEvent, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft, Check, Clock3, History, Plus, Save, Tag, X } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
+import { PriceListTools } from './PriceListTools';
 
 type PriceList = {
   id: string;
@@ -316,6 +317,20 @@ export default function PricingPage() {
             )}
           </aside>
           <section className="pricing-detail-panel">
+            {selected && !editing && (
+              <PriceListTools
+                listId={selected.id}
+                listName={selected.name}
+                onChanged={() => {
+                  void loadDetails(selected);
+                  void loadLists();
+                }}
+                onDeleted={() => {
+                  setSelected(null);
+                  void loadLists();
+                }}
+              />
+            )}
             {editing ? (
               <form className="pricing-form" onSubmit={saveList}>
                 <header>

@@ -22,6 +22,7 @@ import { Button, Select, useFeedback } from '@/components/ui';
 import { ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDateTime, formatMoney, formatNumber } from '@/lib/format';
+import { ProductPhoto } from '@/components/ProductPhoto';
 import {
   estimateCart,
   lineNet,
@@ -439,7 +440,10 @@ export function Register({
                       onMouseEnter={() => setActive(index)}
                       onClick={() => addProduct(product)}
                     >
-                      <span className={styles.resultName}>{product.name}</span>
+                      <span className={styles.resultName}>
+                        <ProductPhoto photoId={product.photo_id} alt="" size={32} rounded={6} />
+                        {product.name}
+                      </span>
                       <span className={styles.resultPrice}>{formatMoney(product.sale_price)}</span>
                       <span className={styles.resultMeta}>
                         {[product.sku, product.barcode].filter(Boolean).join(' · ')} · disponible {formatNumber(product.available)} · IVA{' '}
