@@ -74,6 +74,7 @@ export default function PosPage() {
       key={current.data.session.id}
       session={current.data.session}
       canUseBackOffice={canUseBackOffice}
+      canVoid={permissions.includes('pos.void')}
       onSessionClosed={() => void current.refresh()}
       onLogout={logout}
     />

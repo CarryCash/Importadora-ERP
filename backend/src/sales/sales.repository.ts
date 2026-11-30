@@ -148,8 +148,10 @@ export class SalesRepository {
         cash_session_id = null,
         pos_terminal_id = null,
         require_full_payment = false,
+        allow_discount = false,
       } = saleData;
-      const canOverrideDiscount=Array.isArray(user_roles)&&user_roles.some((role:string)=>['admin','erp_admin'].includes(role));
+      // allow_discount: el POS ya validó el descuento contra su política (límite del cajero o autorización de supervisor).
+      const canOverrideDiscount=allow_discount===true||(Array.isArray(user_roles)&&user_roles.some((role:string)=>['admin','erp_admin'].includes(role)));
 
       if(!company_id)throw new BadRequestException('La sesión no tiene empresa activa.');
       const branch=await client.query(`SELECT id,code FROM branches WHERE company_id=$1 AND is_active=true AND ($2::uuid IS NULL OR id=$2) ORDER BY CASE WHEN code='MATRIZ' THEN 0 ELSE 1 END LIMIT 1`,[company_id,branch_id||null]);

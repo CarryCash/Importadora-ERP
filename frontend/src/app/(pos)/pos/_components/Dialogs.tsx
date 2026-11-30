@@ -1,12 +1,12 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { Printer } from 'lucide-react';
 import { Button, Dialog, Field, Input, Select, Skeleton, Textarea, useFeedback } from '@/components/ui';
 import { ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatMoney } from '@/lib/format';
-import { cents, DENOMINATIONS, posApi, type PosCustomer, type SessionReport, type Ticket } from '../pos-api';
+import { cents, DENOMINATIONS, posApi, type SessionReport, type Ticket } from '../pos-api';
 import { PrintArea, ReportView, TicketView } from './Printable';
 import styles from '../register.module.css';
 
@@ -20,19 +20,19 @@ function PrintButton() {
   );
 }
 
-/** Ticket de la venta recién cobrada, listo para imprimir. */
-export function TicketDialog({ saleId, onClose }: { saleId: string; onClose: () => void }) {
+/** Ticket de la venta recién cobrada (o reimpresión desde el historial), listo para imprimir. */
+export function TicketDialog({ saleId, reprint = false, onClose }: { saleId: string; reprint?: boolean; onClose: () => void }) {
   const ticket = useApiQuery<Ticket>(`/api/pos/sales/${saleId}`);
   return (
     <Dialog
       open
       onClose={onClose}
-      title="Venta registrada"
+      title={reprint ? 'Reimpresión de ticket' : 'Venta registrada'}
       footer={
         <>
           {ticket.data && <PrintButton />}
           <Button onClick={onClose} data-autofocus>
-            Nueva venta
+            {reprint ? 'Cerrar' : 'Nueva venta'}
           </Button>
         </>
       }
@@ -255,58 +255,6 @@ export function CloseSessionDialog({ sessionId, onCancel, onClosed }: { sessionI
         {error && <p className={styles.error} role="alert">{error}</p>}
         <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
       </form>
-    </Dialog>
-  );
-}
-
-/** Búsqueda de cliente por nombre o identificación; por defecto la venta es a consumidor final. */
-export function CustomerDialog({ onClose, onSelect }: { onClose: () => void; onSelect: (customer: PosCustomer | null) => void }) {
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<PosCustomer[]>([]);
-  const [error, setError] = useState<string | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const abort = useRef<AbortController | null>(null);
-
-  function search(value: string) {
-    setQuery(value);
-    if (timer.current) clearTimeout(timer.current);
-    if (value.trim().length < 2) {
-      setResults([]);
-      return;
-    }
-    timer.current = setTimeout(async () => {
-      abort.current?.abort();
-      const controller = new AbortController();
-      abort.current = controller;
-      try {
-        setResults(await posApi.customers(value.trim(), controller.signal));
-        setError(null);
-      } catch (err) {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-        setError(message(err, 'No se pudo buscar clientes.'));
-      }
-    }, 250);
-  }
-
-  return (
-    <Dialog open onClose={onClose} title="Cliente de la venta" footer={<><Button variant="secondary" onClick={() => onSelect(null)}>Consumidor final</Button><Button variant="ghost" onClick={onClose}>Cancelar</Button></>}>
-      <div className={styles.stack}>
-        <Field label="Nombre, cédula o RUC">
-          <Input value={query} onChange={(e) => search(e.target.value)} data-autofocus />
-        </Field>
-        {error && <p className={styles.error}>{error}</p>}
-        {query.trim().length >= 2 && results.length === 0 && !error && <p className={styles.note}>Sin resultados.</p>}
-        <ul className={styles.list}>
-          {results.map((customer) => (
-            <li key={customer.id}>
-              <button type="button" className={styles.listItem} onClick={() => onSelect(customer)}>
-                <span>{customer.name}</span>
-                <span className={styles.note}>{customer.identification_number}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
     </Dialog>
   );
 }

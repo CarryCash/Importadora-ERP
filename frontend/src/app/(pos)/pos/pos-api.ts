@@ -95,6 +95,58 @@ export interface SalePreview {
   discount_amount: number;
   tax: number;
   total_amount: number;
+  effective_discount: number;
+  requires_authorization: boolean;
+  cashier_max_discount_percent: number;
+  final_consumer_max_amount: number;
+  requires_customer: boolean;
+}
+
+export interface PriceList {
+  id: string;
+  name: string;
+  max_discount_percent: number;
+  for_customer: boolean;
+}
+
+export interface SessionSale {
+  id: string;
+  sale_number: string;
+  created_at: string;
+  status: 'completed' | 'cancelled';
+  total_amount: number;
+  discount: number;
+  customer_name: string;
+  customer_identification: string | null;
+  methods: PaymentMethod[];
+  units: number;
+}
+
+export interface Authorization {
+  authorization_id: string;
+  supervisor_name: string;
+  max_percent: number;
+  expires_at: string;
+}
+
+export type IdentificationType = 'CEDULA' | 'RUC' | 'PASAPORTE';
+
+export interface NewCustomer {
+  identification_type: IdentificationType;
+  identification_number: string;
+  name: string;
+  phone?: string;
+  email?: string;
+  address?: string;
+}
+
+/** Lo que se envía al backend para la vista previa y la venta. */
+export interface SaleDraft {
+  items: Array<{ product_id: string; quantity: number; discount: number }>;
+  customer_id: string | null;
+  discount: number;
+  price_list_id: string | null;
+  authorization_id?: string;
 }
 
 export interface PaymentInput {
@@ -153,6 +205,8 @@ export interface Ticket {
 export interface CartLine {
   product: CatalogProduct;
   quantity: number;
+  /** Descuento de la línea, en %. */
+  discount: number;
 }
 
 export const posApi = {
@@ -167,27 +221,33 @@ export const posApi = {
     api.post<SessionReport>(`/api/pos/sessions/${sessionId}/close`, body),
   catalog: (q: string, signal?: AbortSignal) => api.get<CatalogProduct[]>(`/api/pos/catalog${toQuery({ q })}`, { signal }),
   customers: (q: string, signal?: AbortSignal) => api.get<PosCustomer[]>(`/api/pos/customers${toQuery({ q })}`, { signal }),
-  preview: (body: { items: Array<{ product_id: string; quantity: number }>; customer_id?: string | null }) =>
-    api.post<SalePreview>('/api/pos/sales/preview', body),
+  createCustomer: (body: NewCustomer) => api.post<PosCustomer>('/api/pos/customers', body),
+  priceLists: (customerId: string | null) => api.get<PriceList[]>(`/api/pos/price-lists${toQuery({ customer_id: customerId ?? undefined })}`),
+  preview: (body: SaleDraft) => api.post<SalePreview>('/api/pos/sales/preview', body),
+  authorize: (body: { username: string; password: string; max_percent: number }) => api.post<Authorization>('/api/pos/authorizations', body),
   /** La clave se genera al abrir el cobro y se reutiliza en cada reintento: el backend no duplica la venta. */
-  sell: (
-    body: { items: Array<{ product_id: string; quantity: number }>; customer_id?: string | null; payments: PaymentInput[] },
-    idempotencyKey: string,
-  ) => api.post<SaleResult>('/api/pos/sales', body, { headers: { 'Idempotency-Key': idempotencyKey } }),
+  sell: (body: SaleDraft & { payments: PaymentInput[] }, idempotencyKey: string) =>
+    api.post<SaleResult>('/api/pos/sales', body, { headers: { 'Idempotency-Key': idempotencyKey } }),
   ticket: (saleId: string) => api.get<Ticket>(`/api/pos/sales/${saleId}`),
+  sessionSales: (sessionId: string) => api.get<SessionSale[]>(`/api/pos/sessions/${sessionId}/sales`),
+  voidSale: (saleId: string, reason: string) => api.post(`/api/pos/sales/${saleId}/void`, { reason }),
 };
+
+/** Precio de la línea con su descuento, antes de IVA (estimado; el exacto lo da la vista previa). */
+export const lineNet = (line: CartLine) => cents(line.product.sale_price * line.quantity * (1 - line.discount / 100));
 
 /** Redondeo a centavos (las cantidades exactas las da siempre el backend). */
 export const cents = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 
 /** Total estimado del carrito para mostrar mientras se arma; el importe a cobrar sale de la vista previa. */
-export function estimateCart(lines: CartLine[]) {
+export function estimateCart(lines: CartLine[], generalDiscount = 0) {
   let subtotal = 0;
   let tax = 0;
-  for (const { product, quantity } of lines) {
-    const line = cents(product.sale_price * quantity);
-    subtotal += line;
-    tax += cents(line * (product.iva_rate / 100));
+  for (const line of lines) {
+    const net = lineNet(line);
+    subtotal += net;
+    tax += cents(net * (1 - generalDiscount / 100) * (line.product.iva_rate / 100));
   }
-  return { subtotal: cents(subtotal), tax: cents(tax), total: cents(subtotal + tax) };
+  const discount = cents(subtotal * (generalDiscount / 100));
+  return { subtotal: cents(subtotal), discount, tax: cents(tax), total: cents(subtotal - discount + tax) };
 }

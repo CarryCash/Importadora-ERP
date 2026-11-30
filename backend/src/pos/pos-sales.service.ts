@@ -9,7 +9,9 @@ import {
 import { DatabaseService } from '../database/database.service';
 import { SalesRepository } from '../sales/sales.repository';
 import { claimLogisticsRequest, completeLogisticsRequest } from '../common/logistics-idempotency';
+import { CustomersService } from '../customers/customers.service';
 import { PosActor, PosRepository } from './pos.repository';
+import { PosPolicyService } from './pos-policy.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -27,13 +29,38 @@ export class PosSalesService {
     private readonly db: DatabaseService,
     private readonly sales: SalesRepository,
     private readonly pos: PosRepository,
+    private readonly policy: PosPolicyService,
+    private readonly customersService: CustomersService,
   ) {}
+
+  /** Normaliza el carrito: producto, cantidad y descuento de línea (%). */
+  private cartItems(body: any) {
+    if (!Array.isArray(body?.items) || !body.items.length) throw new BadRequestException('Agrega al menos un producto.');
+    return body.items.map((item: any) => {
+      if (typeof item?.product_id !== 'string' || !UUID.test(item.product_id)) throw new BadRequestException('Un producto no es válido.');
+      const discount = Number(item.discount ?? 0);
+      if (!Number.isFinite(discount) || discount < 0 || discount > 100) throw new BadRequestException('El descuento de cada producto debe estar entre 0 y 100 %.');
+      return { product_id: item.product_id, quantity: item.quantity, unit_id: item.unit_id || undefined, discount };
+    });
+  }
+
+  private generalDiscount(body: any) {
+    const discount = Number(body?.discount ?? 0);
+    if (!Number.isFinite(discount) || discount < 0 || discount > 100) throw new BadRequestException('El descuento general debe estar entre 0 y 100 %.');
+    return discount;
+  }
+
+  private finalConsumerError(limit: number) {
+    return new BadRequestException(
+      `Las ventas de más de $${limit.toFixed(2)} no pueden ir a consumidor final: identifica al cliente con su cédula o RUC.`,
+    );
+  }
 
   async createSale(actor: PosActor, roles: string[], body: any, idempotencyKey: string | undefined) {
     if (!idempotencyKey?.trim()) throw new BadRequestException('La venta del POS requiere la cabecera Idempotency-Key.');
-    if (!Array.isArray(body?.items) || !body.items.length) throw new BadRequestException('Agrega al menos un producto.');
+    const items = this.cartItems(body);
+    const discount = this.generalDiscount(body);
     if (!Array.isArray(body?.payments) || !body.payments.length) throw new BadRequestException('Registra el pago de la venta.');
-    for (const item of body.items) if (typeof item?.product_id !== 'string' || !UUID.test(item.product_id)) throw new BadRequestException('Un producto no es válido.');
     if (body.customer_id !== undefined && body.customer_id !== null && (typeof body.customer_id !== 'string' || !UUID.test(body.customer_id))) {
       throw new BadRequestException('El cliente no es válido.');
     }
@@ -55,12 +82,17 @@ export class PosSalesService {
       );
       if (!session.rowCount) throw new ConflictException('Abre tu caja antes de vender.');
       const open = session.rows[0];
+      const settings = await this.policy.settings(actor.companyId, client);
+      const authorizationId = await this.policy.checkDiscount(
+        client, actor, open.id, { items, discount, authorization_id: body.authorization_id }, settings, true,
+      );
 
       const sale = await this.sales.createInTransaction(client, {
         customer_id: body.customer_id || null,
-        items: body.items,
+        items,
         payments: body.payments,
-        discount: body.discount ?? 0,
+        discount,
+        allow_discount: true, // validado arriba contra la política del POS
         price_list_id: body.price_list_id || null,
         notes: typeof body.notes === 'string' ? body.notes.trim().slice(0, 500) || null : null,
         sale_date: null, // fecha de negocio del servidor
@@ -74,6 +106,10 @@ export class PosSalesService {
         pos_terminal_id: open.terminal_id,
         require_full_payment: true,
       });
+      if (!body.customer_id && Number(sale.total_amount) > settings.final_consumer_max_amount) {
+        throw this.finalConsumerError(settings.final_consumer_max_amount);
+      }
+      if (authorizationId) await client.query('UPDATE pos_authorizations SET sale_id = $1 WHERE id = $2', [sale.sale_id, authorizationId]);
       const response = { ...sale, cash_session_id: open.id, terminal_code: open.terminal_code };
       await completeLogisticsRequest(client, actor.companyId, 'pos.sale', idempotencyKey, body, response);
       await client.query('COMMIT');
@@ -93,8 +129,8 @@ export class PosSalesService {
    * con el que exigirá la venta. No consume números de venta ni de factura (se revierten).
    */
   async previewSale(actor: PosActor, roles: string[], body: any) {
-    if (!Array.isArray(body?.items) || !body.items.length) throw new BadRequestException('Agrega al menos un producto.');
-    for (const item of body.items) if (typeof item?.product_id !== 'string' || !UUID.test(item.product_id)) throw new BadRequestException('Un producto no es válido.');
+    const items = this.cartItems(body);
+    const discount = this.generalDiscount(body);
     const client = await this.db.getPool().connect();
     try {
       await client.query('BEGIN');
@@ -103,11 +139,13 @@ export class PosSalesService {
         [actor.companyId, actor.userId],
       );
       if (!session.rowCount) throw new ConflictException('Abre tu caja antes de vender.');
+      const settings = await this.policy.settings(actor.companyId, client);
       const sale = await this.sales.createInTransaction(client, {
         customer_id: body.customer_id || null,
-        items: body.items,
+        items,
         payments: [],
-        discount: body.discount ?? 0,
+        discount,
+        allow_discount: true, // la vista previa avisa si hace falta autorización; la venta la exige
         price_list_id: body.price_list_id || null,
         sale_date: null,
         user_id: actor.userId,
@@ -116,7 +154,18 @@ export class PosSalesService {
         branch_id: session.rows[0].branch_id,
         user_roles: roles,
       });
-      return { subtotal: sale.subtotal, discount_amount: sale.discount_amount, tax: sale.tax, total_amount: sale.total_amount };
+      const effective = PosPolicyService.effectiveDiscount({ items, discount });
+      return {
+        subtotal: sale.subtotal,
+        discount_amount: sale.discount_amount,
+        tax: sale.tax,
+        total_amount: sale.total_amount,
+        effective_discount: effective,
+        requires_authorization: effective > settings.cashier_max_discount_percent,
+        cashier_max_discount_percent: settings.cashier_max_discount_percent,
+        final_consumer_max_amount: settings.final_consumer_max_amount,
+        requires_customer: !body.customer_id && Number(sale.total_amount) > settings.final_consumer_max_amount,
+      };
     } catch (error) {
       throw this.wrap(error, 'No se pudo calcular el total.');
     } finally {
@@ -275,6 +324,76 @@ export class PosSalesService {
        ORDER BY name LIMIT 20`,
       [actor.companyId, `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`],
     )).rows;
+  }
+
+  /** Alta rápida de cliente desde la caja, con la misma validación de cédula/RUC que el módulo de Clientes. */
+  async createCustomer(actor: PosActor, body: any) {
+    const type = String(body?.identification_type ?? '').toUpperCase();
+    const number = String(body?.identification_number ?? '').trim();
+    if (!['CEDULA', 'RUC', 'PASAPORTE'].includes(type)) throw new BadRequestException('Elige cédula, RUC o pasaporte.');
+    if (!number) throw new BadRequestException('Escribe el número de identificación.');
+    // RUC de sociedades (tercer dígito 9) y entidades públicas (6): persona jurídica.
+    const legal = type === 'RUC' && ['6', '9'].includes(number[2]);
+    const created = await this.customersService.create(actor.companyId, actor.userId, {
+      name: String(body?.name ?? '').trim().slice(0, 200),
+      identification_type: type,
+      identification_number: number,
+      party_type: legal ? 'legal' : 'natural',
+      customer_type: 'Minorista', // mismo valor por defecto que el módulo de Clientes
+      email: String(body?.email ?? '').trim() || null,
+      phone: String(body?.phone ?? '').trim() || null,
+      address: String(body?.address ?? '').trim() || null,
+      credit_limit: 0,
+      payment_terms: 0,
+      default_discount: 0,
+    });
+    return { id: created.id, name: created.name, identification_number: created.identification_number, customer_type: created.customer_type };
+  }
+
+  /** Listas de precios aprobadas y vigentes que aplican al cliente en la sucursal de la caja. */
+  async priceLists(actor: PosActor, customerId: string | undefined) {
+    if (customerId && !UUID.test(customerId)) throw new BadRequestException('El cliente no es válido.');
+    const session = await this.db.query(
+      `SELECT branch_id FROM cash_sessions WHERE company_id = $1 AND cashier_id = $2 AND status = 'open'`,
+      [actor.companyId, actor.userId],
+    );
+    const branchId = session.rows[0]?.branch_id ?? actor.branchScope;
+    return (await this.db.query(
+      `SELECT l.id, l.name, l.max_discount_percent, (l.customer_id IS NOT NULL) AS for_customer
+       FROM product_price_lists l LEFT JOIN customers c ON c.id = $2 AND c.company_id = l.company_id
+       WHERE l.company_id = $1 AND l.is_active AND l.approval_status = 'approved' AND l.currency = 'USD'
+         AND (l.starts_at IS NULL OR l.starts_at <= CURRENT_DATE) AND (l.ends_at IS NULL OR l.ends_at >= CURRENT_DATE)
+         AND (l.customer_id IS NULL OR l.customer_id = $2) AND (l.customer_segment IS NULL OR l.customer_segment = c.customer_type)
+         AND (l.branch_id IS NULL OR l.branch_id = $3)
+       ORDER BY (l.customer_id IS NOT NULL) DESC, (l.customer_segment IS NOT NULL) DESC, l.name`,
+      [actor.companyId, customerId || null, branchId],
+    )).rows.map((row) => ({ ...row, max_discount_percent: Number(row.max_discount_percent) }));
+  }
+
+  /** Ventas de una sesión de caja (historial del turno, para reimprimir o anular). */
+  async sessionSales(actor: PosActor, sessionId: string) {
+    const canSeeAll = await this.pos.hasPermission(actor, 'pos.reports');
+    const session = await this.db.query(
+      `SELECT id FROM cash_sessions WHERE id = $1 AND company_id = $2 AND ($3 OR cashier_id = $4)`,
+      [sessionId, actor.companyId, canSeeAll, actor.userId],
+    );
+    if (!session.rowCount) throw new NotFoundException('Sesión de caja no encontrada.');
+    return (await this.db.query(
+      `SELECT s.id, s.sale_number, (s.created_at AT TIME ZONE 'UTC') AS created_at, s.status, s.total_amount, s.discount,
+              COALESCE(c.name, 'Consumidor final') customer_name, c.identification_number customer_identification,
+              (SELECT string_agg(DISTINCT p.method, ',') FROM sale_payments p WHERE p.sale_id = s.id) methods,
+              (SELECT COALESCE(SUM(si.input_quantity), 0) FROM sales_items si WHERE si.sale_id = s.id) units
+       FROM sales s LEFT JOIN customers c ON c.id = s.customer_id
+       WHERE s.cash_session_id = $1 AND s.company_id = $2
+       ORDER BY s.created_at DESC`,
+      [sessionId, actor.companyId],
+    )).rows.map((row) => ({
+      ...row,
+      total_amount: Number(row.total_amount),
+      discount: Number(row.discount),
+      units: Number(row.units),
+      methods: row.methods ? String(row.methods).split(',') : [],
+    }));
   }
 
   private wrap(error: unknown, fallback: string) {

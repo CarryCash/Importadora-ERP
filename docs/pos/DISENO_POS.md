@@ -182,3 +182,18 @@ SRI y factura electrónica (Etapa 8), tesorería y depósitos bancarios (Etapa 4
 - **La base real no tiene inventario**: `inventory` y `product_batches` están vacías. El POS no puede vender hasta que entre mercadería por Recepción (o con una carga inicial de inventario).
 - **Los datos de la base "real" parecen restos de pruebas**: los 16 productos son `SKU-TEST-…`, `SKU-CASO-C-…`, `SKU-CONC-…`, `SKU-A/B-…`, todos con precio 0 e IVA 13 %. Las bodegas `WH-T1-…`, `WH-T2-…` y `WH-QUAR-…` también parecen de pruebas, quizá de `scripts/run_enterprise_pilot.js` o `backend/scripts/run_acceptance_tests.js`. Hay que decidir si se limpian antes de cargar el catálogo real.
 - `docker-compose.yml` usa el atributo `version`, que Docker ya ignora y por el que avisa en cada comando.
+
+### 2.6 POS ecuatoriano: cliente, descuentos, espera e historial (2026-11-29)
+
+Pedido del propietario: más funciones visibles del POS, pensadas para Ecuador.
+
+- **Cliente desde la caja** (`POST /api/pos/customers`): cédula, RUC o pasaporte, validados con el dígito verificador mientras se escribe; reutiliza `CustomersService.create`, así que se aplican las mismas reglas y el mismo control de duplicados. Si lo que se buscó es una cédula (10 dígitos) o un RUC (13), el formulario se abre con el número ya puesto.
+- **Límite de consumidor final**: parámetro `pos_settings.final_consumer_max_amount` (por defecto $50, con su fuente; D15). Por encima del límite, el cobro pide identificar al cliente y el backend rechaza la venta sin cliente.
+- **Descuentos** por línea y general, en % o en $. El cajero aplica hasta `cashier_max_discount_percent` (por defecto 5 %). Por encima, un supervisor con el permiso nuevo `pos.discount` (admin, erp_admin, jefe_ventas, gerente_general) escribe su usuario y clave (`POST /api/pos/authorizations`). La autorización es de un solo uso, vence en 5 minutos, queda ligada a la venta y se registra en `audit_logs`. Tras 5 intentos fallidos en 10 minutos, se bloquea.
+- **Lista de precios** por cliente (`GET /api/pos/price-lists`): se proponen las aprobadas y vigentes del cliente, de su segmento o generales.
+- **Ventas en espera** (F4): se guardan en el navegador de la caja y se retoman con un clic. Se descartan al cerrar la caja.
+- **Ventas del turno** (`GET /api/pos/sessions/:id/sales`): historial con reimpresión del ticket y anulación para quien tiene `pos.void`.
+- Atajos: F2 buscar · F4 en espera · F7 cliente · F8 descuento general · F9 cobrar.
+- Parámetros editables por API (`PATCH /api/pos/settings`, permiso `pos.terminals`). Su pantalla de configuración llegará con la limpieza del back-office.
+- Migración `20261127_pos_settings_authorizations.sql`, aplicada en la base real (respaldo `backups/importadora-premigracion-20261129-192819.dump`) y en `importadora_test`.
+- Verificación: compilación de backend y frontend, ESLint del POS, y en el navegador (base de pruebas): venta de $60,50 → pide cliente → alta con cédula → descuento del 10 % pide supervisor → cobro con vuelto → ticket con cliente y descuento → venta en espera → historial.

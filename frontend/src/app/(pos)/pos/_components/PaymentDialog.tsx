@@ -9,9 +9,8 @@ import {
   cents,
   PAYMENT_LABELS,
   posApi,
-  type CartLine,
   type PaymentMethod,
-  type PosCustomer,
+  type SaleDraft,
   type SalePreview,
   type SaleResult,
 } from '../pos-api';
@@ -37,15 +36,15 @@ const parse = (value: string) => {
  */
 export function PaymentDialog({
   preview,
-  cart,
-  customer,
+  draft,
+  customerName,
   idempotencyKey,
   onClose,
   onPaid,
 }: {
   preview: SalePreview;
-  cart: CartLine[];
-  customer: PosCustomer | null;
+  draft: SaleDraft;
+  customerName: string | null;
   idempotencyKey: string;
   onClose: () => void;
   onPaid: (result: SaleResult) => void;
@@ -84,8 +83,7 @@ export function PaymentDialog({
     try {
       const result = await posApi.sell(
         {
-          items: cart.map((line) => ({ product_id: line.product.id, quantity: line.quantity })),
-          customer_id: customer?.id ?? null,
+          ...draft,
           payments: lines.map((line, index) => ({
             method: line.method,
             amount: cents(amounts[index]),
@@ -109,7 +107,7 @@ export function PaymentDialog({
       onClose={onClose}
       dismissible={!saving}
       title="Cobrar"
-      description={customer ? `Cliente: ${customer.name}` : 'Consumidor final'}
+      description={customerName ? `Cliente: ${customerName}` : 'Consumidor final'}
       size="wide"
       footer={
         <>
@@ -136,7 +134,7 @@ export function PaymentDialog({
           </div>
           {preview.discount_amount > 0 && (
             <div className={styles.row}>
-              <span>Descuento</span>
+              <span>Descuento general</span>
               <span>−{formatMoney(preview.discount_amount)}</span>
             </div>
           )}

@@ -1,7 +1,8 @@
-import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Headers, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
 import { Permissions } from '../auth/permissions.decorator';
 import { PosService } from './pos.service';
+import { PosPolicyService } from './pos-policy.service';
 import { PosSalesService } from './pos-sales.service';
 
 type AuthRequest = Request & { user?: { roles?: string[] } };
@@ -9,7 +10,10 @@ type AuthRequest = Request & { user?: { roles?: string[] } };
 /** Venta, anulación, ticket y búsquedas del punto de venta (Etapa 2.3). */
 @Controller('api/pos')
 export class PosSalesController {
-  constructor(private readonly service: PosSalesService) {}
+  constructor(
+    private readonly service: PosSalesService,
+    private readonly policy: PosPolicyService,
+  ) {}
 
   private actor(req: AuthRequest) {
     return PosService.actor(req.user);
@@ -43,5 +47,35 @@ export class PosSalesController {
   @Get('customers') @Permissions('pos.access')
   customers(@Req() req: AuthRequest, @Query('q') q: string) {
     return this.service.customers(this.actor(req), q);
+  }
+
+  @Post('customers') @Permissions('pos.access')
+  createCustomer(@Req() req: AuthRequest, @Body() body: unknown) {
+    return this.service.createCustomer(this.actor(req), body);
+  }
+
+  @Get('price-lists') @Permissions('pos.access')
+  priceLists(@Req() req: AuthRequest, @Query('customer_id') customerId?: string) {
+    return this.service.priceLists(this.actor(req), customerId);
+  }
+
+  @Get('sessions/:id/sales') @Permissions('pos.access')
+  sessionSales(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.sessionSales(this.actor(req), id);
+  }
+
+  @Get('settings') @Permissions('pos.access')
+  settings(@Req() req: AuthRequest) {
+    return this.policy.settings(this.actor(req).companyId);
+  }
+
+  @Patch('settings') @Permissions('pos.terminals')
+  updateSettings(@Req() req: AuthRequest, @Body() body: unknown) {
+    return this.policy.updateSettings(this.actor(req), body);
+  }
+
+  @Post('authorizations') @Permissions('pos.access')
+  authorize(@Req() req: AuthRequest, @Body() body: unknown) {
+    return this.policy.authorize(this.actor(req), body);
   }
 }
