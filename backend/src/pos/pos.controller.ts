@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
 import { Permissions } from '../auth/permissions.decorator';
 import { PosService } from './pos.service';
@@ -39,6 +39,22 @@ export class PosController {
   @Put('cashiers/:userId/assignment') @Permissions('pos.terminals')
   assign(@Req() req: AuthRequest, @Param('userId', ParseUUIDPipe) userId: string, @Body() body: unknown) {
     return this.service.setAssignment(this.actor(req), userId, body);
+  }
+
+  /** Horas de turno de un cajero; { shift_hours: null } vuelve a las de la empresa. */
+  @Put('cashiers/:userId/shift') @Permissions('pos.terminals')
+  cashierShift(@Req() req: AuthRequest, @Param('userId', ParseUUIDPipe) userId: string, @Body() body: unknown) {
+    return this.service.setCashierHours(this.actor(req), userId, body);
+  }
+
+  @Get('branches') @Permissions('pos.terminals')
+  branches(@Req() req: AuthRequest) {
+    return this.service.listBranches(this.actor(req));
+  }
+
+  @Delete('terminals/:id') @Permissions('pos.terminals')
+  deleteTerminal(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string) {
+    return this.service.deleteTerminal(this.actor(req), id);
   }
 
   /** Ventas del POS por rango de fechas, caja y cajero (vista del administrador). */

@@ -59,7 +59,7 @@ export function TicketView({ ticket }: { ticket: Ticket }) {
       <hr className={styles.ticketRule} />
       {ticket.payments.map((payment, index) => (
         <div key={index}>
-          <Row label={PAYMENT_LABELS[payment.method] ?? payment.method} value={formatMoney(payment.amount)} />
+          <Row label={payment.method_name ?? PAYMENT_LABELS[payment.method] ?? payment.method} value={formatMoney(payment.amount)} />
           {payment.tendered_amount !== null && <Row label="  Recibido" value={formatMoney(payment.tendered_amount)} />}
           {payment.reference && <Row label="  Ref." value={payment.reference} />}
         </div>

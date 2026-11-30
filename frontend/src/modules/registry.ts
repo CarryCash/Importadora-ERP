@@ -1,5 +1,6 @@
 import {
   BookOpen,
+  Building2,
   Calculator,
   ClipboardList,
   Factory,
@@ -307,12 +308,13 @@ export const MODULES: ErpModule[] = [
   },
   {
     id: 'tax',
-    name: 'Motor tributario',
+    name: 'Parámetros tributarios',
     family: 'ecuador',
     icon: Calculator,
     path: '/tax',
-    access: { adminOnly: true },
-    status: 'planned', // Etapa 8
+    access: { anyPermission: ['tax.parameters'] },
+    status: 'available', // tasas con vigencia editables por el admin (D15); el motor completo llega en la Etapa 8
+    alwaysEnabled: true,
   },
 
   // ── Administración ───────────────────────────────────────────────────
@@ -329,6 +331,17 @@ export const MODULES: ErpModule[] = [
     ],
     activePrefixes: ['/security'],
     access: { anyPermission: ['users.read'] },
+    status: 'available',
+    alwaysEnabled: true,
+  },
+  {
+    // Datos tributarios, sucursales y formas de pago: los configura el admin (D22).
+    id: 'company',
+    name: 'Empresa',
+    family: 'platform',
+    icon: Building2,
+    path: '/company',
+    access: { anyPermission: ['settings.manage'] },
     status: 'available',
     alwaysEnabled: true,
   },

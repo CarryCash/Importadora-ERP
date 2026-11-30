@@ -256,13 +256,15 @@ export class PosSalesService {
         [saleId],
       ),
       this.db.query(
-        `SELECT method, amount, tendered_amount, reference FROM sale_payments WHERE sale_id = $1 ORDER BY payment_date`,
+        `SELECT p.method, pm.name method_name, p.amount, p.tendered_amount, p.reference
+         FROM sale_payments p LEFT JOIN payment_methods pm ON pm.id = p.payment_method_id WHERE p.sale_id = $1 ORDER BY p.payment_date`,
         [saleId],
       ),
     ]);
     const sale = header.rows[0];
     const paymentRows = payments.rows.map((p) => ({
       method: p.method,
+      method_name: p.method_name,
       amount: Number(p.amount),
       tendered_amount: p.tendered_amount === null ? null : Number(p.tendered_amount),
       change: p.tendered_amount === null ? 0 : Math.round((Number(p.tendered_amount) - Number(p.amount)) * 100) / 100,

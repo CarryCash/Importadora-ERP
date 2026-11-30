@@ -5,14 +5,26 @@ import { api, toQuery } from '@/lib/api/client';
  * Todas las cantidades de dinero llegan como number en USD.
  */
 
-export type PaymentMethod = 'cash' | 'card' | 'transfer' | 'mobile_payment';
+/** Tipo de pago (decide la lógica: el efectivo entra al arqueo). Los nombres los configura el admin. */
+export type PaymentMethod = 'cash' | 'card' | 'transfer' | 'mobile_payment' | 'cheque' | 'other';
 
 export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   cash: 'Efectivo',
   card: 'Tarjeta',
   transfer: 'Transferencia',
   mobile_payment: 'Pago móvil',
+  cheque: 'Cheque',
+  other: 'Otro',
 };
+
+/** Forma de pago configurada en Empresa → Formas de pago. */
+export interface ConfiguredPaymentMethod {
+  id: string;
+  name: string;
+  kind: PaymentMethod;
+  sri_code: string;
+  requires_reference: boolean;
+}
 
 /** Denominaciones de USD que acepta el arqueo (mismas claves que el backend). */
 export const DENOMINATIONS = ['100', '50', '20', '10', '5', '2', '1', '0.50', '0.25', '0.10', '0.05', '0.01'] as const;
@@ -155,6 +167,7 @@ export interface SaleDraft {
 
 export interface PaymentInput {
   method: PaymentMethod;
+  payment_method_id?: string;
   amount: number;
   tendered_amount?: number;
   reference?: string;
@@ -202,7 +215,7 @@ export interface Ticket {
     tax_rate: number;
     tax_amount: number;
   }>;
-  payments: Array<{ method: PaymentMethod; amount: number; tendered_amount: number | null; change: number; reference: string | null }>;
+  payments: Array<{ method: PaymentMethod; method_name?: string | null; amount: number; tendered_amount: number | null; change: number; reference: string | null }>;
   change_given: number;
 }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { ExternalLink, Printer, Save } from 'lucide-react';
+import { ExternalLink, Pencil, Plus, Power, Printer, Save, Trash2 } from 'lucide-react';
 import { Badge, Button, DataTable, Dialog, Field, Input, KpiCard, PageHeader, Select, Skeleton, Tabs, Textarea, useFeedback, type Column } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
 import { api, ApiError } from '@/lib/api/client';
@@ -48,6 +48,8 @@ interface CashierRow {
   roles: string[];
   terminal_id: string | null;
   terminal_code: string | null;
+  custom_shift_hours: number | null;
+  effective_shift_hours: number;
   open_session_id: string | null;
   open_session_shift_ends_at: string | null;
   open_session_terminal_code: string | null;
@@ -269,22 +271,172 @@ function SessionDialog({ session, canSupervise, onClose, onChanged }: { session:
 
 /* ─── Cajeros y cajas ─────────────────────────────────────────────────────── */
 
-function CashiersTab({ canManage }: { canManage: boolean }) {
+function HoursInput({ row, companyHours, canManage, onSaved }: { row: CashierRow; companyHours: number; canManage: boolean; onSaved: () => void }) {
   const { toast } = useFeedback();
+  const [value, setValue] = useState(row.custom_shift_hours === null ? '' : String(row.custom_shift_hours));
+  const [saving, setSaving] = useState(false);
+  const initial = row.custom_shift_hours === null ? '' : String(row.custom_shift_hours);
+
+  async function save(next: string) {
+    if (next === initial) return;
+    const hours = next.trim() === '' ? null : Number(next.replace(',', '.'));
+    if (hours !== null && (!Number.isFinite(hours) || hours < 1 || hours > 24)) {
+      toast('Las horas deben estar entre 1 y 24.', 'error');
+      setValue(initial);
+      return;
+    }
+    setSaving(true);
+    try {
+      await api.put(`/api/pos/cashiers/${row.user_id}/shift`, { shift_hours: hours });
+      toast(hours === null ? `${row.full_name || row.username}: vuelve a ${companyHours} h (empresa).` : `${row.full_name || row.username}: turnos de ${hours} h desde su próxima apertura.`, 'success');
+      onSaved();
+    } catch (error) {
+      toast(message(error, 'No se pudieron guardar las horas.'), 'error');
+      setValue(initial);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!canManage) return <>{row.effective_shift_hours} h{row.custom_shift_hours === null ? ' (empresa)' : ''}</>;
+  return (
+    <div className={styles.hoursCell}>
+      <Input
+        aria-label={`Horas de turno de ${row.full_name || row.username}`}
+        inputMode="decimal"
+        value={value}
+        disabled={saving}
+        placeholder={`${companyHours} (empresa)`}
+        onChange={(e) => setValue(e.target.value)}
+        onBlur={(e) => void save(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+      />
+      <span>h</span>
+    </div>
+  );
+}
+
+interface TerminalDraft {
+  id?: string;
+  branch_id: string;
+  code: string;
+  name: string;
+  emission_point: string;
+}
+
+function TerminalDialog({ draft, branches, onClose, onSaved }: { draft: TerminalDraft; branches: Array<{ id: string; name: string }>; onClose: () => void; onSaved: () => void }) {
+  const { toast } = useFeedback();
+  const [form, setForm] = useState(draft);
+  const [saving, setSaving] = useState(false);
+  const editing = Boolean(draft.id);
+
+  async function save() {
+    setSaving(true);
+    try {
+      if (editing) await api.patch(`/api/pos/terminals/${draft.id}`, { name: form.name, emission_point: form.emission_point });
+      else await api.post('/api/pos/terminals', form);
+      toast(editing ? 'Caja actualizada.' : 'Caja creada. Asígnala a un cajero.', 'success');
+      onSaved();
+    } catch (error) {
+      toast(message(error, 'No se pudo guardar la caja.'), 'error');
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      dismissible={!saving}
+      title={editing ? `Editar ${draft.code}` : 'Nueva caja'}
+      description="El punto de emisión (3 dígitos) es el que usará la factura electrónica del SRI en esta caja."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button>
+          <Button loading={saving} disabled={!form.name.trim() || (!editing && (!form.code.trim() || !form.branch_id))} onClick={() => void save()}>
+            {editing ? 'Guardar' : 'Crear caja'}
+          </Button>
+        </>
+      }
+    >
+      <div className={styles.formGrid}>
+        {!editing && (
+          <>
+            <Field label="Sucursal">
+              <Select value={form.branch_id} onChange={(e) => setForm({ ...form, branch_id: e.target.value })}>
+                <option value="">Elige…</option>
+                {branches.map((b) => (
+                  <option key={b.id} value={b.id}>{b.name}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="Código" hint="Letras, números y guiones. Ej.: CAJA-02">
+              <Input value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} maxLength={20} />
+            </Field>
+          </>
+        )}
+        <Field label="Nombre">
+          <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Caja 2 · Mostrador" />
+        </Field>
+        <Field label="Punto de emisión (SRI)">
+          <Input value={form.emission_point} inputMode="numeric" maxLength={3} onChange={(e) => setForm({ ...form, emission_point: e.target.value.replace(/\D/g, '') })} />
+        </Field>
+      </div>
+    </Dialog>
+  );
+}
+
+function CashiersTab({ canManage }: { canManage: boolean }) {
+  const { toast, confirm } = useFeedback();
   const cashiers = useApiQuery<CashierRow[]>('/api/pos/cashiers', { staleTime: 0 });
   const terminals = useApiQuery<Terminal[]>('/api/pos/terminals', { staleTime: 0 });
+  const settings = useApiQuery<PosSettings>('/api/pos/settings');
+  const branches = useApiQuery<Array<{ id: string; name: string }>>(canManage ? '/api/pos/branches' : null);
   const [saving, setSaving] = useState<string | null>(null);
+  const [terminalDraft, setTerminalDraft] = useState<TerminalDraft | null>(null);
+  const companyHours = settings.data?.shift_hours ?? 8;
+
+  const refreshAll = () => Promise.all([cashiers.refresh(), terminals.refresh()]);
 
   async function assign(userId: string, terminalId: string) {
     setSaving(userId);
     try {
       await api.put(`/api/pos/cashiers/${userId}/assignment`, { terminal_id: terminalId || null });
       toast(terminalId ? 'Caja asignada.' : 'Asignación quitada.', 'success');
-      await Promise.all([cashiers.refresh(), terminals.refresh()]);
+      await refreshAll();
     } catch (error) {
       toast(message(error, 'No se pudo asignar la caja.'), 'error');
     } finally {
       setSaving(null);
+    }
+  }
+
+  async function toggleTerminal(t: Terminal) {
+    try {
+      await api.patch(`/api/pos/terminals/${t.id}`, { is_active: !t.is_active });
+      toast(t.is_active ? `${t.code} desactivada.` : `${t.code} activada.`, 'success');
+      await refreshAll();
+    } catch (error) {
+      toast(message(error, 'No se pudo cambiar la caja.'), 'error');
+    }
+  }
+
+  async function deleteTerminal(t: Terminal) {
+    const ok = await confirm({
+      title: `Eliminar ${t.code}`,
+      message: 'Solo se puede eliminar una caja que nunca tuvo turnos. Si ya se usó, desactívala para conservar su historial.',
+      confirmLabel: 'Eliminar',
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await api.delete(`/api/pos/terminals/${t.id}`);
+      toast(`${t.code} eliminada.`, 'success');
+      await refreshAll();
+    } catch (error) {
+      toast(message(error, 'No se pudo eliminar la caja.'), 'error');
     }
   }
 
@@ -302,17 +454,10 @@ function CashiersTab({ canManage }: { canManage: boolean }) {
       header: 'Caja asignada',
       render: (r) =>
         canManage ? (
-          <Select
-            aria-label={`Caja de ${r.full_name || r.username}`}
-            value={r.terminal_id ?? ''}
-            disabled={saving === r.user_id}
-            onChange={(e) => void assign(r.user_id, e.target.value)}
-          >
+          <Select aria-label={`Caja de ${r.full_name || r.username}`} value={r.terminal_id ?? ''} disabled={saving === r.user_id} onChange={(e) => void assign(r.user_id, e.target.value)}>
             <option value="">Sin caja</option>
             {activeTerminals.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.code} · {t.name}
-              </option>
+              <option key={t.id} value={t.id}>{t.code} · {t.name}</option>
             ))}
           </Select>
         ) : (
@@ -320,8 +465,14 @@ function CashiersTab({ canManage }: { canManage: boolean }) {
         ),
     },
     {
+      key: 'effective_shift_hours',
+      header: 'Horas por turno',
+      render: (r) => <HoursInput key={`${r.user_id}-${r.custom_shift_hours}`} row={r} companyHours={companyHours} canManage={canManage} onSaved={() => void cashiers.refresh()} />,
+      sortValue: (r) => r.effective_shift_hours,
+    },
+    {
       key: 'open_session_id',
-      header: 'Turno',
+      header: 'Turno actual',
       render: (r) =>
         r.open_session_id ? (
           <Badge tone={shiftState({ status: 'open', shift_ends_at: r.open_session_shift_ends_at }).tone}>
@@ -337,11 +488,11 @@ function CashiersTab({ canManage }: { canManage: boolean }) {
   return (
     <div className={styles.stack}>
       <p className={styles.hint}>
-        Cada cajero entra al POS con su propio usuario y solo puede abrir la caja que le asignes. Al abrirla empieza su turno de 8 horas; al
-        terminar, la caja deja de vender hasta que la cierre. Para crear cajeros, ve a Usuarios y permisos y dales el rol «Cajero».
+        Cada cajero entra al POS con su usuario y solo abre la caja que le asignes. Su turno dura las horas que pongas aquí (vacío = {companyHours} h de la
+        empresa, se cambia en Parámetros); el cambio rige desde su próxima apertura. Para crear cajeros, ve a Usuarios y permisos y dales el rol «Cajero».
       </p>
       <DataTable
-        caption="Cajeros y su caja"
+        caption="Cajeros, su caja y sus horas de turno"
         columns={columns}
         rows={cashiers.data ?? []}
         getRowKey={(r) => r.user_id}
@@ -349,7 +500,18 @@ function CashiersTab({ canManage }: { canManage: boolean }) {
         emptyTitle="No hay cajeros"
         emptyDescription="Crea usuarios con el rol Cajero en Usuarios y permisos."
       />
-      <h2 className={styles.sectionTitle}>Cajas</h2>
+      <div className={styles.sectionHead}>
+        <h2 className={styles.sectionTitle}>Cajas</h2>
+        {canManage && (
+          <Button
+            variant="secondary"
+            icon={<Plus size={16} />}
+            onClick={() => setTerminalDraft({ branch_id: branches.data?.length === 1 ? branches.data[0].id : '', code: '', name: '', emission_point: String((terminals.data?.length ?? 0) + 1).padStart(3, '0') })}
+          >
+            Nueva caja
+          </Button>
+        )}
+      </div>
       {terminals.loading ? (
         <Skeleton height={80} />
       ) : (
@@ -361,16 +523,36 @@ function CashiersTab({ canManage }: { canManage: boolean }) {
                 <Badge tone={!t.is_active ? 'neutral' : t.open_session_id ? 'success' : 'info'}>{!t.is_active ? 'Desactivada' : t.open_session_id ? 'En turno' : 'Libre'}</Badge>
               </div>
               <span>{t.name}</span>
-              <span className={styles.muted}>
-                {t.branch_name} · punto de emisión {t.emission_point}
-              </span>
-              <span className={styles.muted}>
-                Cajeros: {t.assigned_cashiers?.length ? t.assigned_cashiers.map((c) => c.full_name || c.username).join(', ') : 'ninguno'}
-              </span>
+              <span className={styles.muted}>{t.branch_name} · punto de emisión {t.emission_point}</span>
+              <span className={styles.muted}>Cajeros: {t.assigned_cashiers?.length ? t.assigned_cashiers.map((c) => c.full_name || c.username).join(', ') : 'ninguno'}</span>
               {t.open_session_id && <span className={styles.muted}>En turno: {t.open_session_cashier_name}</span>}
+              {canManage && (
+                <div className={styles.cardActions}>
+                  <Button variant="ghost" size="sm" icon={<Pencil size={14} />} onClick={() => setTerminalDraft({ id: t.id, branch_id: t.branch_id, code: t.code, name: t.name, emission_point: t.emission_point })}>
+                    Editar
+                  </Button>
+                  <Button variant="ghost" size="sm" icon={<Power size={14} />} disabled={Boolean(t.open_session_id) && t.is_active} onClick={() => void toggleTerminal(t)}>
+                    {t.is_active ? 'Desactivar' : 'Activar'}
+                  </Button>
+                  <Button variant="ghost" size="sm" icon={<Trash2 size={14} />} onClick={() => void deleteTerminal(t)}>
+                    Eliminar
+                  </Button>
+                </div>
+              )}
             </article>
           ))}
         </div>
+      )}
+      {terminalDraft && (
+        <TerminalDialog
+          draft={terminalDraft}
+          branches={branches.data ?? []}
+          onClose={() => setTerminalDraft(null)}
+          onSaved={() => {
+            setTerminalDraft(null);
+            void refreshAll();
+          }}
+        />
       )}
     </div>
   );

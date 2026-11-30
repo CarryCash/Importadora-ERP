@@ -1,0 +1,108 @@
+.page {
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-6);
+  max-width: 1200px;
+}
+
+.notice {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+  font-size: var(--text-sm);
+}
+
+.error {
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
+}
+
+.card {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-5);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.cardHead {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  align-items: start;
+}
+
+.cardTitle {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+}
+
+.current {
+  display: grid;
+  text-align: right;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.current strong {
+  font-size: var(--text-2xl);
+  color: var(--text-strong);
+}
+
+.muted {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.table th,
+.table td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.table th {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.active td {
+  background: var(--surface-sunken);
+}
+
+.source {
+  max-width: 420px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.actions {
+  white-space: nowrap;
+  text-align: right !important;
+}
+
+.form {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+}

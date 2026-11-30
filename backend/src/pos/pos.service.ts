@@ -113,6 +113,21 @@ export class PosService {
     return this.repository.listCashiers(actor);
   }
 
+  setCashierHours(actor: PosActor, userId: string, data: any) {
+    if (data?.shift_hours === null || data?.shift_hours === '') return this.repository.setCashierHours(actor, userId, null);
+    const hours = Number(data?.shift_hours);
+    if (!Number.isFinite(hours) || hours < 1 || hours > 24) throw new BadRequestException('Las horas de turno deben estar entre 1 y 24.');
+    return this.repository.setCashierHours(actor, userId, Math.round(hours * 100) / 100);
+  }
+
+  listBranches(actor: PosActor) {
+    return this.repository.listBranches(actor);
+  }
+
+  deleteTerminal(actor: PosActor, id: string) {
+    return this.repository.deleteTerminal(actor, id);
+  }
+
   setAssignment(actor: PosActor, userId: string, data: any) {
     const terminalId = data?.terminal_id === null || data?.terminal_id === '' ? null : uuid(data?.terminal_id, 'La caja');
     return this.repository.setAssignment(actor, userId, terminalId);

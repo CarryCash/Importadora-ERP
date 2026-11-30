@@ -350,7 +350,21 @@ export class SalesRepository {
         if (!Number.isFinite(amount) || amount <= 0) {
           throw new BadRequestException('Cada pago debe tener un monto mayor a cero.');
         }
-        if (!['cash', 'card', 'transfer', 'mobile_payment'].includes(pay.method)) {
+        // Forma de pago configurada por el admin (payment_methods): su tipo decide la lógica
+        // (el efectivo entra al arqueo) y puede exigir referencia (voucher, n.º de transferencia…).
+        let paymentMethodId: string | null = null;
+        if (pay.payment_method_id) {
+          const configured = await client.query(
+            'SELECT id, name, kind, requires_reference FROM payment_methods WHERE id = $1 AND company_id = $2 AND is_active',
+            [pay.payment_method_id, company_id],
+          );
+          if (!configured.rowCount) throw new BadRequestException('La forma de pago no existe o está desactivada.');
+          const m = configured.rows[0];
+          if (m.requires_reference && !String(pay.reference ?? '').trim()) throw new BadRequestException(`«${m.name}» requiere una referencia (voucher, lote o número de transacción).`);
+          pay.method = m.kind;
+          paymentMethodId = m.id;
+        }
+        if (!['cash', 'card', 'transfer', 'mobile_payment', 'cheque', 'other'].includes(pay.method)) {
           throw new BadRequestException('Método de pago no válido.');
         }
         if (totalPaid + amount > totalAmount + 0.01) {
@@ -365,9 +379,9 @@ export class SalesRepository {
           changeGiven = roundCurrency(changeGiven + tendered - amount);
         }
         await client.query(
-          `INSERT INTO sale_payments (sale_id, method, amount, reference, cost_center_id, tendered_amount)
-           VALUES ($1, $2, $3, $4, $5, $6)`,
-          [saleId, pay.method, amount, pay.reference ?? null, costCenterId, tendered],
+          `INSERT INTO sale_payments (sale_id, method, amount, reference, cost_center_id, tendered_amount, payment_method_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+          [saleId, pay.method, amount, pay.reference ?? null, costCenterId, tendered, paymentMethodId],
         );
         totalPaid += amount;
       }
@@ -433,7 +447,7 @@ export class SalesRepository {
       if (saleRes.rows[0].cash_session_id) throw new BadRequestException('Las ventas del punto de venta se cobran completas en caja y no admiten pagos posteriores.');
       const amount = Number(paymentDto.amount);
       if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('El pago debe tener un monto mayor a cero.');
-      if (!['cash', 'card', 'transfer', 'mobile_payment'].includes(paymentDto.method)) throw new BadRequestException('Método de pago no válido.');
+      if (!['cash', 'card', 'transfer', 'mobile_payment', 'cheque', 'other'].includes(paymentDto.method)) throw new BadRequestException('Método de pago no válido.');
       const alreadyPaid = await client.query('SELECT COALESCE(SUM(amount), 0) AS paid FROM sale_payments WHERE sale_id = $1', [saleId]);
       if (Number(alreadyPaid.rows[0].paid) + amount > Number(saleRes.rows[0].total_amount) + 0.01) throw new BadRequestException('El pago supera el saldo pendiente de la venta.');
 

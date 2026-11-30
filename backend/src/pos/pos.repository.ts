@@ -58,20 +58,66 @@ export class PosRepository {
       `SELECT u.id user_id, u.username, u.full_name, u.is_active,
               array_agg(DISTINCT ur.role_key ORDER BY ur.role_key) roles,
               a.terminal_id, t.code terminal_code, t.name terminal_name, a.assigned_at,
+              cs.shift_hours custom_shift_hours, COALESCE(cs.shift_hours, ps.shift_hours, 8)::numeric effective_shift_hours,
               s.id open_session_id, s.opened_at open_session_opened_at, s.shift_ends_at open_session_shift_ends_at, st.code open_session_terminal_code
        FROM users u
        JOIN company_memberships m ON m.user_id = u.id AND m.company_id = $1 AND m.is_active
        JOIN company_user_roles ur ON ur.user_id = u.id AND ur.company_id = $1
        JOIN role_permissions rp ON rp.company_id = ur.company_id AND rp.role = ur.role_key AND rp.permission_key = 'pos.access' AND rp.allowed
        LEFT JOIN pos_cashier_assignments a ON a.company_id = $1 AND a.user_id = u.id
+       LEFT JOIN pos_cashier_settings cs ON cs.company_id = $1 AND cs.user_id = u.id
+       LEFT JOIN pos_settings ps ON ps.company_id = $1
        LEFT JOIN pos_terminals t ON t.id = a.terminal_id
        LEFT JOIN cash_sessions s ON s.company_id = $1 AND s.cashier_id = u.id AND s.status = 'open'
        LEFT JOIN pos_terminals st ON st.id = s.terminal_id
        WHERE ($2::uuid IS NULL OR t.branch_id IS NULL OR t.branch_id = $2)
-       GROUP BY u.id, a.terminal_id, t.code, t.name, a.assigned_at, s.id, s.opened_at, s.shift_ends_at, st.code
+       GROUP BY u.id, a.terminal_id, t.code, t.name, a.assigned_at, cs.shift_hours, ps.shift_hours, s.id, s.opened_at, s.shift_ends_at, st.code
        ORDER BY u.full_name NULLS LAST, u.username`,
       [actor.companyId, actor.branchScope],
+    )).rows.map((r) => ({
+      ...r,
+      custom_shift_hours: r.custom_shift_hours === null ? null : Number(r.custom_shift_hours),
+      effective_shift_hours: Number(r.effective_shift_hours),
+    }));
+  }
+
+  /** Horas de turno de un cajero (null = las de la empresa). Rige desde su próxima apertura. */
+  async setCashierHours(actor: PosActor, userId: string, hours: number | null) {
+    const member = await this.db.query('SELECT 1 FROM company_memberships WHERE company_id = $1 AND user_id = $2', [actor.companyId, userId]);
+    if (!member.rowCount) throw new NotFoundException('Usuario no encontrado en esta empresa.');
+    if (hours === null) {
+      await this.db.query('DELETE FROM pos_cashier_settings WHERE company_id = $1 AND user_id = $2', [actor.companyId, userId]);
+    } else {
+      await this.db.query(
+        `INSERT INTO pos_cashier_settings(company_id, user_id, shift_hours, updated_by) VALUES ($1, $2, $3, $4)
+         ON CONFLICT (company_id, user_id) DO UPDATE SET shift_hours = EXCLUDED.shift_hours, updated_by = EXCLUDED.updated_by, updated_at = now()`,
+        [actor.companyId, userId, hours, actor.userId],
+      );
+    }
+    await this.db.query(
+      `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'pos.hours', 'pos', $3, 200, $4::jsonb)`,
+      [actor.companyId, actor.userId, userId, JSON.stringify({ shift_hours: hours })],
+    );
+    return { user_id: userId, shift_hours: hours };
+  }
+
+  async listBranches(actor: PosActor) {
+    return (await this.db.query(
+      `SELECT id, code, name FROM branches WHERE company_id = $1 AND is_active AND ($2::uuid IS NULL OR id = $2) ORDER BY name`,
+      [actor.companyId, actor.branchScope],
     )).rows;
+  }
+
+  /** Elimina una caja que nunca tuvo turnos; si ya se usó, solo se puede desactivar (conserva su historial). */
+  async deleteTerminal(actor: PosActor, id: string) {
+    const used = await this.db.query('SELECT 1 FROM cash_sessions WHERE terminal_id = $1 LIMIT 1', [id]);
+    if (used.rowCount) throw new ConflictException('Esta caja ya tiene turnos registrados: desactívala en lugar de eliminarla.');
+    const result = await this.db.query(
+      'DELETE FROM pos_terminals WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR branch_id = $3) RETURNING code',
+      [id, actor.companyId, actor.branchScope],
+    );
+    if (!result.rowCount) throw new NotFoundException('Caja no encontrada.');
+    return { success: true, code: result.rows[0].code };
   }
 
   async setAssignment(actor: PosActor, userId: string, terminalId: string | null) {
@@ -222,12 +268,14 @@ export class PosRepository {
         if (!assignment.rowCount) throw new ForbiddenException('No tienes una caja asignada. Pide al administrador que te asigne una.');
         if (assignment.rows[0].terminal_id !== data.terminal_id) throw new ForbiddenException('Esa no es la caja que tienes asignada.');
       }
-      // Turno: empieza al abrir y dura las horas configuradas para la empresa (8 por defecto).
+      // Turno: empieza al abrir y dura las horas que el admin fijó para este cajero
+      // o, si no fijó ninguna, las de la empresa (8 por defecto).
       const settings = await client.query(
         `INSERT INTO pos_settings(company_id) VALUES ($1) ON CONFLICT (company_id) DO UPDATE SET company_id = EXCLUDED.company_id RETURNING shift_hours`,
         [actor.companyId],
       );
-      const shiftHours = Number(settings.rows[0].shift_hours);
+      const own = await client.query('SELECT shift_hours FROM pos_cashier_settings WHERE company_id = $1 AND user_id = $2', [actor.companyId, actor.userId]);
+      const shiftHours = Number(own.rows[0]?.shift_hours ?? settings.rows[0].shift_hours);
       const created = await client.query(
         `INSERT INTO cash_sessions(company_id, branch_id, terminal_id, cashier_id, opening_float, opening_notes, shift_ends_at)
          VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7 * 3600)) RETURNING id`,

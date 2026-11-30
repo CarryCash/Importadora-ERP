@@ -58,13 +58,15 @@ export class ImportsRepository {
   }
 
   /** Tasas vigentes a una fecha (tabla tax_parameters, D15). */
-  async taxParameters(date: string | null, client: { query: (text: string, params?: any[]) => Promise<any> } = this.db): Promise<LiquidationParams> {
+  async taxParameters(companyId: string, date: string | null, client: { query: (text: string, params?: any[]) => Promise<any> } = this.db): Promise<LiquidationParams> {
     const day = date || new Date().toISOString().slice(0, 10);
+    // Lo que configuró el administrador de la empresa tiene prioridad sobre el valor base del sistema.
     const rows = (await client.query(
       `SELECT DISTINCT ON (code) code, value FROM tax_parameters
-       WHERE code IN ('FODINFA_RATE','ISD_RATE','IMPORT_IVA_RATE') AND valid_from <= $1::date AND (valid_until IS NULL OR valid_until >= $1::date)
-       ORDER BY code, valid_from DESC`,
-      [day],
+       WHERE code IN ('FODINFA_RATE','ISD_RATE','IMPORT_IVA_RATE') AND (company_id = $2 OR company_id IS NULL)
+         AND valid_from <= $1::date AND (valid_until IS NULL OR valid_until >= $1::date)
+       ORDER BY code, (company_id IS NULL), valid_from DESC`,
+      [day, companyId],
     )).rows as Array<{ code: string; value: string }>;
     const get = (code: string) => {
       const row = rows.find((r) => r.code === code);
@@ -91,8 +93,8 @@ export class ImportsRepository {
     };
   }
 
-  async previewLiquidation(data: any) {
-    return liquidate(ImportsRepository.liquidationInput(data), await this.taxParameters(data?.import_date || null));
+  async previewLiquidation(companyId: string, data: any) {
+    return liquidate(ImportsRepository.liquidationInput(data), await this.taxParameters(companyId, data?.import_date || null));
   }
 
   async createTransaction(importData: any,companyId:string,userId:string) {
@@ -112,7 +114,7 @@ export class ImportsRepository {
       if (!Array.isArray(items) || !items.length) throw new BadRequestException('Agrega al menos un producto a la importación.');
 
       // Liquidación: costo por línea prorrateado por valor FOB; el IVA queda como crédito tributario.
-      const params = await this.taxParameters(toDate(import_date), client);
+      const params = await this.taxParameters(companyId, toDate(import_date), client);
       const { lines, totals } = liquidate(ImportsRepository.liquidationInput(importData), params);
 
       const importRes = await client.query(
@@ -196,7 +198,7 @@ export class ImportsRepository {
           ad_valorem_rate: changes.get(row.id)?.ad_valorem_rate ?? row.ad_valorem_rate,
         })),
       };
-      const params = await this.taxParameters(current.import_date ? new Date(current.import_date).toISOString().slice(0, 10) : null, client);
+      const params = await this.taxParameters(companyId, current.import_date ? new Date(current.import_date).toISOString().slice(0, 10) : null, client);
       const { lines, totals } = liquidate(ImportsRepository.liquidationInput(merged), params);
       await client.query(
         `UPDATE imports SET shipping_cost=$3, tax_cost=$4, total_cost=$5, fob_value=$6, freight_cost=$7, insurance_cost=$8, customs_taxes=$9,

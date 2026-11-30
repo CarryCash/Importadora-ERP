@@ -4,11 +4,13 @@ import { useState } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import { Button, Dialog, Field, Input, Select } from '@/components/ui';
 import { ApiError } from '@/lib/api/client';
+import { useApiQuery } from '@/lib/api/query';
 import { formatMoney } from '@/lib/format';
 import {
   cents,
   PAYMENT_LABELS,
   posApi,
+  type ConfiguredPaymentMethod,
   type PaymentMethod,
   type SaleDraft,
   type SalePreview,
@@ -18,6 +20,8 @@ import styles from '../register.module.css';
 
 interface Line {
   method: PaymentMethod;
+  /** Forma de pago configurada por el admin (si la hay). */
+  methodId: string | null;
   amount: string;
   reference: string;
 }
@@ -50,7 +54,12 @@ export function PaymentDialog({
   onPaid: (result: SaleResult) => void;
 }) {
   const total = preview.total_amount;
-  const [lines, setLines] = useState<Line[]>([{ method: 'cash', amount: total.toFixed(2), reference: '' }]);
+  // Formas de pago que el admin configuró (Empresa → Formas de pago). Si aún no carga, se usa el tipo.
+  const methodsQuery = useApiQuery<{ methods: ConfiguredPaymentMethod[] }>('/api/payment-methods');
+  const methods = methodsQuery.data?.methods ?? [];
+  const cashMethod = methods.find((m) => m.kind === 'cash');
+  const [lines, setLines] = useState<Line[]>([{ method: 'cash', methodId: null, amount: total.toFixed(2), reference: '' }]);
+  const methodOf = (line: Line) => methods.find((m) => m.id === (line.methodId ?? (line.method === 'cash' ? cashMethod?.id : undefined)));
   const [received, setReceived] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -64,9 +73,10 @@ export function PaymentDialog({
   const change = cashIndex >= 0 && Number.isFinite(receivedValue) ? cents(receivedValue - cashAmount) : 0;
 
   const invalidAmount = amounts.some((value) => !Number.isFinite(value) || value <= 0);
+  const missingReference = lines.some((line) => methodOf(line)?.requires_reference && !line.reference.trim());
   const duplicateCash = lines.filter((line) => line.method === 'cash').length > 1;
   const receivedTooLow = cashIndex >= 0 && (!Number.isFinite(receivedValue) || receivedValue < cashAmount);
-  const canConfirm = !invalidAmount && !duplicateCash && remaining === 0 && !receivedTooLow && !saving;
+  const canConfirm = !invalidAmount && !duplicateCash && !missingReference && remaining === 0 && !receivedTooLow && !saving;
 
   const update = (index: number, patch: Partial<Line>) =>
     setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
@@ -86,6 +96,7 @@ export function PaymentDialog({
           ...draft,
           payments: lines.map((line, index) => ({
             method: line.method,
+            ...(methodOf(line) ? { payment_method_id: methodOf(line)!.id } : {}),
             amount: cents(amounts[index]),
             ...(line.method === 'cash' ? { tendered_amount: cents(receivedValue) } : {}),
             ...(line.reference.trim() ? { reference: line.reference.trim() } : {}),
@@ -151,13 +162,29 @@ export function PaymentDialog({
         {lines.map((line, index) => (
           <div key={index} className={styles.paymentLine}>
             <Field label="Forma de pago">
-              <Select value={line.method} onChange={(e) => update(index, { method: e.target.value as PaymentMethod })}>
-                {(Object.keys(PAYMENT_LABELS) as PaymentMethod[]).map((method) => (
-                  <option key={method} value={method}>
-                    {PAYMENT_LABELS[method]}
-                  </option>
-                ))}
-              </Select>
+              {methods.length > 0 ? (
+                <Select
+                  value={methodOf(line)?.id ?? ''}
+                  onChange={(e) => {
+                    const chosen = methods.find((m) => m.id === e.target.value);
+                    if (chosen) update(index, { method: chosen.kind, methodId: chosen.id });
+                  }}
+                >
+                  {methods.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </Select>
+              ) : (
+                <Select value={line.method} onChange={(e) => update(index, { method: e.target.value as PaymentMethod, methodId: null })}>
+                  {(Object.keys(PAYMENT_LABELS) as PaymentMethod[]).map((method) => (
+                    <option key={method} value={method}>
+                      {PAYMENT_LABELS[method]}
+                    </option>
+                  ))}
+                </Select>
+              )}
             </Field>
             <Field label="Importe">
               <Input inputMode="decimal" value={line.amount} onChange={(e) => update(index, { amount: e.target.value })} />
@@ -173,8 +200,8 @@ export function PaymentDialog({
                 />
               </Field>
             ) : (
-              <Field label="Referencia (opcional)">
-                <Input value={line.reference} onChange={(e) => update(index, { reference: e.target.value })} placeholder="Voucher, lote…" />
+              <Field label={methodOf(line)?.requires_reference ? 'Referencia (obligatoria)' : 'Referencia (opcional)'}>
+                <Input value={line.reference} onChange={(e) => update(index, { reference: e.target.value })} placeholder="Voucher, lote, n.º de transacción…" />
               </Field>
             )}
             <button
@@ -195,10 +222,16 @@ export function PaymentDialog({
             size="sm"
             icon={<Plus size={14} />}
             onClick={() =>
-              setLines((current) => [
-                ...current,
-                { method: current.some((l) => l.method === 'card') ? 'transfer' : 'card', amount: Math.max(remaining, 0).toFixed(2), reference: '' },
-              ])
+              setLines((current) => {
+                // Siguiente forma de pago que no sea efectivo ni esté ya usada.
+                const next = methods.find((m) => m.kind !== 'cash' && !current.some((l) => l.methodId === m.id));
+                return [
+                  ...current,
+                  next
+                    ? { method: next.kind, methodId: next.id, amount: Math.max(remaining, 0).toFixed(2), reference: '' }
+                    : { method: 'card', methodId: null, amount: Math.max(remaining, 0).toFixed(2), reference: '' },
+                ];
+              })
             }
           >
             Pago mixto
@@ -226,6 +259,7 @@ export function PaymentDialog({
         )}
         {receivedTooLow && <p className={styles.error}>El efectivo recibido no alcanza para el importe en efectivo.</p>}
         {duplicateCash && <p className={styles.error}>Usa una sola línea de efectivo.</p>}
+        {missingReference && <p className={styles.error}>Escribe la referencia de las formas de pago que la exigen.</p>}
         {error && (
           <p className={styles.error} role="alert">
             {error}

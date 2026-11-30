@@ -25,6 +25,7 @@ import { TransfersModule } from './transfers/transfers.module';
 import { TmsModule } from './tms/tms.module';
 import { SecurityModule } from './security/security.module';
 import { PosModule } from './pos/pos.module';
+import { TaxModule } from './tax/tax-parameters.controller';
 
 @Module({
   imports: [
@@ -47,7 +48,8 @@ import { PosModule } from './pos/pos.module';
     TransfersModule,
     TmsModule,
     SecurityModule,
-    PosModule
+    PosModule,
+    TaxModule
   ],
   controllers: [AppController],
   providers: [

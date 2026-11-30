@@ -15,15 +15,15 @@ export class ImportsController {
   /** Calcula la liquidación (costo por línea) sin guardar nada. */
   @Post('liquidation/preview')
   @Permissions('imports.write')
-  previewLiquidation(@Body() dto: any) {
-    return this.importsService.previewLiquidation(dto);
+  previewLiquidation(@Body() dto: any, @Req() req: any) {
+    return this.importsService.previewLiquidation(req.user.company_id, dto);
   }
 
   /** Tasas tributarias vigentes (FODINFA, ISD, IVA de importación) a una fecha. */
   @Get('tax-parameters')
   @Permissions('imports.read')
-  taxParameters(@Query('date') date?: string) {
-    return this.importsService.taxParameters(date);
+  taxParameters(@Req() req: any, @Query('date') date?: string) {
+    return this.importsService.taxParameters(req.user.company_id, date);
   }
 
   @Put(':id/liquidation')
