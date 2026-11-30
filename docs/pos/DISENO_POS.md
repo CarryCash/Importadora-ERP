@@ -103,7 +103,7 @@ El carrito de `/sales` sigue funcionando sin cambios (salvo el nuevo formato de 
 | 2.2 | Cajas, sesiones, movimientos, permisos y auditoría (backend) — **hecha** (§8) | una sesión por caja y por cajero; sesión cerrada inmutable; aislamiento entre empresas |
 | 2.3 | Venta POS, vuelto, idempotencia, anulación, reportes X/Z — **hecha** (§8) | apertura → ventas mixtas → anulación → cierre con diferencia; Z = suma por forma de pago; reintento con la misma clave no duplica |
 | 2.4 | Pantalla `/pos` — **hecha** (§8) | flujo completo en el navegador (escritorio y tableta), impresión del ticket |
-| 2.5 | Migración en la base real (respaldo → ensayo → aplicación) | backend arranca; venta de prueba en una caja real |
+| 2.5 | Migración en la base real (respaldo → ensayo → aplicación) — **hecha** (§8) | backend arranca; venta de prueba en una caja real (hecha sobre la copia de ensayo: la base real no tiene stock) |
 
 ## 7. Fuera de alcance de esta etapa
 SRI y factura electrónica (Etapa 8), tesorería y depósitos bancarios (Etapa 4), asientos contables (Etapa 5), modo sin conexión, lectores de tarjeta integrados, cajón de dinero y balanzas.
@@ -139,7 +139,7 @@ SRI y factura electrónica (Etapa 8), tesorería y depósitos bancarios (Etapa 4
 - Auditoría explícita en `audit_logs` (`pos.open`, `pos.cash_in`, `pos.cash_out`, `pos.close`, `pos.force_close`) con fondo, importes, esperado, contado, diferencia y Z, además del registro automático de cada petición.
 - Pruebas `pos-sessions.int-spec.ts` (12/12, 52/52 en total, repetibles): cajas y sus duplicados; el cajero no crea cajas; una sesión por caja y por cajero; validación del fondo; ingresos/egresos; X = fondo + efectivo de ventas no anuladas + ingresos − egresos; un cajero no ve la sesión de otro; cierre con diferencia y motivo; inmutabilidad por API y por SQL; conteo por denominación y Z correlativa; cierre forzado por supervisor; aislamiento entre empresas.
 - Hallazgo: `audit_logs.action` es `VARCHAR(16)`; las acciones del POS usan nombres cortos.
-- **Base real**: pendiente; se aplica junto con la 2.3.
+- **Base real**: aplicada el 2026-11-29 (ver 2.5).
 
 ### 2.3 Venta, anulación, ticket y búsquedas (2026-11-22)
 
@@ -150,7 +150,7 @@ SRI y factura electrónica (Etapa 8), tesorería y depósitos bancarios (Etapa 4
 - Ticket (`GET /api/pos/sales/:id`): empresa, sucursal, caja, cajero, cliente (o "Consumidor final"), líneas con IVA, pagos con efectivo entregado y vuelto, y número de factura interna. Lo ve el cajero de la sesión o quien tenga `pos.reports`.
 - Búsquedas para el cajero, que no tiene acceso a Productos ni Clientes: `GET /api/pos/catalog?q=` (código de barras o SKU exactos primero, luego nombre; con el stock disponible en la sucursal de la caja) y `GET /api/pos/customers?q=` (clientes activos, mínimo 2 caracteres).
 - Pruebas `pos-sales.int-spec.ts` (11/11, 63/63 en total, repetibles): sin caja o sin clave no se vende; venta en efectivo con vuelto ligada a caja y stock; reintento idempotente; pago incompleto o efectivo entregado inválido sin dejar rastro; pagos mixtos; ticket y su acceso; catálogo y clientes; anulación por supervisor con stock devuelto y efectivo esperado corregido; back-office bloqueado; **la Z cuadra con la suma por forma de pago**; tras el cierre no se anula ni se vende; aislamiento entre empresas. Se verificó que las pruebas del pago completo fallan si se quita esa regla.
-- **Base real**: pendientes `20261125_pos_cash_sessions.sql` y `20261126_pos_sales.sql`.
+- **Base real**: aplicada el 2026-11-29 (ver 2.5).
 
 ### 2.4 Pantalla `/pos` (2026-11-22)
 
@@ -168,3 +168,17 @@ SRI y factura electrónica (Etapa 8), tesorería y depósitos bancarios (Etapa 4
 - **Horas desplazadas 5 h en el sistema**: ~30 columnas `created_at` (sales, sale_payments, invoices, products, customers, stock_movements…) son `timestamp without time zone` y guardan la hora UTC de la base; el navegador las interpreta como hora local. El ticket del POS ya convierte (`AT TIME ZONE 'UTC'`, con prueba). La corrección general es una migración a `timestamptz` (afecta a otros módulos).
 - `ThemeProvider` pide `/api/company/settings` para los colores de la empresa; el cajero no tiene ese permiso (403 en consola) y ve el tema por defecto.
 - `npx eslint` reporta un error previo en `AuthProvider.tsx` (setState dentro de un efecto al restaurar la sesión); ya estaba en el último commit.
+
+### 2.5 Migración en la base real (2026-11-29)
+
+- Conteo previo de la base real: 47 migraciones, 173 tablas; usuarios 3, productos 16, clientes 0, ventas 0, 1 empresa, 1 sucursal.
+- Respaldo `backups/importadora-premigracion-20261129-190707.dump` (731 KB, 173 tablas con datos, legible con `pg_restore -l`). Se hizo con los mismos pasos de `scripts/backup-db.ps1` desde bash, porque el script se colgaba al llamarlo desde las herramientas del asistente; desde una consola normal de PowerShell funciona como siempre.
+- Ensayo en `importadora_restore_ensayo` (restaurado del respaldo) con `DATABASE_NAME=importadora_restore_ensayo node scripts/init-db.js`: se aplican `20261125_pos_cash_sessions.sql` y `20261126_pos_sales.sql`; 49 migraciones, 176 tablas; `CAJA-01` (punto de emisión 001), rol `cajero`, 7 permisos `pos.*` asignados según §4, 3 triggers de inmutabilidad y columnas de anulación en `sales`. Datos sin cambios.
+- Prueba de aceptación sobre esa copia (backend compilado en el puerto 3002, cajero y supervisor temporales): apertura con $20 → catálogo con stock → vista previa $14,38 (IVA 15 % por línea) → venta en efectivo con vuelto → reintento con la misma `Idempotency-Key` sin duplicar → ticket → el cajero no puede anular, el supervisor sí → X: esperado $34,38 = 20 + 14,38, con la venta anulada fuera del efectivo → cierre sin diferencia con Z N.º 1 → sin sesión no se vende (409). Como la copia no tenía stock ni precios, se cargaron 10 unidades y precio de $12,50 en dos productos **solo en la copia**. La copia se eliminó al terminar.
+- **Aplicación** en la base real con `node scripts/init-db.js`: 49/49 migraciones, 176 tablas; usuarios, productos, clientes y ventas sin cambios; `CAJA-01` creada. El backend compilado arranca contra la base real con 341 rutas (16 de `/api/pos`) y sin errores; sin token, `/api/sales` y `/api/pos/*` responden 401.
+- No se hizo la venta de prueba en la base real, por dos motivos: habría gastado `VTA-MATRIZ-2026-000001` y la Z N.º 1 de la caja real, y además la base real **no tiene stock**, así que no hay nada que vender.
+
+**Hallazgos de la 2.5:**
+- **La base real no tiene inventario**: `inventory` y `product_batches` están vacías. El POS no puede vender hasta que entre mercadería por Recepción (o con una carga inicial de inventario).
+- **Los datos de la base "real" parecen restos de pruebas**: los 16 productos son `SKU-TEST-…`, `SKU-CASO-C-…`, `SKU-CONC-…`, `SKU-A/B-…`, todos con precio 0 e IVA 13 %. Las bodegas `WH-T1-…`, `WH-T2-…` y `WH-QUAR-…` también parecen de pruebas, quizá de `scripts/run_enterprise_pilot.js` o `backend/scripts/run_acceptance_tests.js`. Hay que decidir si se limpian antes de cargar el catálogo real.
+- `docker-compose.yml` usa el atributo `version`, que Docker ya ignora y por el que avisa en cada comando.
