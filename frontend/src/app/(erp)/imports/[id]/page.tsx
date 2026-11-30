@@ -11,14 +11,12 @@ import {
   Clock,
   AlertCircle,
   ArrowLeft,
-  Package,
   Globe,
   Truck,
-  DollarSign,
-  ShieldCheck,
   Anchor,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
+import { ImportLiquidationPanel } from '../_lib/ImportLiquidationPanel';
 
 export default function ImportDetailPage() {
   const { id } = useParams();
@@ -130,8 +128,6 @@ export default function ImportDetailPage() {
     );
   }
 
-  const totalUnits =
-    details.items?.reduce((acc: number, item: any) => acc + (Number(item.quantity) || 0), 0) || 0;
 
   return (
     <div className="detail-page-wrapper">
@@ -196,65 +192,7 @@ export default function ImportDetailPage() {
                 </div>
               </section>
 
-              {/* Products Table */}
-              <section className="card products-section">
-                <h2 className="section-title">
-                  <Package size={20} /> Productos e Inventario (Detalle)
-                </h2>
-                <div className="table-wrapper">
-                  <table className="items-table">
-                    <thead>
-                      <tr>
-                        <th>Producto / SKU</th>
-                        <th>Lote</th>
-                        <th>Cantidad</th>
-                        <th>Costo Unit.</th>
-                        <th>Sugerido (40%)</th>
-                        <th>Vencimiento</th>
-                        <th>Ubicación</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {details.items?.map((item: any) => (
-                        <tr key={item.id} className="item-row">
-                          <td>
-                            <div className="p-info">
-                              <span className="p-name">{item.product_name}</span>
-                              <span className="p-sku">{item.sku}</span>
-                            </div>
-                          </td>
-                          <td>
-                            <code className="batch-code">{item.batch_number}</code>
-                          </td>
-                          <td>
-                            <span className="qty-badge">{item.quantity} unds.</span>
-                          </td>
-                          <td>
-                            <span className="price-tag">
-                              ${parseFloat(item.unit_landed_cost || 0).toFixed(2)}
-                            </span>
-                          </td>
-                          <td>
-                            <span className="price-tag suggested">
-                              ${parseFloat(item.suggested_sale_price || 0).toFixed(2)}
-                            </span>
-                          </td>
-                          <td>
-                            <span className="date-text">
-                              {item.expiration_date
-                                ? new Date(item.expiration_date).toLocaleDateString()
-                                : 'N/A'}
-                            </span>
-                          </td>
-                          <td>
-                            <span className="loc-text">{item.warehouse_location}</span>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
+              <ImportLiquidationPanel details={details} onChanged={fetchImportDetail} />
             </div>
 
             <div className="side-column">
@@ -274,105 +212,6 @@ export default function ImportDetailPage() {
                 </section>
               )}
 
-              <section className="card financial-card">
-                <h2 className="section-title">
-                  <DollarSign size={20} /> Liquidación Financiera
-                </h2>
-
-                <div className="cost-breakdown">
-                  <div className="c-item">
-                    <span>Valor FOB</span>{' '}
-                    <span>
-                      $
-                      {parseFloat(details.fob_value || 0).toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
-                    </span>
-                  </div>
-                  <div className="c-item">
-                    <span>Flete</span>{' '}
-                    <span>
-                      $
-                      {parseFloat(details.freight_cost || 0).toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
-                    </span>
-                  </div>
-                  <div className="c-item">
-                    <span>Seguro</span>{' '}
-                    <span>
-                      $
-                      {parseFloat(details.insurance_cost || 0).toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
-                    </span>
-                  </div>
-
-                  <div className="divider"></div>
-                  <div className="c-item-tax">
-                    <span>Arancel / Ad-Valorem</span>{' '}
-                    <span>
-                      $
-                      {parseFloat(details.customs_taxes || 0).toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
-                    </span>
-                  </div>
-                  <div className="c-item-tax">
-                    <span>FODINFA (0.5%)</span>{' '}
-                    <span>
-                      $
-                      {parseFloat(details.fodinfa_cost || 0).toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
-                    </span>
-                  </div>
-                  <div className="c-item-tax">
-                    <span>IVA Importación</span>{' '}
-                    <span>
-                      $
-                      {parseFloat(details.iva_cost || 0).toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
-                    </span>
-                  </div>
-                  <div className="c-item-tax">
-                    <span>Tasas ARCSA/Otros</span>{' '}
-                    <span>
-                      $
-                      {parseFloat(details.arcsa_taxes || 0).toLocaleString(undefined, {
-                        minimumFractionDigits: 2,
-                      })}
-                    </span>
-                  </div>
-                </div>
-
-                <div className="unit-cost-summary">
-                  <span className="u-label">Costo Unitario Promedio</span>
-                  <span className="u-val">
-                    ${totalUnits > 0 ? (details.total_cost / totalUnits).toFixed(2) : '0.00'}
-                    <small> / unidad</small>
-                  </span>
-                </div>
-
-                <div className="cost-total">
-                  <span>Inversión Total</span>
-                  <span>
-                    $
-                    {parseFloat(details.total_cost).toLocaleString(undefined, {
-                      minimumFractionDigits: 2,
-                    })}
-                  </span>
-                </div>
-              </section>
-
-              <div className="info-tip">
-                <ShieldCheck size={20} />
-                <p>
-                  Este costo unitario incluye todos los gastos nacionalizados y es el que se
-                  utilizará para el cálculo de márgenes de venta.
-                </p>
-              </div>
             </div>
           </div>
         </div>

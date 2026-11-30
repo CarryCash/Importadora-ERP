@@ -9,6 +9,18 @@ export class ImportsService {
     return this.repository.createTransaction(dto,companyId,userId);
   }
 
+  async previewLiquidation(dto: any) {
+    return this.repository.previewLiquidation(dto);
+  }
+
+  async updateLiquidation(companyId: string, id: string, dto: any) {
+    return this.repository.updateLiquidation(companyId, id, dto);
+  }
+
+  async taxParameters(date?: string) {
+    return this.repository.taxParameters(date || null);
+  }
+
   async findAll(companyId: string) {
     return this.repository.findAll(companyId);
   }

@@ -21,6 +21,8 @@ Cada decisión indica estado: **propuesta** (pendiente de aprobación), **aproba
 | D15 | Reglas legales como parámetros versionados (fuente, vigencia, revisión), nunca constantes en código; el IVA fijo actual se migra cuando exista el registro de parámetros | propuesta |
 | D16 | Numeración de ventas con contador transaccional por empresa, sucursal y año (como `invoice_internal_sequences`) y `UNIQUE (company_id, sale_number)` | **aprobada** (2026-11-22): serie por empresa, sucursal y año — `docs/pos/DISENO_POS.md` §2 |
 | D17 | Cierre de recepción → FIFO: capas y saldos en la bodega, ubicación y lote reales del inventario recibido; las recepciones de transferencias no crean capas ni saldos | **aprobada** (propietario, 2026-11-22); validar con contador en la Etapa 5 |
+| D18 | Menú de una importadora/distribuidora ecuatoriana: Logística (14 secciones) pasa a **Bodega** (5); Usuarios y Seguridad se unen; Proveedores pierde Evaluación y Análisis; Punto de venta siempre activo. Las pantallas retiradas se listan en `RETIRED_ROUTES` (`modules/registry.ts`), muestran un aviso y conservan su código y datos | **implementada** (2026-11-29, aprobada por el propietario) |
+| D19 | Liquidación de importación ecuatoriana: FOB por línea, flete/seguro/gastos prorrateados por valor FOB, CIF, ad valorem por línea, FODINFA, ISD; el IVA de importación es crédito tributario y no entra al costo. Tasas en `tax_parameters` con fuente y vigencia (avance de D15). Reliquidación permitida solo antes de recibir. Importaciones anteriores quedan como `legacy_even` | **implementada** (2026-11-29, aprobada por el propietario) |
 
 ## D9 — Back-office y POS en el mismo sistema
 

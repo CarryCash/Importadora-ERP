@@ -1,5 +1,8 @@
 import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
+import { liquidate, LiquidationInput, LiquidationParams } from './import-liquidation';
+
+const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 @Injectable()
 export class ImportsRepository {
@@ -54,74 +57,98 @@ export class ImportsRepository {
     return res.rows;
   }
 
+  /** Tasas vigentes a una fecha (tabla tax_parameters, D15). */
+  async taxParameters(date: string | null, client: { query: (text: string, params?: any[]) => Promise<any> } = this.db): Promise<LiquidationParams> {
+    const day = date || new Date().toISOString().slice(0, 10);
+    const rows = (await client.query(
+      `SELECT DISTINCT ON (code) code, value FROM tax_parameters
+       WHERE code IN ('FODINFA_RATE','ISD_RATE','IMPORT_IVA_RATE') AND valid_from <= $1::date AND (valid_until IS NULL OR valid_until >= $1::date)
+       ORDER BY code, valid_from DESC`,
+      [day],
+    )).rows as Array<{ code: string; value: string }>;
+    const get = (code: string) => {
+      const row = rows.find((r) => r.code === code);
+      if (!row) throw new BadRequestException(`Falta el parámetro tributario ${code} vigente al ${day}.`);
+      return Number(row.value);
+    };
+    return { fodinfa_rate: get('FODINFA_RATE'), isd_rate: get('ISD_RATE'), import_iva_rate: get('IMPORT_IVA_RATE') };
+  }
+
+  /** Normaliza los datos de costos de una importación para liquidarla. */
+  static liquidationInput(data: any): LiquidationInput {
+    return {
+      exchange_rate: Number(data?.exchange_rate || 1),
+      freight_cost: Number(data?.freight_cost || 0),
+      insurance_cost: Number(data?.insurance_cost || 0),
+      local_costs: Number(data?.local_costs || 0),
+      permit_costs: Number(data?.arcsa_taxes || 0),
+      isd_applies: data?.isd_applies !== false,
+      items: (Array.isArray(data?.items) ? data.items : []).map((item: any) => ({
+        quantity: Number(item?.quantity),
+        fob_unit_price: Number(item?.fob_unit_price || 0),
+        ad_valorem_rate: Number(item?.ad_valorem_rate || 0),
+      })),
+    };
+  }
+
+  async previewLiquidation(data: any) {
+    return liquidate(ImportsRepository.liquidationInput(data), await this.taxParameters(data?.import_date || null));
+  }
+
   async createTransaction(importData: any,companyId:string,userId:string) {
     const client = await (this.db as any).pool.connect();
-    
+
     try {
       await client.query('BEGIN');
 
-      const { 
-        supplier_id, 
-        import_date, 
-        country, 
-        shipping_cost, 
-        tax_cost, 
-        total_cost,
-        status,
-        bl_number,
-        tracking_number,
-        estimated_arrival,
-        actual_arrival,
-        fob_value,
-        freight_cost,
-        insurance_cost,
-        customs_taxes,
-        arcsa_taxes,
-        exchange_rate,
-        incoterm,
-        courier,
-        fodinfa_cost,
-        iva_cost,
-        items 
+      const {
+        supplier_id, import_date, country, status, bl_number, tracking_number, estimated_arrival, actual_arrival,
+        freight_cost, insurance_cost, arcsa_taxes, exchange_rate, incoterm, courier, local_costs, isd_applies,
+        customs_declaration_number, supplier_invoice_number, items,
       } = importData;
 
       const toDate = (v: any) => (v && String(v).trim() !== '' ? v : null);
       const supplier=await client.query('SELECT id FROM suppliers WHERE id=$1 AND company_id=$2',[supplier_id,companyId]);if(!supplier.rowCount)throw new BadRequestException('El proveedor no pertenece a esta empresa.');
+      if (!Array.isArray(items) || !items.length) throw new BadRequestException('Agrega al menos un producto a la importación.');
 
-      // 1. Cabecera (Imports Header)
+      // Liquidación: costo por línea prorrateado por valor FOB; el IVA queda como crédito tributario.
+      const params = await this.taxParameters(toDate(import_date), client);
+      const { lines, totals } = liquidate(ImportsRepository.liquidationInput(importData), params);
+
       const importRes = await client.query(
         `INSERT INTO imports (
           company_id,supplier_id, import_date, country, shipping_cost, tax_cost, total_cost,
           status, bl_number, tracking_number, estimated_arrival, actual_arrival,
           fob_value, freight_cost, insurance_cost, customs_taxes, arcsa_taxes, exchange_rate,
-          incoterm, courier, fodinfa_cost, iva_cost
+          incoterm, courier, fodinfa_cost, iva_cost,
+          fodinfa_rate, isd_rate, isd_applies, isd_cost, import_iva_rate, local_costs,
+          customs_declaration_number, supplier_invoice_number, liquidated_at, liquidation_method
         )
-         VALUES ($1,$2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22) RETURNING *`,
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,now(),'fob_prorata') RETURNING *`,
         [
-          companyId,supplier_id, toDate(import_date), country, Number(shipping_cost) || 0, Number(tax_cost) || 0, Number(total_cost) || 0,
+          companyId, supplier_id, toDate(import_date), country || null, totals.freight, r2(totals.ad_valorem + totals.fodinfa + totals.isd), totals.landed_cost,
           status || 'PENDING', bl_number || null, tracking_number || null, toDate(estimated_arrival), toDate(actual_arrival),
-          Number(fob_value) || 0, Number(freight_cost) || 0, Number(insurance_cost) || 0, Number(customs_taxes) || 0, Number(arcsa_taxes) || 0, Number(exchange_rate) || 1,
-          incoterm || null, courier || null, Number(fodinfa_cost) || 0, Number(iva_cost) || 0
-        ]
+          totals.fob, totals.freight, totals.insurance, totals.ad_valorem, Number(arcsa_taxes) || 0, Number(exchange_rate) || 1,
+          incoterm || null, courier || null, totals.fodinfa, totals.iva_credit,
+          params.fodinfa_rate, params.isd_rate, isd_applies !== false, totals.isd, params.import_iva_rate, Number(local_costs) || 0,
+          String(customs_declaration_number || '').trim() || null, String(supplier_invoice_number || '').trim() || null,
+        ],
       );
       const newImport = importRes.rows[0];
 
-      // 2. Conservamos las líneas esperadas. El inventario se genera al cerrar su recepción.
-      if (items && items.length > 0) {
-        // Calcular costo unitario prorrateado simple para todos los items
-        const totalUnits = items.reduce((sum: number, item: any) => sum + (parseInt(item.quantity, 10) || 0), 0);
-        const unitCost = totalUnits > 0 ? (Number(total_cost) / totalUnits) : 0;
-
-        for (const item of items) {
-          const product=await client.query('SELECT id FROM products WHERE id=$1 AND company_id=$2 AND archived_at IS NULL',[item.product_id,companyId]);if(!product.rowCount)throw new BadRequestException('Un producto de la importación no pertenece a esta empresa o está archivado.');
-          const sourcing=await client.query(`SELECT id,supplier_product_code FROM product_suppliers WHERE company_id=$1 AND product_id=$2 AND supplier_id=$3 AND valid_from<=$4::date AND (valid_until IS NULL OR valid_until>=$4::date) ORDER BY is_preferred DESC,valid_from DESC LIMIT 1`,[companyId,item.product_id,supplier_id,toDate(import_date)||new Date().toISOString().slice(0,10)]);
-          const classification=await client.query(`SELECT id,tariff_heading,tariff_subheading FROM product_import_classifications WHERE company_id=$1 AND product_id=$2 AND review_status='approved' AND valid_from<=$3::date AND (valid_until IS NULL OR valid_until>=$3::date) ORDER BY valid_from DESC,reviewed_at DESC LIMIT 1`,[companyId,item.product_id,toDate(import_date)||new Date().toISOString().slice(0,10)]);
-          await client.query(
-            `INSERT INTO import_items (import_id, product_id, expected_quantity, unit_cost, batch_number, expiration_date, suggested_location,product_supplier_id,supplier_product_code_snapshot,import_classification_id,tariff_heading_snapshot,tariff_subheading_snapshot)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)`,
-            [newImport.id,item.product_id,parseInt(item.quantity,10)||0,unitCost,item.batch_number||null,toDate(item.expiration_date),item.warehouse_location||null,sourcing.rows[0]?.id||null,sourcing.rows[0]?.supplier_product_code||null,classification.rows[0]?.id||null,classification.rows[0]?.tariff_heading||null,classification.rows[0]?.tariff_subheading||null]
-          );
-        }
+      // Líneas esperadas con su liquidación. El inventario se genera al cerrar la recepción, con este costo unitario.
+      for (const [index, item] of items.entries()) {
+        const line = lines[index];
+        const product=await client.query('SELECT id FROM products WHERE id=$1 AND company_id=$2 AND archived_at IS NULL',[item.product_id,companyId]);if(!product.rowCount)throw new BadRequestException('Un producto de la importación no pertenece a esta empresa o está archivado.');
+        const sourcing=await client.query(`SELECT id,supplier_product_code FROM product_suppliers WHERE company_id=$1 AND product_id=$2 AND supplier_id=$3 AND valid_from<=$4::date AND (valid_until IS NULL OR valid_until>=$4::date) ORDER BY is_preferred DESC,valid_from DESC LIMIT 1`,[companyId,item.product_id,supplier_id,toDate(import_date)||new Date().toISOString().slice(0,10)]);
+        const classification=await client.query(`SELECT id,tariff_heading,tariff_subheading FROM product_import_classifications WHERE company_id=$1 AND product_id=$2 AND review_status='approved' AND valid_from<=$3::date AND (valid_until IS NULL OR valid_until>=$3::date) ORDER BY valid_from DESC,reviewed_at DESC LIMIT 1`,[companyId,item.product_id,toDate(import_date)||new Date().toISOString().slice(0,10)]);
+        await client.query(
+          `INSERT INTO import_items (import_id, product_id, expected_quantity, unit_cost, batch_number, expiration_date, suggested_location,product_supplier_id,supplier_product_code_snapshot,import_classification_id,tariff_heading_snapshot,tariff_subheading_snapshot,
+             fob_unit_price, ad_valorem_rate, fob_amount, freight_amount, insurance_amount, cif_amount, ad_valorem_amount, fodinfa_amount, isd_amount, local_costs_amount, iva_amount, landed_total)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)`,
+          [newImport.id,item.product_id,line.quantity,line.unit_cost,item.batch_number||null,toDate(item.expiration_date),item.warehouse_location||null,sourcing.rows[0]?.id||null,sourcing.rows[0]?.supplier_product_code||null,classification.rows[0]?.id||null,classification.rows[0]?.tariff_heading||null,classification.rows[0]?.tariff_subheading||null,
+           line.fob_unit_price, line.ad_valorem_rate, line.fob_amount, line.freight_amount, line.insurance_amount, line.cif_amount, line.ad_valorem_amount, line.fodinfa_amount, line.isd_amount, line.local_costs_amount, line.iva_amount, line.landed_total],
+        );
       }
 
       await client.query('COMMIT');
@@ -131,6 +158,71 @@ export class ImportsRepository {
       if(error instanceof BadRequestException)throw error;
       console.error('=== TRANSACTION FAILED ===', error);
       throw new InternalServerErrorException(`DB Error: ${(error as any).message}`);
+    } finally {
+      client.release();
+    }
+  }
+
+  /**
+   * Reliquidar: cuando llegan la declaración aduanera y las facturas del agente, se ajustan
+   * flete, seguro, gastos, tarifas y precios FOB, y se recalcula el costo de cada línea.
+   * Solo antes de recibir mercadería: lo ya recibido entró al inventario con su costo.
+   */
+  async updateLiquidation(companyId: string, id: string, data: any) {
+    const client = await (this.db as any).pool.connect();
+    try {
+      await client.query('BEGIN');
+      const header = await client.query('SELECT * FROM imports WHERE id=$1 AND company_id=$2 FOR UPDATE', [id, companyId]);
+      if (!header.rowCount) throw new NotFoundException('Importación no encontrada para esta empresa.');
+      const items = await client.query(
+        'SELECT id, expected_quantity, received_quantity, fob_unit_price, ad_valorem_rate FROM import_items WHERE import_id=$1 ORDER BY created_at, id',
+        [id],
+      );
+      if (items.rows.some((row: any) => Number(row.received_quantity) > 0)) {
+        throw new BadRequestException('Ya se recibió mercadería de esta importación: su costo está en el inventario y no se puede reliquidar.');
+      }
+      const changes = new Map<string, any>((Array.isArray(data?.items) ? data.items : []).map((item: any) => [String(item.id), item]));
+      const current = header.rows[0];
+      const merged = {
+        exchange_rate: data?.exchange_rate ?? current.exchange_rate,
+        freight_cost: data?.freight_cost ?? current.freight_cost,
+        insurance_cost: data?.insurance_cost ?? current.insurance_cost,
+        local_costs: data?.local_costs ?? current.local_costs,
+        arcsa_taxes: data?.arcsa_taxes ?? current.arcsa_taxes,
+        isd_applies: data?.isd_applies ?? current.isd_applies,
+        items: items.rows.map((row: any) => ({
+          quantity: Number(row.expected_quantity),
+          fob_unit_price: changes.get(row.id)?.fob_unit_price ?? row.fob_unit_price,
+          ad_valorem_rate: changes.get(row.id)?.ad_valorem_rate ?? row.ad_valorem_rate,
+        })),
+      };
+      const params = await this.taxParameters(current.import_date ? new Date(current.import_date).toISOString().slice(0, 10) : null, client);
+      const { lines, totals } = liquidate(ImportsRepository.liquidationInput(merged), params);
+      await client.query(
+        `UPDATE imports SET shipping_cost=$3, tax_cost=$4, total_cost=$5, fob_value=$6, freight_cost=$7, insurance_cost=$8, customs_taxes=$9,
+           arcsa_taxes=$10, exchange_rate=$11, fodinfa_cost=$12, iva_cost=$13, fodinfa_rate=$14, isd_rate=$15, isd_applies=$16, isd_cost=$17,
+           import_iva_rate=$18, local_costs=$19, customs_declaration_number=COALESCE($20, customs_declaration_number),
+           liquidated_at=now(), liquidation_method='fob_prorata', updated_at=CURRENT_TIMESTAMP
+         WHERE id=$1 AND company_id=$2`,
+        [id, companyId, totals.freight, r2(totals.ad_valorem + totals.fodinfa + totals.isd), totals.landed_cost, totals.fob, totals.freight, totals.insurance,
+         totals.ad_valorem, Number(merged.arcsa_taxes) || 0, Number(merged.exchange_rate) || 1, totals.fodinfa, totals.iva_credit, params.fodinfa_rate,
+         params.isd_rate, merged.isd_applies !== false, totals.isd, params.import_iva_rate, Number(merged.local_costs) || 0,
+         String(data?.customs_declaration_number || '').trim() || null],
+      );
+      for (const [index, row] of items.rows.entries()) {
+        const line = lines[index];
+        await client.query(
+          `UPDATE import_items SET unit_cost=$2, fob_unit_price=$3, ad_valorem_rate=$4, fob_amount=$5, freight_amount=$6, insurance_amount=$7, cif_amount=$8,
+             ad_valorem_amount=$9, fodinfa_amount=$10, isd_amount=$11, local_costs_amount=$12, iva_amount=$13, landed_total=$14 WHERE id=$1`,
+          [row.id, line.unit_cost, line.fob_unit_price, line.ad_valorem_rate, line.fob_amount, line.freight_amount, line.insurance_amount, line.cif_amount,
+           line.ad_valorem_amount, line.fodinfa_amount, line.isd_amount, line.local_costs_amount, line.iva_amount, line.landed_total],
+        );
+      }
+      await client.query('COMMIT');
+      return this.getImportDetail(companyId, id);
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
     } finally {
       client.release();
     }
@@ -153,7 +245,7 @@ export class ImportsRepository {
       FROM import_items ii
       JOIN imports i ON i.id = ii.import_id AND i.company_id = $2
       JOIN products p ON p.id = ii.product_id AND p.company_id = i.company_id
-      WHERE ii.import_id = $1 ORDER BY ii.created_at
+      WHERE ii.import_id = $1 ORDER BY ii.created_at, ii.id
     `, [id, companyId]);
 
     const containersRes = await this.db.query(`
@@ -165,17 +257,16 @@ export class ImportsRepository {
     return {
       ...shipment,
       containers: containersRes.rows,
-      items: itemsRes.rows.map(item => {
-        // En un futuro se puede hacer un prorrateo más complejo basado en peso o volumen
-        // Por ahora usamos el costo unitario guardado o lo recalculamos
-        const totalUnits = itemsRes.rows.reduce((sum, i) => sum + (Number(i.quantity) || 0), 0);
-        const unitLandedCost = totalUnits > 0 ? (shipment.total_cost / totalUnits) : 0;
-        return {
-          ...item,
-          unit_landed_cost: unitLandedCost,
-          suggested_sale_price: unitLandedCost * 1.4
-        };
-      })
+      can_reliquidate: itemsRes.rows.every((item) => Number(item.received_quantity) === 0),
+      // El costo unitario es el guardado en la línea: liquidado por valor FOB (o, en importaciones
+      // anteriores a la liquidación, el reparto por unidad que se usó al registrarlas).
+      items: itemsRes.rows.map((item) => {
+        const numeric = ['unit_cost', 'fob_unit_price', 'ad_valorem_rate', 'fob_amount', 'freight_amount', 'insurance_amount', 'cif_amount',
+          'ad_valorem_amount', 'fodinfa_amount', 'isd_amount', 'local_costs_amount', 'iva_amount', 'landed_total'] as const;
+        const row: any = { ...item };
+        for (const key of numeric) row[key] = Number(item[key] || 0);
+        return { ...row, unit_landed_cost: row.unit_cost, suggested_sale_price: r2(row.unit_cost * 1.4) };
+      }),
     };
   }
 

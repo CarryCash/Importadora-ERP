@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Body, Param, Patch, Req } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, ParseUUIDPipe, Patch, Put, Query, Req } from '@nestjs/common';
 import { ImportsService } from './imports.service';
 import { Permissions } from '../auth/permissions.decorator';
 
@@ -10,6 +10,26 @@ export class ImportsController {
   @Permissions('imports.write')
   create(@Body() dto: any,@Req() req:any) {
     return this.importsService.create(dto,req.user.company_id,req.user.sub);
+  }
+
+  /** Calcula la liquidación (costo por línea) sin guardar nada. */
+  @Post('liquidation/preview')
+  @Permissions('imports.write')
+  previewLiquidation(@Body() dto: any) {
+    return this.importsService.previewLiquidation(dto);
+  }
+
+  /** Tasas tributarias vigentes (FODINFA, ISD, IVA de importación) a una fecha. */
+  @Get('tax-parameters')
+  @Permissions('imports.read')
+  taxParameters(@Query('date') date?: string) {
+    return this.importsService.taxParameters(date);
+  }
+
+  @Put(':id/liquidation')
+  @Permissions('imports.write')
+  updateLiquidation(@Param('id', ParseUUIDPipe) id: string, @Body() dto: any, @Req() req: any) {
+    return this.importsService.updateLiquidation(req.user.company_id, id, dto);
   }
 
   @Get()
