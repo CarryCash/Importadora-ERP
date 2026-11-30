@@ -22,10 +22,12 @@ const MAX_PHOTO = 5 * 1024 * 1024;
 const PHOTO_TYPES = /^image\/(jpeg|png|webp|gif|avif)$/i;
 const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
 
-const CATALOGS: Record<string, { table: string; productColumn: string; label: string }> = {
+const CATALOGS: Record<string, { table: string; productColumn: string; label: string; male?: boolean }> = {
   categories: { table: 'product_categories', productColumn: 'category_id', label: 'categoría' },
   brands: { table: 'product_brands', productColumn: 'brand_id', label: 'marca' },
-  manufacturers: { table: 'product_manufacturers', productColumn: 'manufacturer_id', label: 'fabricante' },
+  manufacturers: { table: 'product_manufacturers', productColumn: 'manufacturer_id', label: 'fabricante', male: true },
+  models: { table: 'product_models', productColumn: 'model_id', label: 'modelo', male: true },
+  families: { table: 'product_families', productColumn: 'family_id', label: 'familia' },
 };
 
 const photoInterceptor = FileInterceptor('file', {
@@ -55,12 +57,14 @@ export class ProductHubService {
   async sheet(companyId: string, id: string) {
     const head = (await this.db.query(
       `SELECT p.*, COALESCE(p.sale_price, p.price, 0) base_price, c.name category_name, c.target_margin_percent category_target_margin,
-              b.name brand_name, m.name manufacturer_name, t.name iva_name, COALESCE(t.is_active, false) iva_active,
+              b.name brand_name, m.name manufacturer_name, mo.name model_name, fa.name family_name, t.name iva_name, COALESCE(t.is_active, false) iva_active,
               (SELECT pm.id FROM product_media pm WHERE pm.product_id = p.id AND pm.company_id = p.company_id AND pm.archived_at IS NULL AND pm.is_primary LIMIT 1) primary_photo_id
        FROM products p
        LEFT JOIN product_categories c ON c.id = p.category_id
        LEFT JOIN product_brands b ON b.id = p.brand_id
        LEFT JOIN product_manufacturers m ON m.id = p.manufacturer_id
+       LEFT JOIN product_models mo ON mo.id = p.model_id
+       LEFT JOIN product_families fa ON fa.id = p.family_id
        LEFT JOIN iva_tariffs t ON t.code = p.iva_code
        WHERE p.id = $1 AND p.company_id = $2`,
       [id, companyId],
@@ -102,7 +106,7 @@ export class ProductHubService {
         `SELECT ps.id, s.id supplier_id, s.name supplier, s.supplier_type, ps.supplier_product_code, ps.quoted_unit_cost, ps.currency, ps.minimum_order_quantity,
                 ps.lead_time_days, ps.origin_country, ps.is_preferred, to_char(ps.valid_from, 'YYYY-MM-DD') valid_from, to_char(ps.valid_until, 'YYYY-MM-DD') valid_until
          FROM product_suppliers ps JOIN suppliers s ON s.id = ps.supplier_id
-         WHERE ps.product_id = $1 AND ps.company_id = $2 ORDER BY ps.is_preferred DESC, ps.valid_from DESC`, p),
+         WHERE ps.product_id = $1 AND ps.company_id = $2 AND (ps.valid_until IS NULL OR ps.valid_until >= CURRENT_DATE) ORDER BY ps.is_preferred DESC, ps.valid_from DESC`, p),
       this.db.query(
         `SELECT r.id, l.id list_id, l.name list_name, l.is_active, l.approval_status, r.min_quantity, r.unit_price, r.discount_percent
          FROM product_price_rules r JOIN product_price_lists l ON l.id = r.price_list_id
@@ -226,6 +230,18 @@ export class ProductHubService {
       total = again.length ? Number(again[0].total_count) : 0;
     }
     return { items: rows.map(({ total_count, ...r }) => map(r)), total, page, pageSize };
+  }
+
+  /** Deja de comprarle este producto a un proveedor: cierra la vigencia hoy (se conserva el historial). */
+  async endSupplierLink(companyId: string, userId: string, linkId: string) {
+    const r = await this.db.query(
+      `UPDATE product_suppliers SET valid_until = GREATEST(valid_from, (now() AT TIME ZONE 'America/Guayaquil')::date), is_preferred = false, updated_by = $3, updated_at = now()
+       WHERE id = $1 AND company_id = $2 AND valid_until IS NULL RETURNING id, product_id`,
+      [linkId, companyId, userId],
+    );
+    if (!r.rowCount) throw new NotFoundException('Proveedor del producto no encontrado o ya terminado.');
+    await this.db.query(`INSERT INTO product_supplier_history(company_id, product_supplier_id, changed_by, new_values) VALUES ($1, $2, $3, '{"ended": true}'::jsonb)`, [companyId, linkId, userId]).catch(() => undefined);
+    return { success: true };
   }
 
   // ─── Fotos (en la base de datos) ─────────────────────────────────────────
@@ -358,15 +374,51 @@ export class ProductHubService {
 
   async listCatalog(companyId: string, type: string) {
     const c = this.catalog(type);
-    const extra = type === 'categories'
-      ? ', x.default_iva_code, x.default_ad_valorem_rate, x.target_margin_percent, x.parent_id, x.description'
-      : type === 'brands' ? ', x.manufacturer_id, x.origin_country, x.website' : ', x.country, x.website';
+    const extra = {
+      categories: ', x.default_iva_code, x.default_ad_valorem_rate, x.target_margin_percent, x.parent_id, x.description',
+      brands: ', x.manufacturer_id, x.origin_country, x.website',
+      manufacturers: ', x.country, x.website',
+      models: ', x.brand_id, x.description, (SELECT b.name FROM product_brands b WHERE b.id = x.brand_id) brand_name',
+      families: ', x.parent_id, x.description',
+    }[type];
     return (await this.db.query(
       `SELECT x.id, x.name, x.is_active ${extra},
               (SELECT COUNT(*)::int FROM products p WHERE p.company_id = x.company_id AND p.${c.productColumn} = x.id AND p.archived_at IS NULL) products
        FROM ${c.table} x WHERE x.company_id = $1 ORDER BY x.is_active DESC, x.name`,
       [companyId],
     )).rows.map((r) => ({ ...r, default_ad_valorem_rate: n(r.default_ad_valorem_rate), target_margin_percent: n(r.target_margin_percent) }));
+  }
+
+  /** Referencia a otro catálogo de la misma empresa (padre, marca), o null. */
+  private async catalogRef(companyId: string, table: string, value: unknown, label: string, selfId?: string) {
+    if (value === undefined) return undefined;
+    if (value === null || value === '') return null;
+    const id = String(value);
+    if (!UUID.test(id)) throw new BadRequestException(`${label} no válida.`);
+    if (id === selfId) throw new BadRequestException(`No puede ser su propia ${label.toLowerCase()}.`);
+    const row = (await this.db.query(`SELECT id FROM ${table} WHERE id = $1 AND company_id = $2`, [id, companyId])).rows[0];
+    if (!row) throw new BadRequestException(`${label} no encontrada.`);
+    if (selfId && (table === 'product_categories' || table === 'product_families')) {
+      // Evita ciclos: el nuevo padre no puede colgar de este registro.
+      const cycle = (await this.db.query(
+        `WITH RECURSIVE up AS (SELECT id, parent_id FROM ${table} WHERE id = $1 UNION ALL SELECT t.id, t.parent_id FROM ${table} t JOIN up ON t.id = up.parent_id)
+         SELECT 1 FROM up WHERE id = $2 LIMIT 1`,
+        [id, selfId],
+      )).rowCount;
+      if (cycle) throw new BadRequestException('Ese padre está dentro de esta misma rama.');
+    }
+    return id;
+  }
+
+  private async catalogRefs(companyId: string, type: string, body: any, out: Record<string, unknown>, selfId?: string) {
+    if (type === 'categories' || type === 'families') {
+      const parent = await this.catalogRef(companyId, CATALOGS[type].table, body?.parent_id, type === 'categories' ? 'Categoría padre' : 'Familia padre', selfId);
+      if (parent !== undefined) out.parent_id = parent;
+    }
+    if (type === 'models') {
+      const brand = await this.catalogRef(companyId, 'product_brands', body?.brand_id, 'Marca');
+      if (brand !== undefined) out.brand_id = brand;
+    }
   }
 
   private catalogData(type: string, body: any, partial: boolean) {
@@ -393,8 +445,10 @@ export class ProductHubService {
       }
     } else if (type === 'brands') {
       text('origin_country', 80); text('website', 200);
-    } else {
+    } else if (type === 'manufacturers') {
       text('country', 80); text('website', 200);
+    } else {
+      text('description', 500);
     }
     return out;
   }
@@ -402,6 +456,7 @@ export class ProductHubService {
   async createCatalog(companyId: string, type: string, body: any) {
     const c = this.catalog(type);
     const data = this.catalogData(type, body, false);
+    await this.catalogRefs(companyId, type, body, data);
     const keys = Object.keys(data);
     try {
       return (await this.db.query(
@@ -409,7 +464,7 @@ export class ProductHubService {
         [companyId, ...keys.map((k) => data[k])],
       )).rows[0];
     } catch (error) {
-      if ((error as { code?: string }).code === '23505') throw new ConflictException(`Ya existe una ${c.label} con ese nombre.`);
+      if ((error as { code?: string }).code === '23505') throw new ConflictException(`Ya existe ${c.male ? 'un' : 'una'} ${c.label} con ese nombre.`);
       throw error;
     }
   }
@@ -417,6 +472,7 @@ export class ProductHubService {
   async updateCatalog(companyId: string, type: string, id: string, body: any) {
     const c = this.catalog(type);
     const data = this.catalogData(type, body, true);
+    await this.catalogRefs(companyId, type, body, data, id);
     const keys = Object.keys(data);
     if (!keys.length) throw new BadRequestException('No hay cambios.');
     try {
@@ -429,7 +485,7 @@ export class ProductHubService {
       if (type === 'categories' && data.name) await this.db.query('UPDATE products SET category = $3 WHERE company_id = $1 AND category_id = $2', [companyId, id, data.name]);
       return { id };
     } catch (error) {
-      if ((error as { code?: string }).code === '23505') throw new ConflictException(`Ya existe una ${c.label} con ese nombre.`);
+      if ((error as { code?: string }).code === '23505') throw new ConflictException(`Ya existe ${c.male ? 'un' : 'una'} ${c.label} con ese nombre.`);
       throw error;
     }
   }
@@ -437,12 +493,12 @@ export class ProductHubService {
   async deleteCatalog(companyId: string, type: string, id: string) {
     const c = this.catalog(type);
     const used = (await this.db.query(`SELECT COUNT(*)::int n FROM products WHERE company_id = $1 AND ${c.productColumn} = $2`, [companyId, id])).rows[0].n;
-    if (used) throw new ConflictException(`Esta ${c.label} tiene ${used} productos: muévelos a otra o desactívala.`);
+    if (used) throw new ConflictException(`${c.male ? 'Este' : 'Esta'} ${c.label} tiene ${used} productos: muévelos ${c.male ? 'a otro o desactívalo' : 'a otra o desactívala'}.`);
     try {
       const r = await this.db.query(`DELETE FROM ${c.table} WHERE id = $1 AND company_id = $2`, [id, companyId]);
       if (!r.rowCount) throw new NotFoundException('Registro no encontrado.');
     } catch (error) {
-      if ((error as { code?: string }).code === '23503') throw new ConflictException(`Esta ${c.label} está en uso (subcategorías, marcas o atributos): desactívala.`);
+      if ((error as { code?: string }).code === '23503') throw new ConflictException(`${c.male ? 'Este' : 'Esta'} ${c.label} está en uso (subcategorías, modelos, marcas o atributos): ${c.male ? 'desactívalo' : 'desactívala'}.`);
       throw error;
     }
     return { success: true };
@@ -457,7 +513,7 @@ export class ProductHubService {
     if (!exists) throw new NotFoundException('Destino no encontrado.');
     const r = await this.db.query(
       `UPDATE products SET ${c.productColumn} = $3${type === 'categories' ? ', category = $4' : type === 'brands' ? ', brand = $4' : ''}, updated_at = now() WHERE company_id = $1 AND ${c.productColumn} = $2`,
-      type === 'manufacturers' ? [companyId, id, target] : [companyId, id, target, exists.name],
+      type === 'categories' || type === 'brands' ? [companyId, id, target, exists.name] : [companyId, id, target],
     );
     return { moved: r.rowCount };
   }
@@ -529,6 +585,9 @@ export class ProductHubController {
 
   @Get('products/:id') @Permissions('products.read')
   sheet(@Req() req: any, @Param('id', ParseUUIDPipe) id: string) { return this.service.sheet(req.user.company_id, id); }
+
+  @Post('supplier-links/:linkId/end') @Permissions('products.write')
+  endSupplier(@Req() req: any, @Param('linkId', ParseUUIDPipe) linkId: string) { return this.service.endSupplierLink(req.user.company_id, req.user.sub, linkId); }
 
   @Get('products/:id/history/:kind') @Permissions('products.read')
   history(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Param('kind') kind: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('type') type?: string) {

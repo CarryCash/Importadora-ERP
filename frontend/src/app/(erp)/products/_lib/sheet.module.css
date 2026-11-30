@@ -865,3 +865,212 @@ button.codeChip:hover {
 .results button:hover {
   background: var(--surface-sunken);
 }
+
+/* ─── Secciones unidas desde «Avanzado» ─── */
+.formGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: var(--space-3);
+  align-items: end;
+}
+
+.actionsRow {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 38px;
+  font-size: var(--text-sm);
+}
+
+.details {
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.details summary {
+  cursor: pointer;
+  font-weight: var(--weight-semibold);
+}
+
+.details ul {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
+  display: grid;
+  gap: 4px;
+}
+
+.simpleList {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.simpleList li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.simpleList li:last-child {
+  border-bottom: 0;
+}
+
+.simpleList .muted {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.docList {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.docList li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+
+.docList li > svg {
+  color: var(--text-muted);
+}
+
+.docList li > span:nth-child(2) {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.docActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.ghostFile,
+.linkButton {
+  padding: 4px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.ghostFile:hover,
+.linkButton:hover {
+  background: var(--surface-sunken);
+}
+
+.linkButton {
+  display: block;
+  padding-left: 0;
+  font-weight: normal;
+  text-decoration: underline;
+}
+
+.docUpload {
+  display: grid;
+  grid-template-columns: minmax(180px, 220px) minmax(0, 1fr) auto;
+  gap: var(--space-3);
+  align-items: end;
+}
+
+@media (max-width: 700px) {
+  .docUpload {
+    grid-template-columns: 1fr;
+  }
+}
+
+.fileButton {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: 38px;
+  padding: 0 14px;
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: var(--primary-foreground, #fff);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  cursor: pointer;
+}
+
+.timeline {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.timeline li {
+  position: relative;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding: 0 0 var(--space-4);
+}
+
+.timeline li::before {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: 0;
+  left: 6px;
+  width: 2px;
+  background: var(--line);
+}
+
+.timeline li:last-child::before {
+  display: none;
+}
+
+.timelineDot {
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+  border: 3px solid var(--surface-raised);
+  border-radius: var(--radius-full);
+  background: var(--primary);
+  box-shadow: 0 0 0 1px var(--line);
+}
+
+.timeline li > div {
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-sm);
+}
+
+.change {
+  color: var(--text-strong);
+  overflow-wrap: anywhere;
+}
+
+.change s {
+  color: var(--text-muted);
+}

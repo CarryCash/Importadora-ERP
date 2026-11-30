@@ -1,10 +1,7 @@
-'use client';
+import { redirect } from 'next/navigation';
 
-import { useParams } from 'next/navigation';
-import ProductEditor from '../../ProductEditor';
-
-/** Editor completo (variantes, unidades, atributos, identificadores, logística…): pestaña Avanzado de la ficha. */
-export default function ProductAdvancedEditorPage() {
-  const params = useParams<{ id: string }>();
-  return <ProductEditor productId={params.id} />;
+/** «Avanzado» se unió a la ficha del producto: los enlaces antiguos llevan a la ficha. */
+export default async function AdvancedRedirect({ params }: { params: Promise<{ id: string }> }) {
+  const { id } = await params;
+  redirect(`/products/${id}`);
 }

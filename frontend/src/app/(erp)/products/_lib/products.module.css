@@ -193,3 +193,23 @@
   align-items: center;
   gap: var(--space-3);
 }
+
+.attrTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.attrTable th,
+.attrTable td {
+  padding: 8px var(--space-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.attrTable th {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-weight: var(--weight-semibold);
+}

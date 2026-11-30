@@ -419,7 +419,7 @@ export const RETIRED_ROUTES: Array<{ path: string; name: string; reason: string 
   { path: '/logistics/returns', name: 'Devoluciones logísticas', reason: 'Las devoluciones de clientes se registran en Ventas.' },
   { path: '/logistics/inventory-traceability', name: 'Inventarios y trazabilidad', reason: 'Duplicaba el módulo Inventario.' },
   { path: '/sales', name: 'Ventas (carrito del back-office)', reason: 'Las ventas se hacen en el punto de venta (/pos) y se controlan en Cajas y turnos.' },
-  { path: '/products/advanced', name: 'Herramientas avanzadas de productos', reason: 'Kits, sustitutos, relacionados y etiquetas están ahora en la ficha del producto → Relacionados.' },
+  { path: '/products/advanced', name: 'Herramientas avanzadas de productos', reason: 'Todo lo de «Avanzado» está ahora en la ficha del producto y en Categorías y marcas.' },
   { path: '/suppliers/evaluation', name: 'Evaluación y riesgos de proveedores', reason: 'Es de compras corporativas; se puede recuperar si hace falta.' },
   { path: '/suppliers/analysis', name: 'Análisis de proveedores', reason: 'Es de compras corporativas; se puede recuperar si hace falta.' },
 ];

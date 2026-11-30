@@ -198,6 +198,27 @@ export class ProductAdminService {
       out[key] = key === 'min_stock' ? Math.round(n) : key === 'ad_valorem_rate' ? n : r2(n);
     }
     if (out.sale_price !== undefined) out.price = out.sale_price;
+    // Datos completos de la ficha (antes solo en «Avanzado»).
+    for (const [key, max] of [['commercial_name', 160], ['short_description', 500], ['description', 4000], ['reference', 120]] as const) {
+      const v = str(key, max);
+      if (v !== undefined) out[key] = v;
+    }
+    if (body?.product_type !== undefined) {
+      if (!['physical', 'service', 'combo', 'sample'].includes(body.product_type)) throw new BadRequestException('Tipo de artículo no válido.');
+      out.product_type = body.product_type;
+    }
+    for (const [key, table, label] of [['brand_id', 'product_brands', 'La marca'], ['manufacturer_id', 'product_manufacturers', 'El fabricante'], ['model_id', 'product_models', 'El modelo'], ['family_id', 'product_families', 'La familia']] as const) {
+      if (body?.[key] === undefined) continue;
+      const id = body[key] || null;
+      if (id) {
+        if (!UUID.test(id)) throw new BadRequestException(`${label} no es válido.`);
+        const row = (await this.db.query(`SELECT name${key === 'model_id' ? ', brand_id' : ''} FROM ${table} WHERE id = $1 AND company_id = $2`, [id, companyId])).rows[0];
+        if (!row) throw new BadRequestException(`${label} no pertenece a esta empresa.`);
+        if (key === 'brand_id') out.brand = row.name;
+        if (key === 'model_id' && row.brand_id && body.brand_id && row.brand_id !== body.brand_id) throw new BadRequestException('El modelo no pertenece a la marca elegida.');
+      } else if (key === 'brand_id') out.brand = null;
+      out[key] = id;
+    }
     if (body?.is_active !== undefined) {
       if (typeof body.is_active !== 'boolean') throw new BadRequestException('Indica si el producto está activo.');
       out.is_active = body.is_active;

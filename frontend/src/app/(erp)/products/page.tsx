@@ -10,7 +10,7 @@ import { useApiQuery } from '@/lib/api/query';
 import { formatMoney, formatNumber } from '@/lib/format';
 import { ProductPhoto } from '@/components/ProductPhoto';
 import type { Category, IvaTariff, ProductList, ProductRow } from './_lib/products';
-import { QuickProductDialog } from './_lib/QuickProductDialog';
+import { ProductFormDialog } from './_lib/ProductFormDialog';
 import { BulkIvaDialog, BulkPriceDialog } from './_lib/BulkDialogs';
 import styles from './_lib/products.module.css';
 
@@ -282,7 +282,7 @@ export default function ProductsPage() {
       />
 
       {editing && tariffs.data && (
-        <QuickProductDialog
+        <ProductFormDialog
           product={editing === 'new' ? null : editing}
           tariffs={tariffs.data}
           categories={categories.data ?? []}

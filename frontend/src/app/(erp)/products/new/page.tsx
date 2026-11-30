@@ -1,7 +1,6 @@
-'use client';
+import { redirect } from 'next/navigation';
 
-import ProductEditor from '../ProductEditor';
-
-export default function NewProductPage() {
-  return <ProductEditor />;
+/** El alta de productos se hace con «Nuevo producto» en la lista (el editor «Avanzado» se unió a la ficha). */
+export default function NewProductRedirect() {
+  redirect('/products');
 }

@@ -2,9 +2,8 @@
 
 import { useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import {
-  ArrowLeft, Barcode, Boxes, CheckCircle2, Circle, Copy, DollarSign, ImagePlus, Landmark, Package, Pencil, Settings2, Ship, Star, Trash2, TrendingUp, X,
+  ArrowLeft, Barcode, Boxes, CheckCircle2, Circle, Copy, DollarSign, ImagePlus, Landmark, Package, Pencil, Ship, Star, Trash2, TrendingUp, X,
 } from 'lucide-react';
 import { Badge, Button, Field, Input, Pagination, Select, Skeleton, Tabs, paginate, useFeedback, type Tone } from '@/components/ui';
 import { ProductPhoto, forgetPhoto } from '@/components/ProductPhoto';
@@ -12,8 +11,9 @@ import { useAuth } from '@/components/AuthProvider';
 import { api, apiRequest, ApiError, toQuery } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatDateTime, formatMoney, formatNumber } from '@/lib/format';
-import { QuickProductDialog } from './QuickProductDialog';
-import type { Category, IvaTariff, ProductList, ProductRow } from './products';
+import { ProductFormDialog } from './ProductFormDialog';
+import { Classifications, Documents, HistoryTab, StatusActions, SupplierManager, UnitsLogistics, Variants } from './SheetExtras';
+import type { IvaTariff, ProductList, ProductRow } from './products';
 import styles from './sheet.module.css';
 
 /* Ficha del producto conectada al ERP: GET /api/product-hub/products/:id (+ historiales paginados) */
@@ -25,6 +25,7 @@ interface Sheet {
     iva_code: string | null; iva_rate: number; iva_name: string | null; iva_active: boolean; tariff_code: string | null; ad_valorem_rate: number;
     base_price: number; pvp: number; cost_price: number | null; last_cost: number | null; margin_percent: number | null; min_stock: number | null;
     available: number; stock_value: number; is_active: boolean; archived_at: string | null; primary_photo_id: string | null; created_at: string; updated_at: string;
+    model_name: string | null; family_name: string | null; product_type: string | null; reference: string | null; short_description: string | null; parent_product_id: string | null;
   };
   photos: Array<{ id: string; is_primary: boolean; original_filename: string; file_size: number; created_at: string }>;
   stock: Array<{ id: string; warehouse: string; code: string; branch: string | null; available: number; blocked: number; value: number }>;
@@ -44,9 +45,10 @@ interface SaleRow { id: string; sale_number: string; sale_date: string; status: 
 interface PriceChange { id: string; at: string; list_name: string | null; previous_values: Record<string, unknown> | null; new_values: Record<string, unknown> | null; actor: string | null }
 interface Paged<T> { items: T[]; total: number; page: number; pageSize: number }
 
-type TabId = 'summary' | 'photos' | 'prices' | 'inventory' | 'imports' | 'suppliers' | 'sales' | 'related';
+type TabId = 'summary' | 'photos' | 'prices' | 'inventory' | 'logistics' | 'imports' | 'suppliers' | 'sales' | 'variants' | 'related' | 'history';
 
 const MOVEMENT: Record<string, string> = { sale: 'Venta', purchase: 'Ingreso', return: 'Devolución', adjustment: 'Ajuste', transfer_in: 'Transferencia (entra)', transfer_out: 'Transferencia (sale)' };
+const PRODUCT_TYPE: Record<string, string> = { physical: 'Producto físico', service: 'Servicio', combo: 'Combo / kit', sample: 'Muestra' };
 const RELATION: Record<string, string> = { kit_component: 'Componente del kit', substitute: 'Sustituto', related: 'Relacionado' };
 const MONTHS = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
 const SMALL_PAGE = 8;
@@ -69,12 +71,13 @@ function marginState(margin: number | null, target: number | null): { tone: Tone
 }
 
 export function ProductSheet({ productId }: { productId: string }) {
-  const router = useRouter();
   const { user } = useAuth();
   const canWrite = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r))) || Boolean(user?.permissions?.includes('products.write'));
+  const hasRole = (roles: string[]) => user?.role === 'admin' || Boolean(user?.roles?.some((r) => roles.includes(r)));
+  const canApproveUnits = hasRole(['admin', 'erp_admin', 'inventory_manager']);
+  const canReviewCustoms = hasRole(['admin', 'erp_admin', 'imports_manager', 'jefe_importaciones']) || Boolean(user?.permissions?.includes('imports.write'));
   const sheet = useApiQuery<Sheet>(`/api/product-hub/products/${productId}`, { staleTime: 0 });
   const tariffs = useApiQuery<IvaTariff[]>('/api/product-admin/iva-tariffs');
-  const categories = useApiQuery<Category[]>('/api/product-catalog/categories');
   const [tab, setTab] = useState<TabId>('summary');
   const [editing, setEditing] = useState(false);
   const s = sheet.data;
@@ -141,8 +144,8 @@ export function ProductSheet({ productId }: { productId: string }) {
           <strong className={styles.priceValue}>{formatMoney(p.pvp)}</strong>
           <span className={styles.priceDetail}>{formatMoney(p.base_price)} + IVA {formatNumber(p.iva_rate)} %</span>
           <div className={styles.heroActions}>
-            {canWrite && <Button icon={<Pencil size={16} />} onClick={edit}>Editar</Button>}
-            <Button variant="secondary" icon={<Settings2 size={16} />} onClick={() => router.push(`/products/${p.id}/avanzado`)}>Avanzado</Button>
+            {canWrite && !p.archived_at && <Button icon={<Pencil size={16} />} onClick={edit}>Editar</Button>}
+            {canWrite && <StatusActions productId={p.id} isActive={p.is_active} archived={Boolean(p.archived_at)} onChanged={() => void sheet.refresh()} />}
           </div>
         </aside>
       </header>
@@ -161,32 +164,43 @@ export function ProductSheet({ productId }: { productId: string }) {
         label="Secciones del producto"
         items={[
           { id: 'summary', label: 'Resumen' },
-          { id: 'photos', label: `Fotos (${s.photos.length})` },
+          { id: 'photos', label: `Fotos y documentos (${s.photos.length})` },
           { id: 'prices', label: 'Precios' },
           { id: 'inventory', label: 'Inventario' },
+          { id: 'logistics', label: 'Unidades y logística' },
           { id: 'imports', label: 'Importaciones' },
           { id: 'suppliers', label: `Proveedores (${s.suppliers.length})` },
           { id: 'sales', label: 'Ventas' },
+          { id: 'variants', label: 'Variantes' },
           { id: 'related', label: `Relacionados (${s.relations.length})` },
+          { id: 'history', label: 'Historial' },
         ]}
       >
         <div className={styles.tabBody}>
           {tab === 'summary' && <Summary s={s} canWrite={canWrite} onEdit={edit} goTo={setTab} />}
-          {tab === 'photos' && <Photos s={s} canWrite={canWrite} onChanged={() => void sheet.refresh()} />}
+          {tab === 'photos' && (
+            <div className={styles.stack}>
+              <Photos s={s} canWrite={canWrite} onChanged={() => void sheet.refresh()} />
+              <Documents productId={p.id} canWrite={canWrite && !p.archived_at} />
+            </div>
+          )}
           {tab === 'prices' && <Prices s={s} />}
           {tab === 'inventory' && <Inventory s={s} />}
-          {tab === 'imports' && <Imports s={s} />}
-          {tab === 'suppliers' && <Suppliers s={s} />}
+          {tab === 'logistics' && <UnitsLogistics productId={p.id} canWrite={canWrite && !p.archived_at} canApprove={canApproveUnits} />}
+          {tab === 'imports' && <Imports s={s} canWrite={canWrite && !p.archived_at} canReview={canReviewCustoms} onChanged={() => void sheet.refresh()} />}
+          {tab === 'suppliers' && <SupplierManager productId={p.id} links={s.suppliers} canWrite={canWrite && !p.archived_at} onChanged={() => void sheet.refresh()} />}
           {tab === 'sales' && <Sales s={s} />}
+          {tab === 'variants' && <Variants productId={p.id} canWrite={canWrite && !p.archived_at} isVariant={Boolean(p.parent_product_id)} />}
           {tab === 'related' && <Related s={s} canWrite={canWrite} onChanged={() => void sheet.refresh()} />}
+          {tab === 'history' && <HistoryTab productId={p.id} />}
         </div>
       </Tabs>
 
       {editing && tariffs.data && (
-        <QuickProductDialog
+        <ProductFormDialog
           product={row}
           tariffs={tariffs.data}
-          categories={categories.data ?? []}
+          photoId={p.primary_photo_id}
           onClose={() => setEditing(false)}
           onSaved={() => {
             setEditing(false);
@@ -319,9 +333,12 @@ function Summary({ s, canWrite, onEdit, goTo }: { s: Sheet; canWrite: boolean; o
             ['Nombre comercial', p.commercial_name],
             ['Código (SKU)', p.sku],
             ['Código de barras', p.barcode],
+            ['Tipo de artículo', PRODUCT_TYPE[p.product_type ?? 'physical'] ?? p.product_type],
             ['Categoría', p.category_name],
-            ['Marca', p.brand_name],
+            ['Familia', p.family_name],
+            ['Marca y modelo', [p.brand_name, p.model_name].filter(Boolean).join(' · ') || null],
             ['Fabricante', p.manufacturer_name],
+            ['Referencia', p.reference],
           ]} />
         </Section>
         <Section title="Impuestos SRI y aduana" icon={<Landmark size={16} />}>
@@ -331,9 +348,10 @@ function Summary({ s, canWrite, onEdit, goTo }: { s: Sheet; canWrite: boolean; o
             ['Ad valorem habitual', `${formatNumber(p.ad_valorem_rate)} %`],
           ]} />
         </Section>
-        {p.description && (
+        {(p.description || p.short_description) && (
           <Section title="Descripción">
-            <p className={styles.description}>{p.description}</p>
+            {p.short_description && <p className={styles.description}><strong>{p.short_description}</strong></p>}
+            {p.description && <p className={styles.description}>{p.description}</p>}
           </Section>
         )}
         <p className={styles.footnote}>Creado el {formatDate(p.created_at)} · última modificación {formatDateTime(p.updated_at)}</p>
@@ -679,7 +697,7 @@ function Inventory({ s }: { s: Sheet }) {
 
 // ─── Importaciones ──────────────────────────────────────────────────────────
 
-function Imports({ s }: { s: Sheet }) {
+function Imports({ s, canWrite, canReview, onChanged }: { s: Sheet; canWrite: boolean; canReview: boolean; onChanged: () => void }) {
   const p = s.product;
   const imports = useHistory<ImportRow>(p.id, 'imports', {}, 'importaciones');
   return (
@@ -708,32 +726,7 @@ function Imports({ s }: { s: Sheet }) {
           </Table>
         </Paged>
       </Section>
-    </div>
-  );
-}
-
-// ─── Proveedores ────────────────────────────────────────────────────────────
-
-function Suppliers({ s }: { s: Sheet }) {
-  const list = useLocalPage(s.suppliers);
-  return (
-    <div className={styles.stack}>
-      <Intro action={<Link href={`/products/${s.product.id}/avanzado`} className={styles.headLink}>Agregar o editar en Avanzado</Link>}>
-        A quién se le compra este producto, a qué costo cotizado y en cuánto tiempo llega.
-      </Intro>
-      <Table head={['Proveedor', 'Código del proveedor', '$Costo cotizado', 'Mín. pedido', 'Entrega', 'Origen']} empty={!s.suppliers.length && 'Sin proveedores asociados.'}>
-        {list.rows.map((x) => (
-          <tr key={x.id}>
-            <td><strong>{x.supplier}</strong> {x.is_preferred && <Badge tone="success">Preferido</Badge>}<span className={styles.muted}>{x.supplier_type === 'international' ? 'Del exterior' : 'Nacional'}</span></td>
-            <td className={styles.mono}>{x.supplier_product_code ?? '—'}</td>
-            <td className={styles.num}>{x.quoted_unit_cost !== null ? `${formatNumber(x.quoted_unit_cost)} ${x.currency ?? ''}` : '—'}</td>
-            <td>{x.minimum_order_quantity ?? '—'}</td>
-            <td>{x.lead_time_days ? `${x.lead_time_days} días` : '—'}</td>
-            <td>{x.origin_country ?? '—'}</td>
-          </tr>
-        ))}
-      </Table>
-      {list.pager}
+      <Classifications productId={p.id} canWrite={canWrite} canReview={canReview} onChanged={onChanged} />
     </div>
   );
 }
