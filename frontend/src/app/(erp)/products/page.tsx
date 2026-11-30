@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, FileText, Pencil, Percent, Plus, Receipt, Tags } from 'lucide-react';
-import { Badge, Button, DataTable, Field, Input, PageHeader, Select, type Column } from '@/components/ui';
+import { Badge, Button, DataTable, Field, Input, PageHeader, Pagination, Select, type Column } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
 import { toQuery } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
@@ -20,7 +20,6 @@ import styles from './_lib/products.module.css';
  * La ficha completa de cada producto sigue en /products/[id].
  */
 
-const PAGE_SIZE = 25;
 
 const ALERTS: Array<{ key: keyof ProductList['alerts'] | 'negative_margin'; label: string }> = [
   { key: 'iva_invalid', label: 'IVA no vigente' },
@@ -44,20 +43,20 @@ export default function ProductsPage() {
   const [status, setStatus] = useState('active');
   const [alert, setAlert] = useState('');
   const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<ProductRow | 'new' | null>(null);
   const [bulk, setBulk] = useState<'price' | 'iva' | 'fix-iva' | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const list = useApiQuery<ProductList>(
-    `/api/product-admin/products${toQuery({ search: query, category_id: category, iva_code: iva, stock, status, alert, page, pageSize: PAGE_SIZE })}`,
+    `/api/product-admin/products${toQuery({ search: query, category_id: category, iva_code: iva, stock, status, alert, page, pageSize })}`,
     { staleTime: 0 },
   );
   const tariffs = useApiQuery<IvaTariff[]>('/api/product-admin/iva-tariffs');
   const categories = useApiQuery<Category[]>('/api/product-catalog/categories');
   const rows = list.data?.items ?? [];
   const total = list.data?.total ?? 0;
-  const pages = Math.max(1, Math.ceil(total / PAGE_SIZE));
   const alerts = list.data?.alerts;
 
   const resetPage = () => {
@@ -269,13 +268,18 @@ export default function ProductsPage() {
         onRowClick={(p) => router.push(`/products/${p.id}`)}
       />
 
-      {total > PAGE_SIZE && (
-        <div className={styles.pager}>
-          <Button variant="secondary" size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Anterior</Button>
-          <span>Página {page} de {pages} · {formatNumber(total)} productos</span>
-          <Button variant="secondary" size="sm" disabled={page >= pages} onClick={() => setPage((p) => p + 1)}>Siguiente</Button>
-        </div>
-      )}
+      <Pagination
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        noun="productos"
+        sizes={[25, 50, 100]}
+        onPage={(p) => {
+          setPage(p);
+          setSelected(new Set());
+        }}
+        onPageSize={setPageSize}
+      />
 
       {editing && tariffs.data && (
         <QuickProductDialog

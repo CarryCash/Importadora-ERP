@@ -6,3 +6,4 @@ export { FeedbackProvider, useFeedback } from './FeedbackProvider';
 export { Badge, PageHeader, KpiCard, EmptyState, Skeleton, type Tone } from './Display';
 export { Tabs, type TabItem } from './Tabs';
 export { DataTable, type Column } from './DataTable';
+export { Pagination, paginate } from './Pagination';

@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Req, Res, UploadedFile, UseInterceptors,
+  BadRequestException, Body, ConflictException, Controller, Delete, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UploadedFile, UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { createHash, randomUUID } from 'crypto';
@@ -168,6 +168,64 @@ export class ProductHubService {
       relations: relations.rows.map((r) => ({ ...r, quantity: Number(r.quantity) })),
       tags: tags.rows,
     };
+  }
+
+  // ─── Historiales paginados de la ficha ───────────────────────────────────
+  /** Kardex, ventas, importaciones e historial de precios crecen sin límite: se paginan en el servidor. */
+  async history(companyId: string, id: string, kind: string, pageInput: unknown, sizeInput: unknown, movementType?: string) {
+    await this.assertProduct(companyId, id);
+    const pageSize = Math.min(100, Math.max(5, Number(sizeInput) || 10));
+    const page = Math.max(1, Math.floor(Number(pageInput) || 1));
+    const params: unknown[] = [id, companyId, pageSize, (page - 1) * pageSize];
+    let sql: string;
+    let map: (r: any) => any = (r) => r;
+    switch (kind) {
+      case 'kardex': {
+        let filter = '';
+        if (movementType && /^[a-z_]{3,30}$/.test(movementType)) {
+          params.push(movementType);
+          filter = `AND sm.movement_type = $${params.length}`;
+        }
+        sql = `SELECT sm.id, (sm.created_at AT TIME ZONE 'UTC') at, sm.movement_type, sm.quantity_change, sm.notes, w.name warehouse, b.batch_number, u.full_name actor,
+                      COUNT(*) OVER() total_count
+               FROM stock_movements sm JOIN product_batches b ON b.id = sm.batch_id
+               LEFT JOIN inventory i ON i.id = sm.inventory_id LEFT JOIN warehouses w ON w.id = i.warehouse_id LEFT JOIN users u ON u.id = sm.created_by
+               WHERE b.product_id = $1 AND (w.company_id = $2 OR w.company_id IS NULL) ${filter}
+               ORDER BY sm.created_at DESC LIMIT $3 OFFSET $4`;
+        map = (r) => ({ ...r, quantity_change: Number(r.quantity_change) });
+        break;
+      }
+      case 'sales':
+        sql = `SELECT s.id, s.sale_number, s.sale_date, s.status, COALESCE(c.name, 'Consumidor final') customer, SUM(si.quantity)::numeric quantity,
+                      MAX(si.unit_price)::numeric unit_price, SUM(si.total_amount)::numeric total, COUNT(*) OVER() total_count
+               FROM sales s JOIN sales_items si ON si.sale_id = s.id JOIN product_batches b ON b.id = si.batch_id LEFT JOIN customers c ON c.id = s.customer_id
+               WHERE b.product_id = $1 AND s.company_id = $2
+               GROUP BY s.id, c.name ORDER BY s.sale_date DESC, s.created_at DESC LIMIT $3 OFFSET $4`;
+        map = (r) => ({ ...r, quantity: Number(r.quantity), unit_price: Number(r.unit_price), total: Number(r.total) });
+        break;
+      case 'imports':
+        sql = `SELECT ii.id, i.id import_id, i.import_date, i.bl_number, i.status, i.liquidation_method, s.name supplier, ii.expected_quantity, ii.received_quantity,
+                      ii.fob_unit_price, ii.ad_valorem_rate, ii.unit_cost, ii.landed_total, ii.iva_amount, COUNT(*) OVER() total_count
+               FROM import_items ii JOIN imports i ON i.id = ii.import_id JOIN suppliers s ON s.id = i.supplier_id
+               WHERE ii.product_id = $1 AND i.company_id = $2 ORDER BY i.import_date DESC NULLS LAST, ii.created_at DESC LIMIT $3 OFFSET $4`;
+        map = (r) => ({ ...r, expected_quantity: Number(r.expected_quantity), received_quantity: Number(r.received_quantity), fob_unit_price: n(r.fob_unit_price), ad_valorem_rate: n(r.ad_valorem_rate), unit_cost: n(r.unit_cost), landed_total: n(r.landed_total), iva_amount: n(r.iva_amount) });
+        break;
+      case 'prices':
+        sql = `SELECT h.id, (h.changed_at AT TIME ZONE 'UTC') at, l.name list_name, h.previous_values, h.new_values, u.full_name actor, COUNT(*) OVER() total_count
+               FROM product_price_history h LEFT JOIN product_price_lists l ON l.id = h.price_list_id LEFT JOIN users u ON u.id = h.changed_by
+               WHERE h.product_id = $1 AND h.company_id = $2 ORDER BY h.changed_at DESC LIMIT $3 OFFSET $4`;
+        break;
+      default:
+        throw new BadRequestException('Historial no válido.');
+    }
+    const rows = (await this.db.query(sql, params)).rows;
+    let total = rows.length ? Number(rows[0].total_count) : 0;
+    if (!rows.length && page > 1) {
+      // Página fuera de rango: se informa el total para que la pantalla vuelva atrás.
+      const again = (await this.db.query(sql, [...params.slice(0, 3), 0, ...params.slice(4)])).rows;
+      total = again.length ? Number(again[0].total_count) : 0;
+    }
+    return { items: rows.map(({ total_count, ...r }) => map(r)), total, page, pageSize };
   }
 
   // ─── Fotos (en la base de datos) ─────────────────────────────────────────
@@ -471,6 +529,11 @@ export class ProductHubController {
 
   @Get('products/:id') @Permissions('products.read')
   sheet(@Req() req: any, @Param('id', ParseUUIDPipe) id: string) { return this.service.sheet(req.user.company_id, id); }
+
+  @Get('products/:id/history/:kind') @Permissions('products.read')
+  history(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Param('kind') kind: string, @Query('page') page?: string, @Query('pageSize') pageSize?: string, @Query('type') type?: string) {
+    return this.service.history(req.user.company_id, id, kind, page, pageSize, type);
+  }
 
   @Post('products/:id/photos') @Permissions('products.write') @UseInterceptors(photoInterceptor)
   upload(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @UploadedFile() file: any, @Body('primary') primary?: string) {
