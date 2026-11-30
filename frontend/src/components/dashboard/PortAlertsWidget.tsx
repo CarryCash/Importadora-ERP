@@ -36,7 +36,7 @@ export default function PortAlertsWidget() {
           </h3>
           <p className="card-desc">Contenedores en riesgo de sobrestadía o en aforo físico</p>
         </div>
-        <button className="btn-view-all" onClick={() => router.push('/logistics')}>
+        <button className="btn-view-all" onClick={() => router.push('/logistics/imports')}>
           Ver Logística <ChevronRight size={16} />
         </button>
       </div>

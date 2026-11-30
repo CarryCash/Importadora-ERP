@@ -617,7 +617,7 @@
 .discountChip:focus-visible {
   outline: none;
   border-color: var(--accent, currentColor);
-  color: var(--text);
+  color: var(--text-strong);
 }
 
 .discountChipActive {

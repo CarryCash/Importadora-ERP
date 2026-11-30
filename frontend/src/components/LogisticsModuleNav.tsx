@@ -1,6 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
+import { retiredRoute } from '@/modules/registry';
 import {
   BadgeDollarSign,
   CalendarDays,
@@ -43,29 +44,30 @@ export default function LogisticsModuleNav({
   onSectionChange?: (section: LogisticsSection) => void;
 }) {
   const router = useRouter();
+  const routes: Record<LogisticsSection, string> = {
+    receiving: '/receiving',
+    storage: '/storage',
+    exports: '/logistics/exports',
+    quality: '/logistics/quality',
+    costs: '/logistics/costs',
+    control: '/logistics/control',
+    docks: '/logistics/docks',
+    operations: '/logistics',
+    configuration: '/logistics/configuration',
+  };
   const select = (section: LogisticsSection) => {
-    if (section === 'operations' || section === 'configuration') {
-      if (onSectionChange) onSectionChange(section);
-      else router.push(`/logistics${section === 'configuration' ? '?view=configuration' : ''}`);
+    if (onSectionChange && (section === 'operations' || section === 'configuration')) {
+      onSectionChange(section);
       return;
     }
-    const routes: Record<LogisticsSection, string> = {
-      receiving: '/receiving',
-      storage: '/storage',
-      exports: '/logistics/exports',
-      quality: '/logistics/quality',
-      costs: '/logistics/costs',
-      control: '/logistics/control',
-      docks: '/logistics/docks',
-      operations: '/logistics',
-      configuration: '/logistics?view=configuration',
-    };
     router.push(routes[section]);
   };
+  // Solo las secciones que siguen en el ERP (las retiradas están en modules/registry.ts).
+  const visible = sections.filter(({ id }) => id === active || !retiredRoute(routes[id]));
 
   return (
-    <nav className="logistics-module-nav" aria-label="Secciones del módulo de logística">
-      {sections.map(({ id, label, icon: Icon }) => (
+    <nav className="logistics-module-nav" aria-label="Secciones de bodega">
+      {visible.map(({ id, label, icon: Icon }) => (
         <button
           key={id}
           type="button"

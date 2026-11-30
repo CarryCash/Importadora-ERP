@@ -6,66 +6,67 @@ import { useRouter } from 'next/navigation';
 import { Search, X, ArrowRight, Command } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
+import { retiredRoute } from '@/modules/registry';
 
 type SearchResult = { label: string; detail: string; href: string; kind: string };
 
 const shortcuts = [
-  { label: 'Panel de control', href: '/dashboard', words: 'dashboard inicio resumen' },
+  { label: 'Inicio', href: '/dashboard', words: 'dashboard inicio resumen' },
   { label: 'Ventas y POS', href: '/sales', words: 'ventas pos caja facturas' },
   { label: 'Productos', href: '/products', words: 'productos catálogo sku' },
   { label: 'Inventario', href: '/inventory', words: 'inventario stock bodega lotes' },
   { label: 'Importaciones', href: '/imports', words: 'importaciones embarques contenedores' },
   { label: 'Logística', href: '/logistics', words: 'logistica entregas rutas' },
   {
-    label: 'Logística · Configuración',
+    label: 'Bodega · Bodegas y ubicaciones',
     href: '/logistics/configuration',
     words: 'logistica configuracion bodegas muelles',
   },
   {
-    label: 'Logística · Recepción',
+    label: 'Bodega · Recepción',
     href: '/receiving',
     words: 'recepcion compras ingreso bodega inspeccion',
   },
   {
-    label: 'Logística · Almacenamiento',
+    label: 'Bodega · Almacenamiento',
     href: '/storage',
     words: 'ubicaciones putaway picking capacidad cuarentena bodega',
   },
   {
-    label: 'Logística · Preparación y despacho',
+    label: 'Bodega · Despacho',
     href: '/dispatch',
     words: 'despacho preparación picking empaque etiquetas oleadas envíos',
   },
   {
-    label: 'Logística · Transferencias',
+    label: 'Bodega · Transferencias',
     href: '/transfers',
     words:
       'transferencias traslados sucursales bodegas tránsito recepción diferencias daños pérdidas',
   },
   {
-    label: 'Logística · Transporte y distribución',
+    label: 'Bodega · Transporte y distribución',
     href: '/tms',
     words:
       'tms transporte distribución transportistas flota conductores vehículos rutas viajes paradas entregas manifiesto POD gastos siniestros',
   },
   {
-    label: 'Logística · Devoluciones',
+    label: 'Bodega · Devoluciones',
     href: '/logistics/returns',
     words: 'devoluciones logística inversa garantías reclamos inspección reparación retorno',
   },
   {
-    label: 'Logística · Inventarios y trazabilidad',
+    label: 'Bodega · Inventarios y trazabilidad',
     href: '/logistics/inventory-traceability',
     words: 'inventario lotes series trazabilidad existencias conteos FIFO FEFO auditoría',
   },
   {
-    label: 'Logística · Control de calidad',
+    label: 'Bodega · Control de calidad',
     href: '/logistics/quality',
     words:
       'calidad inspección muestreo cuarentena temperatura cadena frío vencimiento peligrosos incidentes',
   },
   {
-    label: 'Logística · Costos y liquidaciones',
+    label: 'Bodega · Costos y liquidaciones',
     href: '/logistics/costs',
     words:
       'costos gastos liquidaciones tarifas presupuesto facturas conciliación finanzas centros sobrecostos',
@@ -73,7 +74,7 @@ const shortcuts = [
   { label: 'Clientes', href: '/customers', words: 'clientes cartera' },
   { label: 'Proveedores', href: '/suppliers', words: 'proveedores fábricas' },
   { label: 'Finanzas', href: '/finance', words: 'finanzas gastos balance' },
-  { label: 'Equipo y usuarios', href: '/users', words: 'usuarios equipo permisos' },
+  { label: 'Usuarios y permisos', href: '/users', words: 'usuarios equipo permisos' },
   { label: 'Mi perfil', href: '/profile', words: 'perfil cuenta contraseña' },
   {
     label: 'Configuración del panel',
@@ -96,6 +97,7 @@ export default function GlobalSearch() {
   const matchingShortcuts = useMemo(() => {
     const normalized = query.trim().toLocaleLowerCase('es');
     const allowed = shortcuts.filter((item) => {
+      if (retiredRoute(item.href)) return false; // pantallas retiradas del menú
       const path = item.href;
       if (path === '/profile') return true;
       if (path === '/settings' || path === '/users') return user?.role === 'admin';

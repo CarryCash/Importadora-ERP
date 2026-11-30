@@ -27,7 +27,7 @@ export default function RoleBasedQuickActions() {
     case 'warehouse':
       actions = [
         { label: 'Hacer Ajuste', icon: <Settings size={24} />, path: '/inventory' },
-        { label: 'Recibir Carga', icon: <Truck size={24} />, path: '/logistics' },
+        { label: 'Recibir Carga', icon: <Truck size={24} />, path: '/receiving' },
       ];
       break;
     case 'sales':
@@ -40,7 +40,7 @@ export default function RoleBasedQuickActions() {
     case 'manager':
       actions = [
         { label: 'Nueva Venta', icon: <ShoppingCart size={24} />, path: '/sales' },
-        { label: 'Recibir Carga', icon: <Truck size={24} />, path: '/logistics' },
+        { label: 'Recibir Carga', icon: <Truck size={24} />, path: '/receiving' },
         { label: 'Gestionar Usuarios', icon: <Users size={24} />, path: '/users' },
         { label: 'Hacer Ajuste', icon: <Settings size={24} />, path: '/inventory' },
       ];

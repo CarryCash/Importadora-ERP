@@ -15,7 +15,6 @@ import {
   ShoppingCart,
   Store,
   Truck,
-  User,
   UserCog,
   Users,
   type LucideIcon,
@@ -137,7 +136,7 @@ export const MODULES: ErpModule[] = [
   // ── Inicio ───────────────────────────────────────────────────────────
   {
     id: 'dashboard',
-    name: 'Dashboard',
+    name: 'Inicio',
     family: 'home',
     icon: LayoutDashboard,
     path: '/dashboard',
@@ -164,6 +163,7 @@ export const MODULES: ErpModule[] = [
     path: '/pos',
     access: { anyPermission: ['pos.access'] },
     status: 'available', // Etapa 2.4: pantalla con sesiones de caja
+    alwaysEnabled: true, // módulo central: no depende de la lista de módulos de la empresa
   },
   {
     id: 'customers',
@@ -198,15 +198,15 @@ export const MODULES: ErpModule[] = [
     family: 'business',
     icon: Factory,
     path: '/suppliers',
+    // Sin "Evaluación y riesgos" ni "Análisis" (retiradas, ver RETIRED_ROUTES). Categorías se usa
+    // en el alta de proveedores y Configuración tiene la política de aprobación: se quedan.
     children: [
-      { label: 'Panel general', path: '/suppliers' },
-      { label: 'Proveedores nacionales', path: '/suppliers/national' },
-      { label: 'Proveedores internacionales', path: '/suppliers/international' },
-      { label: 'Categorías', path: '/suppliers/categories' },
+      { label: 'Resumen', path: '/suppliers' },
+      { label: 'Nacionales', path: '/suppliers/national' },
+      { label: 'Del exterior', path: '/suppliers/international' },
       { label: 'Aprobaciones', path: '/suppliers/approvals' },
-      { label: 'Evaluación y riesgos', path: '/suppliers/evaluation' },
-      { label: 'Documentación', path: '/suppliers/documents' },
-      { label: 'Análisis', path: '/suppliers/analysis' },
+      { label: 'Documentos', path: '/suppliers/documents' },
+      { label: 'Categorías', path: '/suppliers/categories' },
       { label: 'Configuración', path: '/suppliers/settings' },
     ],
     access: { anyPermission: ['suppliers.read'] },
@@ -251,28 +251,22 @@ export const MODULES: ErpModule[] = [
 
   // ── Operaciones ──────────────────────────────────────────────────────
   {
+    // Antes "Logística" con 14 secciones. Una importadora/distribuidora necesita la bodega:
+    // recibir, ubicar, despachar y transferir. Transporte (TMS), muelles, centro de control,
+    // exportaciones, calidad y costos logísticos quedan retirados (RETIRED_ROUTES).
     id: 'logistics',
-    name: 'Logística',
+    name: 'Bodega',
     family: 'operations',
     icon: Truck,
-    path: '/logistics',
+    path: '/receiving',
     children: [
-      { label: 'Operaciones', path: '/logistics' },
-      { label: 'Configuración', path: '/logistics/configuration' },
       { label: 'Recepción', path: '/receiving' },
       { label: 'Almacenamiento', path: '/storage' },
-      { label: 'Preparación y despacho', path: '/dispatch' },
+      { label: 'Despacho', path: '/dispatch' },
       { label: 'Transferencias', path: '/transfers' },
-      { label: 'Transporte y distribución', path: '/tms' },
-      { label: 'Devoluciones', path: '/logistics/returns' },
-      { label: 'Inventarios y trazabilidad', path: '/logistics/inventory-traceability' },
-      { label: 'Exportaciones', path: '/logistics/exports' },
-      { label: 'Control de calidad', path: '/logistics/quality' },
-      { label: 'Costos y liquidaciones', path: '/logistics/costs' },
-      { label: 'Centro de control', path: '/logistics/control' },
-      { label: 'Citas y muelles', path: '/logistics/docks' },
+      { label: 'Bodegas y ubicaciones', path: '/logistics/configuration' },
     ],
-    activePrefixes: ['/receiving', '/storage', '/dispatch', '/transfers', '/tms'],
+    activePrefixes: ['/receiving', '/storage', '/dispatch', '/transfers', '/logistics/configuration'],
     access: { anyPermission: LOGISTICS_PERMISSIONS },
     status: 'available',
   },
@@ -283,8 +277,8 @@ export const MODULES: ErpModule[] = [
     icon: Ship,
     path: '/imports',
     children: [
-      { label: 'Gestión de importaciones', path: '/imports' },
-      { label: 'Expediente y embarques', path: '/logistics/imports' },
+      { label: 'Pedidos y costeo', path: '/imports' },
+      { label: 'Embarques y aduana', path: '/logistics/imports' },
     ],
     activePrefixes: ['/logistics/imports'],
     access: {
@@ -330,21 +324,18 @@ export const MODULES: ErpModule[] = [
 
   // ── Administración ───────────────────────────────────────────────────
   {
+    // Usuarios y Seguridad eran dos entradas sobre lo mismo; ahora es una con dos secciones.
     id: 'users',
-    name: 'Usuarios',
-    family: 'platform',
-    icon: User,
-    path: '/users',
-    access: { anyPermission: ['users.read'] },
-    status: 'available',
-  },
-  {
-    id: 'security',
-    name: 'Seguridad',
+    name: 'Usuarios y permisos',
     family: 'platform',
     icon: ShieldCheck,
-    path: '/security',
-    access: { adminOnly: true },
+    path: '/users',
+    children: [
+      { label: 'Equipo', path: '/users' },
+      { label: 'Accesos y auditoría', path: '/security' },
+    ],
+    activePrefixes: ['/security'],
+    access: { anyPermission: ['users.read'] },
     status: 'available',
     alwaysEnabled: true,
   },
@@ -404,6 +395,30 @@ export function navigationModules(user: AccessUser | null, enabledModules: strin
       canAccessModule(module, user) &&
       isModuleEnabled(module, enabledModules),
   );
+}
+
+/**
+ * Pantallas retiradas del ERP (limpieza del 2026-11-29, aprobada por el propietario).
+ * No aparecen en el menú ni en el buscador y su URL muestra un aviso. El código y los
+ * datos se conservan: para recuperar una pantalla basta quitarla de esta lista.
+ */
+export const RETIRED_ROUTES: Array<{ path: string; name: string; reason: string }> = [
+  { path: '/logistics', name: 'Panel de operaciones logísticas', reason: 'Los contenedores se siguen en Importaciones → Embarques y aduana.' },
+  { path: '/tms', name: 'Transporte y distribución (TMS)', reason: 'Es de un operador logístico; la entrega sale desde Bodega → Despacho.' },
+  { path: '/logistics/control', name: 'Centro de control logístico', reason: 'Duplicaba indicadores del Inicio.' },
+  { path: '/logistics/docks', name: 'Citas y muelles', reason: 'Es de un centro de distribución grande.' },
+  { path: '/logistics/exports', name: 'Exportaciones', reason: 'La empresa importa y vende en Ecuador.' },
+  { path: '/logistics/quality', name: 'Control de calidad', reason: 'La inspección se registra en Bodega → Recepción.' },
+  { path: '/logistics/costs', name: 'Costos y liquidaciones logísticas', reason: 'El costeo de la importación está en Importaciones → Pedidos y costeo.' },
+  { path: '/logistics/returns', name: 'Devoluciones logísticas', reason: 'Las devoluciones de clientes se registran en Ventas.' },
+  { path: '/logistics/inventory-traceability', name: 'Inventarios y trazabilidad', reason: 'Duplicaba el módulo Inventario.' },
+  { path: '/suppliers/evaluation', name: 'Evaluación y riesgos de proveedores', reason: 'Es de compras corporativas; se puede recuperar si hace falta.' },
+  { path: '/suppliers/analysis', name: 'Análisis de proveedores', reason: 'Es de compras corporativas; se puede recuperar si hace falta.' },
+];
+
+/** Pantalla retirada a la que corresponde la URL (coincidencia exacta o subruta), o null. */
+export function retiredRoute(pathname: string) {
+  return RETIRED_ROUTES.find((route) => pathname === route.path || (route.path !== '/logistics' && pathname.startsWith(`${route.path}/`))) ?? null;
 }
 
 /** ¿La URL actual pertenece a este módulo? (para marcarlo activo en el menú) */
