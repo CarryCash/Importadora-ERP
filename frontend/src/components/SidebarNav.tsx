@@ -6,6 +6,7 @@ import { usePathname } from 'next/navigation';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 import GlobalSearch from './GlobalSearch';
+import NotificationBell from './NotificationBell';
 import {
   ChevronDown,
   ChevronLeft,
@@ -201,6 +202,7 @@ export default function SidebarNav() {
         style={{ '--brand-bg': preferences.brandColor } as React.CSSProperties}
       >
         <GlobalSearch />
+        <NotificationBell />
         <button
           type="button"
           className="topbar-theme-button"
