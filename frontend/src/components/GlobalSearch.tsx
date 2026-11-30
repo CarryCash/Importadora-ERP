@@ -12,7 +12,7 @@ type SearchResult = { label: string; detail: string; href: string; kind: string 
 
 const shortcuts = [
   { label: 'Inicio', href: '/dashboard', words: 'dashboard inicio resumen' },
-  { label: 'Ventas y POS', href: '/sales', words: 'ventas pos caja facturas' },
+  { label: 'Cajas y turnos', href: '/cash-registers', words: 'cajas turnos cajeros pos ventas arqueo cierre z' },
   { label: 'Productos', href: '/products', words: 'productos catálogo sku' },
   { label: 'Inventario', href: '/inventory', words: 'inventario stock bodega lotes' },
   { label: 'Importaciones', href: '/imports', words: 'importaciones embarques contenedores' },
@@ -101,6 +101,7 @@ export default function GlobalSearch() {
       const path = item.href;
       if (path === '/profile') return true;
       if (path === '/settings' || path === '/users') return user?.role === 'admin';
+      if (path === '/cash-registers') return user?.role === 'admin' || Boolean(user?.permissions?.includes('pos.reports'));
       const isLogisticsSection =
         path.startsWith('/logistics') ||
         path === '/receiving' ||
@@ -197,7 +198,7 @@ export default function GlobalSearch() {
           kind: 'Venta',
           label: (x: any) => x.sale_number,
           detail: (x: any) => x.customer_name || 'Punto de venta',
-          href: (x: any) => `/sales/${x.id}`,
+          href: () => '/cash-registers',
           match: (x: any) => `${x.sale_number} ${x.customer_name} ${x.status}`,
         },
         {

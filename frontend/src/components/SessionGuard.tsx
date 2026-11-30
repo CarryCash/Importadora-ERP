@@ -5,7 +5,8 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useAuth } from './AuthProvider';
 
 // Rutas que se pueden ver sin sesión. La raíz decide por sí misma a dónde ir.
-const PUBLIC_PATHS = new Set(['/', '/login', '/accept-invitation']);
+// /pos tiene su propio login dentro de la pantalla de caja (aplicación aparte).
+const PUBLIC_PATHS = new Set(['/', '/login', '/accept-invitation', '/pos']);
 // El catálogo de componentes solo existe en desarrollo (en producción da 404).
 if (process.env.NODE_ENV !== 'production') PUBLIC_PATHS.add('/design-system');
 

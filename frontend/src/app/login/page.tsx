@@ -29,7 +29,15 @@ export default function LoginPage() {
       const data = await response.json();
 
       if (response.ok) {
-        login(data.access_token, data.user);
+        // El POS es una aplicación aparte: un cajero (solo permisos de caja) no entra al ERP.
+        const permissions: string[] = data.user?.permissions ?? [];
+        const cashierOnly = permissions.includes('pos.access') && !permissions.includes('dashboard.read');
+        if (cashierOnly) {
+          void fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${data.access_token}` } }).catch(() => undefined);
+          setError('Este usuario es de caja: ingresa por el punto de venta en /pos.');
+        } else {
+          login(data.access_token, data.user);
+        }
       } else {
         setError(data.message || 'Error de autenticación');
       }

@@ -32,14 +32,14 @@ export default function RoleBasedQuickActions() {
       break;
     case 'sales':
       actions = [
-        { label: 'Nueva Venta', icon: <ShoppingCart size={24} />, path: '/sales' },
-        { label: 'Ver Cotizaciones', icon: <FileText size={24} />, path: '/sales' },
+        { label: 'Cajas y turnos', icon: <ShoppingCart size={24} />, path: '/cash-registers' },
+        { label: 'Clientes', icon: <FileText size={24} />, path: '/customers' },
       ];
       break;
     case 'admin':
     case 'manager':
       actions = [
-        { label: 'Nueva Venta', icon: <ShoppingCart size={24} />, path: '/sales' },
+        { label: 'Cajas y turnos', icon: <ShoppingCart size={24} />, path: '/cash-registers' },
         { label: 'Recibir Carga', icon: <Truck size={24} />, path: '/receiving' },
         { label: 'Gestionar Usuarios', icon: <Users size={24} />, path: '/users' },
         { label: 'Hacer Ajuste', icon: <Settings size={24} />, path: '/inventory' },

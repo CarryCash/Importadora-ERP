@@ -28,6 +28,8 @@ export interface Terminal {
   open_session_id: string | null;
   open_session_cashier_id: string | null;
   open_session_cashier_name: string | null;
+  open_session_shift_ends_at?: string | null;
+  assigned_cashiers?: Array<{ user_id: string; full_name: string | null; username: string }>;
 }
 
 export interface SessionReport {
@@ -42,6 +44,8 @@ export interface SessionReport {
     cashier_id: string;
     cashier_name: string | null;
     opened_at: string;
+    shift_ends_at: string | null;
+    shift_expired: boolean;
     opening_float: number;
     closed_at: string | null;
     closed_by_name: string | null;

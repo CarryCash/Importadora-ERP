@@ -25,7 +25,40 @@ export class CustomersService {
     const creditLimit=Number(dto.credit_limit||0),discount=Number(dto.default_discount||0);
     if(!Number.isFinite(creditLimit)||creditLimit<0||!Number.isFinite(discount)||discount<0||discount>100)throw new BadRequestException('Cupo o descuento no válido.');
     if(creditLimit>0||Number(dto.payment_terms)>0)throw new BadRequestException('El crédito inicial es cero; registra el cliente y solicita el cupo desde la gestión de crédito.');
-    return this.repository.create(companyId,userId,dto);
+    const profile = this.taxProfile(dto);
+    const saved = await this.repository.create(companyId,userId,dto);
+    await this.repository.setTaxProfile(companyId, saved.id, profile);
+    return { ...saved, ...Object.fromEntries(Object.entries(profile).filter(([, v]) => v !== undefined)) };
+  }
+
+  /**
+   * Perfil tributario ecuatoriano: régimen (General / RIMPE), contribuyente especial,
+   * agente de retención y obligado a llevar contabilidad. Solo se aplican los campos enviados.
+   */
+  private taxProfile(dto: any) {
+    const bool = (value: unknown, field: string) => {
+      if (value === undefined) return undefined;
+      if (typeof value !== 'boolean') throw new BadRequestException(`Indica sí o no en «${field}».`);
+      return value;
+    };
+    let regime: string | null | undefined;
+    if (dto.sri_regime !== undefined) {
+      regime = dto.sri_regime === null || dto.sri_regime === '' ? null : String(dto.sri_regime).toUpperCase();
+      if (regime && !['GENERAL', 'RIMPE_EMPRENDEDOR', 'RIMPE_NEGOCIO_POPULAR'].includes(regime)) throw new BadRequestException('Régimen tributario no válido.');
+    }
+    const special = bool(dto.special_taxpayer, 'Contribuyente especial');
+    const resolution = dto.special_taxpayer_resolution === undefined ? undefined : String(dto.special_taxpayer_resolution || '').trim().slice(0, 40) || null;
+    if (special === true && !resolution) throw new BadRequestException('Escribe el número de resolución de contribuyente especial.');
+    const priceList = dto.price_list_id === undefined ? undefined : dto.price_list_id || null;
+    if (priceList && !/^[0-9a-f-]{36}$/i.test(priceList)) throw new BadRequestException('La lista de precios no es válida.');
+    return {
+      sri_regime: regime,
+      special_taxpayer: special,
+      special_taxpayer_resolution: special === false ? null : resolution,
+      withholding_agent: bool(dto.withholding_agent, 'Agente de retención'),
+      accounting_required: bool(dto.accounting_required, 'Obligado a llevar contabilidad'),
+      price_list_id: priceList,
+    };
   }
 
   async findAll(companyId:string,filters:any) {
@@ -39,7 +72,11 @@ export class CustomersService {
   async update(companyId:string,userId:string,id: string, dto: any) {
     if(dto.credit_limit!==undefined||dto.payment_terms!==undefined)throw new BadRequestException('Los cambios de cupo y plazo se guardan en la gestión de crédito.');
     const type=String(dto.identification_type||'OTHER').toUpperCase();if(dto.identification_number&&!validEcuadorIdentification(type,String(dto.identification_number).trim()))throw new BadRequestException('La identificación no pasa la validación de formato y dígito verificador.');
-    return this.repository.update(companyId,userId,id, dto);
+    const profile = this.taxProfile(dto);
+    const { sri_regime: _regime, ...rest } = dto;
+    const updated = await this.repository.update(companyId,userId,id, rest);
+    await this.repository.setTaxProfile(companyId, id, profile);
+    return { ...updated, ...Object.fromEntries(Object.entries(profile).filter(([, v]) => v !== undefined)) };
   }
 
   async remove(companyId:string,userId:string,id: string) {

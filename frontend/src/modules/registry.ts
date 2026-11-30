@@ -11,7 +11,6 @@ import {
   Settings,
   ShieldCheck,
   Ship,
-  ShoppingBag,
   ShoppingCart,
   Store,
   Truck,
@@ -146,23 +145,17 @@ export const MODULES: ErpModule[] = [
   },
 
   // ── Gestión empresarial ──────────────────────────────────────────────
+  // El POS es una aplicación aparte (/pos, con su propio login): no aparece en este menú.
+  // Ventas (el carrito de mostrador del back-office) se retiró: todas las ventas pasan por el POS
+  // y el administrador las controla aquí, en Cajas y turnos.
   {
-    id: 'sales',
-    name: 'Ventas',
-    family: 'business',
-    icon: ShoppingBag,
-    path: '/sales',
-    access: { anyPermission: ['sales.read'] },
-    status: 'available',
-  },
-  {
-    id: 'pos',
-    name: 'Punto de venta',
+    id: 'cash_registers',
+    name: 'Cajas y turnos',
     family: 'business',
     icon: Store,
-    path: '/pos',
-    access: { anyPermission: ['pos.access'] },
-    status: 'available', // Etapa 2.4: pantalla con sesiones de caja
+    path: '/cash-registers',
+    access: { anyPermission: ['pos.reports', 'pos.terminals'] },
+    status: 'available',
     alwaysEnabled: true, // módulo central: no depende de la lista de módulos de la empresa
   },
   {
@@ -412,6 +405,7 @@ export const RETIRED_ROUTES: Array<{ path: string; name: string; reason: string 
   { path: '/logistics/costs', name: 'Costos y liquidaciones logísticas', reason: 'El costeo de la importación está en Importaciones → Pedidos y costeo.' },
   { path: '/logistics/returns', name: 'Devoluciones logísticas', reason: 'Las devoluciones de clientes se registran en Ventas.' },
   { path: '/logistics/inventory-traceability', name: 'Inventarios y trazabilidad', reason: 'Duplicaba el módulo Inventario.' },
+  { path: '/sales', name: 'Ventas (carrito del back-office)', reason: 'Las ventas se hacen en el punto de venta (/pos) y se controlan en Cajas y turnos.' },
   { path: '/suppliers/evaluation', name: 'Evaluación y riesgos de proveedores', reason: 'Es de compras corporativas; se puede recuperar si hace falta.' },
   { path: '/suppliers/analysis', name: 'Análisis de proveedores', reason: 'Es de compras corporativas; se puede recuperar si hace falta.' },
 ];

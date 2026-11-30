@@ -725,3 +725,38 @@
   white-space: nowrap;
   text-align: right !important;
 }
+
+/* ─── Turno de caja ───────────────────────────────────────────────────────── */
+.shiftChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: center;
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background: var(--surface-sunken);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  white-space: nowrap;
+}
+
+.shiftChipWarn {
+  background: var(--warning-bg);
+  color: var(--warning-fg);
+}
+
+.shiftChipOver {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.shiftBanner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
+}

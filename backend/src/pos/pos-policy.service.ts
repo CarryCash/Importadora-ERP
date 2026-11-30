@@ -7,6 +7,7 @@ export interface PosSettings {
   final_consumer_max_amount: number;
   final_consumer_source: string;
   cashier_max_discount_percent: number;
+  shift_hours: number;
 }
 
 const AUTH_MINUTES = 5;
@@ -23,13 +24,14 @@ export class PosPolicyService {
   async settings(companyId: string, client: { query: (text: string, params?: any[]) => Promise<any> } = this.db): Promise<PosSettings> {
     const row = (await client.query(
       `INSERT INTO pos_settings(company_id) VALUES ($1) ON CONFLICT (company_id) DO UPDATE SET company_id = EXCLUDED.company_id
-       RETURNING final_consumer_max_amount, final_consumer_source, cashier_max_discount_percent`,
+       RETURNING final_consumer_max_amount, final_consumer_source, cashier_max_discount_percent, shift_hours`,
       [companyId],
     )).rows[0];
     return {
       final_consumer_max_amount: Number(row.final_consumer_max_amount),
       final_consumer_source: row.final_consumer_source,
       cashier_max_discount_percent: Number(row.cashier_max_discount_percent),
+      shift_hours: Number(row.shift_hours),
     };
   }
 
@@ -39,13 +41,15 @@ export class PosPolicyService {
     const discount = body?.cashier_max_discount_percent === undefined ? current.cashier_max_discount_percent : Number(body.cashier_max_discount_percent);
     if (!Number.isFinite(limit) || limit < 0) throw new BadRequestException('El límite de consumidor final no es válido.');
     if (!Number.isFinite(discount) || discount < 0 || discount > 100) throw new BadRequestException('El descuento máximo del cajero debe estar entre 0 y 100 %.');
+    const shiftHours = body?.shift_hours === undefined ? current.shift_hours : Number(body.shift_hours);
+    if (!Number.isFinite(shiftHours) || shiftHours < 1 || shiftHours > 24) throw new BadRequestException('El turno debe durar entre 1 y 24 horas.');
     const source = typeof body?.final_consumer_source === 'string' && body.final_consumer_source.trim() ? body.final_consumer_source.trim().slice(0, 500) : current.final_consumer_source;
     await this.db.query(
       `UPDATE pos_settings SET final_consumer_max_amount = $2, cashier_max_discount_percent = $3, final_consumer_source = $4,
-              updated_at = now(), updated_by = $5 WHERE company_id = $1`,
-      [actor.companyId, limit, discount, source, actor.userId],
+              shift_hours = $6, updated_at = now(), updated_by = $5 WHERE company_id = $1`,
+      [actor.companyId, limit, discount, source, actor.userId, shiftHours],
     );
-    await this.audit(actor, 'pos.settings', { before: current, after: { final_consumer_max_amount: limit, cashier_max_discount_percent: discount } });
+    await this.audit(actor, 'pos.settings', { before: current, after: { final_consumer_max_amount: limit, cashier_max_discount_percent: discount, shift_hours: shiftHours } });
     return this.settings(actor.companyId);
   }
 

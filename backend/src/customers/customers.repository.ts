@@ -59,6 +59,26 @@ export class CustomersRepository {
     return res.rows[0];
   }
 
+  /** Perfil tributario ecuatoriano y lista de precios (solo los campos que llegan). */
+  async setTaxProfile(companyId: string, id: string, data: {
+    sri_regime?: string | null; special_taxpayer?: boolean; special_taxpayer_resolution?: string | null;
+    withholding_agent?: boolean; accounting_required?: boolean; price_list_id?: string | null;
+  }) {
+    const fields: string[] = [];
+    const params: unknown[] = [companyId, id];
+    for (const [key, value] of Object.entries(data)) {
+      if (value === undefined) continue;
+      params.push(value);
+      fields.push(`${key} = $${params.length}`);
+    }
+    if (!fields.length) return;
+    if (data.price_list_id) {
+      const list = await this.db.query('SELECT 1 FROM product_price_lists WHERE id = $1 AND company_id = $2', [data.price_list_id, companyId]);
+      if (!list.rowCount) throw new BadRequestException('La lista de precios no pertenece a esta empresa.');
+    }
+    await this.db.query(`UPDATE customers SET ${fields.join(', ')}, updated_at = CURRENT_TIMESTAMP WHERE company_id = $1 AND id = $2`, params);
+  }
+
   async create(companyId:string,userId:string,customer: any) {
     const { 
       name, email, phone, address, 

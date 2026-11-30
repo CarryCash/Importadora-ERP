@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
 
 /** Usuario autenticado tal como lo deja el AuthGuard en la petición. */
@@ -29,17 +29,129 @@ export class PosRepository {
   }
 
   // ─── Cajas ────────────────────────────────────────────────────────────────
+  /**
+   * Cajas visibles. Un cajero solo ve la caja que tiene asignada; quien supervisa
+   * (pos.supervise) o administra cajas (pos.terminals) ve todas las de su alcance.
+   */
   async listTerminals(actor: PosActor) {
+    const seeAll = (await this.hasPermission(actor, 'pos.supervise')) || (await this.hasPermission(actor, 'pos.terminals'));
     return (await this.db.query(
       `SELECT t.id, t.branch_id, b.name branch_name, t.code, t.name, t.emission_point, t.is_active, t.last_z_number,
-              s.id open_session_id, s.cashier_id open_session_cashier_id, u.full_name open_session_cashier_name, s.opened_at open_session_opened_at
+              s.id open_session_id, s.cashier_id open_session_cashier_id, u.full_name open_session_cashier_name, s.opened_at open_session_opened_at,
+              s.shift_ends_at open_session_shift_ends_at,
+              (SELECT COALESCE(json_agg(json_build_object('user_id', a.user_id, 'full_name', au.full_name, 'username', au.username) ORDER BY au.full_name), '[]'::json)
+               FROM pos_cashier_assignments a JOIN users au ON au.id = a.user_id WHERE a.terminal_id = t.id) assigned_cashiers
        FROM pos_terminals t JOIN branches b ON b.id = t.branch_id
        LEFT JOIN cash_sessions s ON s.terminal_id = t.id AND s.status = 'open'
        LEFT JOIN users u ON u.id = s.cashier_id
        WHERE t.company_id = $1 AND ($2::uuid IS NULL OR t.branch_id = $2)
+         AND ($3 OR EXISTS (SELECT 1 FROM pos_cashier_assignments a WHERE a.company_id = t.company_id AND a.user_id = $4 AND a.terminal_id = t.id))
        ORDER BY b.name, t.code`,
+      [actor.companyId, actor.branchScope, seeAll, actor.userId],
+    )).rows;
+  }
+
+  // ─── Cajeros y asignación de caja ─────────────────────────────────────────
+  /** Usuarios de la empresa que pueden vender en el POS, con su caja asignada y su turno abierto. */
+  async listCashiers(actor: PosActor) {
+    return (await this.db.query(
+      `SELECT u.id user_id, u.username, u.full_name, u.is_active,
+              array_agg(DISTINCT ur.role_key ORDER BY ur.role_key) roles,
+              a.terminal_id, t.code terminal_code, t.name terminal_name, a.assigned_at,
+              s.id open_session_id, s.opened_at open_session_opened_at, s.shift_ends_at open_session_shift_ends_at, st.code open_session_terminal_code
+       FROM users u
+       JOIN company_memberships m ON m.user_id = u.id AND m.company_id = $1 AND m.is_active
+       JOIN company_user_roles ur ON ur.user_id = u.id AND ur.company_id = $1
+       JOIN role_permissions rp ON rp.company_id = ur.company_id AND rp.role = ur.role_key AND rp.permission_key = 'pos.access' AND rp.allowed
+       LEFT JOIN pos_cashier_assignments a ON a.company_id = $1 AND a.user_id = u.id
+       LEFT JOIN pos_terminals t ON t.id = a.terminal_id
+       LEFT JOIN cash_sessions s ON s.company_id = $1 AND s.cashier_id = u.id AND s.status = 'open'
+       LEFT JOIN pos_terminals st ON st.id = s.terminal_id
+       WHERE ($2::uuid IS NULL OR t.branch_id IS NULL OR t.branch_id = $2)
+       GROUP BY u.id, a.terminal_id, t.code, t.name, a.assigned_at, s.id, s.opened_at, s.shift_ends_at, st.code
+       ORDER BY u.full_name NULLS LAST, u.username`,
       [actor.companyId, actor.branchScope],
     )).rows;
+  }
+
+  async setAssignment(actor: PosActor, userId: string, terminalId: string | null) {
+    const client = await this.db.getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const cashier = await client.query(
+        `SELECT 1 FROM company_memberships m
+         JOIN company_user_roles ur ON ur.user_id = m.user_id AND ur.company_id = m.company_id
+         JOIN role_permissions rp ON rp.company_id = ur.company_id AND rp.role = ur.role_key AND rp.permission_key = 'pos.access' AND rp.allowed
+         WHERE m.company_id = $1 AND m.user_id = $2 AND m.is_active LIMIT 1`,
+        [actor.companyId, userId],
+      );
+      if (!cashier.rowCount) throw new NotFoundException('Ese usuario no tiene acceso al POS en esta empresa.');
+      if (terminalId === null) {
+        await client.query('DELETE FROM pos_cashier_assignments WHERE company_id = $1 AND user_id = $2', [actor.companyId, userId]);
+      } else {
+        const terminal = await client.query(
+          `SELECT code, is_active FROM pos_terminals WHERE id = $1 AND company_id = $2 AND ($3::uuid IS NULL OR branch_id = $3)`,
+          [terminalId, actor.companyId, actor.branchScope],
+        );
+        if (!terminal.rowCount) throw new NotFoundException('Caja no encontrada.');
+        if (!terminal.rows[0].is_active) throw new ConflictException('La caja está desactivada.');
+        await client.query(
+          `INSERT INTO pos_cashier_assignments(company_id, user_id, terminal_id, assigned_by) VALUES ($1, $2, $3, $4)
+           ON CONFLICT (company_id, user_id) DO UPDATE SET terminal_id = EXCLUDED.terminal_id, assigned_by = EXCLUDED.assigned_by, assigned_at = now()`,
+          [actor.companyId, userId, terminalId, actor.userId],
+        );
+      }
+      await this.audit(client, actor, 'pos.assign', userId, { terminal_id: terminalId });
+      await client.query('COMMIT');
+      return { user_id: userId, terminal_id: terminalId };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw this.translate(error);
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Fecha de negocio de la empresa (su zona horaria; en Ecuador, America/Guayaquil). */
+  async businessDate(actor: PosActor): Promise<string> {
+    const row = (await this.db.query(
+      `SELECT to_char((now() AT TIME ZONE COALESCE(timezone, 'America/Guayaquil'))::date, 'YYYY-MM-DD') d FROM companies WHERE id = $1`,
+      [actor.companyId],
+    )).rows[0];
+    return row?.d ?? new Date().toISOString().slice(0, 10);
+  }
+
+  /** Ventas del POS en un rango de fechas (vista del administrador), con totales por forma de pago. */
+  async salesReport(actor: PosActor, filters: { from: string; to: string; terminal_id?: string; cashier_id?: string }) {
+    const params = [actor.companyId, actor.branchScope, filters.from, filters.to, filters.terminal_id ?? null, filters.cashier_id ?? null];
+    const where = `s.company_id = $1 AND s.cash_session_id IS NOT NULL AND ($2::uuid IS NULL OR s.branch_id = $2)
+      AND s.sale_date BETWEEN $3::date AND $4::date AND ($5::uuid IS NULL OR s.pos_terminal_id = $5) AND ($6::uuid IS NULL OR s.cashier_id = $6)`;
+    const [rows, byMethod] = await Promise.all([
+      this.db.query(
+        `SELECT s.id, s.sale_number, s.sale_date, (s.created_at AT TIME ZONE 'UTC') created_at, s.status, s.total_amount, s.discount,
+                t.code terminal_code, u.full_name cashier_name, COALESCE(c.name, 'Consumidor final') customer_name, c.identification_number customer_identification,
+                (SELECT string_agg(DISTINCT p.method, ',') FROM sale_payments p WHERE p.sale_id = s.id) methods
+         FROM sales s JOIN pos_terminals t ON t.id = s.pos_terminal_id LEFT JOIN users u ON u.id = s.cashier_id LEFT JOIN customers c ON c.id = s.customer_id
+         WHERE ${where} ORDER BY s.created_at DESC LIMIT 500`,
+        params,
+      ),
+      this.db.query(
+        `SELECT p.method, COUNT(DISTINCT s.id)::int count, COALESCE(SUM(p.amount), 0)::numeric amount
+         FROM sales s JOIN sale_payments p ON p.sale_id = s.id WHERE ${where} AND s.status <> 'cancelled' GROUP BY p.method ORDER BY p.method`,
+        params,
+      ),
+    ]);
+    const sales = rows.rows.map((r) => ({ ...r, total_amount: Number(r.total_amount), discount: Number(r.discount), methods: r.methods ? String(r.methods).split(',') : [] }));
+    const completed = sales.filter((s) => s.status !== 'cancelled');
+    return {
+      sales,
+      totals: {
+        count: completed.length,
+        total: round2(completed.reduce((sum, s) => sum + s.total_amount, 0)),
+        voided_count: sales.length - completed.length,
+        by_method: byMethod.rows.map((m) => ({ method: m.method, count: m.count, amount: Number(m.amount) })),
+      },
+    };
   }
 
   async createTerminal(actor: PosActor, data: { branch_id: string; code: string; name: string; emission_point: string }) {
@@ -101,13 +213,28 @@ export class PosRepository {
       );
       if (!terminal.rowCount) throw new NotFoundException('Caja no encontrada en tu sucursal.');
       if (!terminal.rows[0].is_active) throw new ConflictException('La caja está desactivada.');
+      // Cada cajero abre solo la caja que le asignó el administrador; un supervisor puede abrir cualquiera.
+      if (!(await this.hasPermission(actor, 'pos.supervise'))) {
+        const assignment = await client.query(
+          'SELECT terminal_id FROM pos_cashier_assignments WHERE company_id = $1 AND user_id = $2',
+          [actor.companyId, actor.userId],
+        );
+        if (!assignment.rowCount) throw new ForbiddenException('No tienes una caja asignada. Pide al administrador que te asigne una.');
+        if (assignment.rows[0].terminal_id !== data.terminal_id) throw new ForbiddenException('Esa no es la caja que tienes asignada.');
+      }
+      // Turno: empieza al abrir y dura las horas configuradas para la empresa (8 por defecto).
+      const settings = await client.query(
+        `INSERT INTO pos_settings(company_id) VALUES ($1) ON CONFLICT (company_id) DO UPDATE SET company_id = EXCLUDED.company_id RETURNING shift_hours`,
+        [actor.companyId],
+      );
+      const shiftHours = Number(settings.rows[0].shift_hours);
       const created = await client.query(
-        `INSERT INTO cash_sessions(company_id, branch_id, terminal_id, cashier_id, opening_float, opening_notes)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [actor.companyId, terminal.rows[0].branch_id, data.terminal_id, actor.userId, data.opening_float, data.notes],
+        `INSERT INTO cash_sessions(company_id, branch_id, terminal_id, cashier_id, opening_float, opening_notes, shift_ends_at)
+         VALUES ($1, $2, $3, $4, $5, $6, now() + make_interval(secs => $7 * 3600)) RETURNING id`,
+        [actor.companyId, terminal.rows[0].branch_id, data.terminal_id, actor.userId, data.opening_float, data.notes, shiftHours],
       );
       await this.audit(client, actor, 'pos.open', created.rows[0].id, {
-        terminal: terminal.rows[0].code, opening_float: data.opening_float,
+        terminal: terminal.rows[0].code, opening_float: data.opening_float, shift_hours: shiftHours,
       });
       await client.query('COMMIT');
       return this.report(actor, created.rows[0].id, true);
@@ -183,17 +310,30 @@ export class PosRepository {
     }
   }
 
-  async listSessions(actor: PosActor, filters: { status?: string; terminal_id?: string }) {
+  async listSessions(actor: PosActor, filters: { status?: string; terminal_id?: string; from?: string; to?: string }) {
     return (await this.db.query(
       `SELECT s.id, s.status, s.opened_at, s.closed_at, s.opening_float, s.expected_cash, s.counted_cash, s.difference,
-              s.z_number, s.forced_close, t.code terminal_code, t.name terminal_name, u.full_name cashier_name, b.name branch_name
+              s.z_number, s.forced_close, s.shift_ends_at, s.cashier_id, s.terminal_id, t.code terminal_code, t.name terminal_name, u.full_name cashier_name, b.name branch_name,
+              COALESCE(v.sales_count, 0)::int sales_count, COALESCE(v.sales_total, 0)::numeric sales_total
        FROM cash_sessions s JOIN pos_terminals t ON t.id = s.terminal_id JOIN branches b ON b.id = s.branch_id
        LEFT JOIN users u ON u.id = s.cashier_id
+       LEFT JOIN LATERAL (
+         SELECT COUNT(*) sales_count, SUM(total_amount) sales_total FROM sales WHERE cash_session_id = s.id AND status <> 'cancelled'
+       ) v ON true
        WHERE s.company_id = $1 AND ($2::uuid IS NULL OR s.branch_id = $2)
          AND ($3::text IS NULL OR s.status = $3) AND ($4::uuid IS NULL OR s.terminal_id = $4)
-       ORDER BY s.opened_at DESC LIMIT 200`,
-      [actor.companyId, actor.branchScope, filters.status ?? null, filters.terminal_id ?? null],
-    )).rows;
+         AND ($5::date IS NULL OR (s.opened_at AT TIME ZONE (SELECT timezone FROM companies WHERE id = $1))::date >= $5::date)
+         AND ($6::date IS NULL OR (s.opened_at AT TIME ZONE (SELECT timezone FROM companies WHERE id = $1))::date <= $6::date)
+       ORDER BY s.opened_at DESC LIMIT 300`,
+      [actor.companyId, actor.branchScope, filters.status ?? null, filters.terminal_id ?? null, filters.from ?? null, filters.to ?? null],
+    )).rows.map((row) => ({
+      ...row,
+      opening_float: Number(row.opening_float),
+      expected_cash: row.expected_cash === null ? null : Number(row.expected_cash),
+      counted_cash: row.counted_cash === null ? null : Number(row.counted_cash),
+      difference: row.difference === null ? null : Number(row.difference),
+      sales_total: Number(row.sales_total),
+    }));
   }
 
   /**
@@ -245,7 +385,8 @@ export class PosRepository {
       session: {
         id: session.id, status: session.status, terminal_id: session.terminal_id, terminal_code: session.terminal_code,
         terminal_name: session.terminal_name, emission_point: session.emission_point, branch_name: session.branch_name,
-        cashier_id: session.cashier_id, cashier_name: session.cashier_name, opened_at: session.opened_at,
+        cashier_id: session.cashier_id, cashier_name: session.cashier_name, opened_at: session.opened_at, shift_ends_at: session.shift_ends_at,
+        shift_expired: session.status === 'open' && session.shift_ends_at !== null && new Date(session.shift_ends_at).getTime() <= Date.now(),
         opening_float: Number(session.opening_float), opening_notes: session.opening_notes,
         closed_at: session.closed_at, closed_by_name: session.closed_by_name, forced_close: session.forced_close,
         z_number: session.z_number, closing_notes: session.closing_notes, count_detail: session.count_detail,

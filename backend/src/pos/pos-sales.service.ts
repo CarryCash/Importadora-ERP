@@ -50,6 +50,13 @@ export class PosSalesService {
     return discount;
   }
 
+  /** Turno vencido: la caja ya no vende; el cajero debe cerrarla (ingresos, egresos y cierre siguen permitidos). */
+  private assertShiftOpen(shiftEndsAt: Date | string | null) {
+    if (shiftEndsAt && new Date(shiftEndsAt).getTime() <= Date.now()) {
+      throw new ConflictException('Tu turno terminó: cierra la caja con el arqueo. El siguiente turno abre una caja nueva.');
+    }
+  }
+
   private finalConsumerError(limit: number) {
     return new BadRequestException(
       `Las ventas de más de $${limit.toFixed(2)} no pueden ir a consumidor final: identifica al cliente con su cédula o RUC.`,
@@ -74,7 +81,7 @@ export class PosSalesService {
         return { ...cached, replayed: true };
       }
       const session = await client.query(
-        `SELECT s.id, s.branch_id, s.terminal_id, t.code terminal_code
+        `SELECT s.id, s.branch_id, s.terminal_id, s.shift_ends_at, t.code terminal_code
          FROM cash_sessions s JOIN pos_terminals t ON t.id = s.terminal_id
          WHERE s.company_id = $1 AND s.cashier_id = $2 AND s.status = 'open'
          FOR SHARE OF s`,
@@ -82,6 +89,7 @@ export class PosSalesService {
       );
       if (!session.rowCount) throw new ConflictException('Abre tu caja antes de vender.');
       const open = session.rows[0];
+      this.assertShiftOpen(open.shift_ends_at);
       const settings = await this.policy.settings(actor.companyId, client);
       const authorizationId = await this.policy.checkDiscount(
         client, actor, open.id, { items, discount, authorization_id: body.authorization_id }, settings, true,
@@ -135,10 +143,11 @@ export class PosSalesService {
     try {
       await client.query('BEGIN');
       const session = await client.query(
-        `SELECT s.id, s.branch_id FROM cash_sessions s WHERE s.company_id = $1 AND s.cashier_id = $2 AND s.status = 'open'`,
+        `SELECT s.id, s.branch_id, s.shift_ends_at FROM cash_sessions s WHERE s.company_id = $1 AND s.cashier_id = $2 AND s.status = 'open'`,
         [actor.companyId, actor.userId],
       );
       if (!session.rowCount) throw new ConflictException('Abre tu caja antes de vender.');
+      this.assertShiftOpen(session.rows[0].shift_ends_at);
       const settings = await this.policy.settings(actor.companyId, client);
       const sale = await this.sales.createInTransaction(client, {
         customer_id: body.customer_id || null,
@@ -359,13 +368,13 @@ export class PosSalesService {
     );
     const branchId = session.rows[0]?.branch_id ?? actor.branchScope;
     return (await this.db.query(
-      `SELECT l.id, l.name, l.max_discount_percent, (l.customer_id IS NOT NULL) AS for_customer
+      `SELECT l.id, l.name, l.max_discount_percent, (l.customer_id IS NOT NULL OR l.id = c.price_list_id) AS for_customer
        FROM product_price_lists l LEFT JOIN customers c ON c.id = $2 AND c.company_id = l.company_id
        WHERE l.company_id = $1 AND l.is_active AND l.approval_status = 'approved' AND l.currency = 'USD'
          AND (l.starts_at IS NULL OR l.starts_at <= CURRENT_DATE) AND (l.ends_at IS NULL OR l.ends_at >= CURRENT_DATE)
          AND (l.customer_id IS NULL OR l.customer_id = $2) AND (l.customer_segment IS NULL OR l.customer_segment = c.customer_type)
          AND (l.branch_id IS NULL OR l.branch_id = $3)
-       ORDER BY (l.customer_id IS NOT NULL) DESC, (l.customer_segment IS NOT NULL) DESC, l.name`,
+       ORDER BY (l.id = c.price_list_id) DESC NULLS LAST, (l.customer_id IS NOT NULL) DESC, (l.customer_segment IS NOT NULL) DESC, l.name`,
       [actor.companyId, customerId || null, branchId],
     )).rows.map((row) => ({ ...row, max_discount_percent: Number(row.max_discount_percent) }));
   }

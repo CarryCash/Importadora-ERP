@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { setSessionToken, setUnauthorizedHandler } from '../lib/api/session';
 import { clearQueryCache } from '../lib/api/query';
 
@@ -28,6 +28,18 @@ interface AuthContextType {
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+/*
+ * El POS es una aplicación aparte dentro del mismo sistema: tiene su propio login y su
+ * propia sesión. Un cajero puede estar en /pos mientras el administrador usa el ERP en
+ * otra pestaña del mismo equipo, y cerrar una sesión no cierra la otra.
+ */
+type Area = 'erp' | 'pos';
+const areaOf = (pathname: string | null): Area => (pathname === '/pos' || pathname?.startsWith('/pos/') ? 'pos' : 'erp');
+const STORAGE: Record<Area, { token: string; user: string; home: string }> = {
+  erp: { token: 'token', user: 'user', home: '/login' },
+  pos: { token: 'pos_token', user: 'pos_user', home: '/pos' },
+};
 
 // Endpoints donde un 401 NO significa "sesión vencida":
 // - login: credenciales incorrectas.
@@ -62,7 +74,11 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   const [user, setUser] = useState<User | null>(null);
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  // Área cuya sesión está cargada: mientras no coincida con la ruta actual, no se expone ninguna.
+  const [loadedArea, setLoadedArea] = useState<Area | null>(null);
   const router = useRouter();
+  const area = areaOf(usePathname());
+  const keys = STORAGE[area];
 
   // El token se publica a la vez en el estado de React y en lib/api/session,
   // que es de donde lo lee el cliente HTTP. Se hace en el mismo momento (no en
@@ -73,21 +89,27 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     setToken(next);
   }, []);
 
+  // Se lee la sesión del área actual (ERP o POS). Al pasar de una a otra se cambia de sesión.
   useEffect(() => {
+    const { token: tokenKey, user: userKey } = STORAGE[area];
     try {
-      const savedToken = localStorage.getItem('token');
-      const savedUser = localStorage.getItem('user');
+      const savedToken = localStorage.getItem(tokenKey);
+      const savedUser = localStorage.getItem(userKey);
 
       if (!savedToken || !savedUser) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
+        localStorage.removeItem(tokenKey);
+        localStorage.removeItem(userKey);
+        applyToken(null);
+        setUser(null);
         return;
       }
 
       const parsedUser: unknown = JSON.parse(savedUser);
       if (!parsedUser || typeof parsedUser !== 'object' || !('username' in parsedUser)) {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
+        localStorage.removeItem(tokenKey);
+        localStorage.removeItem(userKey);
+        applyToken(null);
+        setUser(null);
         return;
       }
 
@@ -98,26 +120,26 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
       // the startup screen. Discard it and let the route guard send the user
       // to sign in again.
       try {
-        localStorage.removeItem('token');
-        localStorage.removeItem('user');
+        localStorage.removeItem(tokenKey);
+        localStorage.removeItem(userKey);
       } catch {
         // Storage can be disabled by the browser; in-memory auth stays empty.
       }
       applyToken(null);
       setUser(null);
     } finally {
+      setLoadedArea(area);
       setIsLoading(false);
     }
-  }, [applyToken]);
+  }, [applyToken, area]);
 
   const login = (newToken: string, newUser: User) => {
     applyToken(newToken);
     setUser(newUser);
-    localStorage.setItem('token', newToken);
-    localStorage.setItem('user', JSON.stringify(newUser));
-    // Un cajero (POS sin acceso al tablero) entra directo al punto de venta.
-    const permissions = newUser.permissions ?? [];
-    router.push(permissions.includes('pos.access') && !permissions.includes('dashboard.read') ? '/pos' : '/dashboard');
+    localStorage.setItem(keys.token, newToken);
+    localStorage.setItem(keys.user, JSON.stringify(newUser));
+    // En el POS el login se hace en la misma pantalla de caja; en el ERP se va al inicio.
+    if (area === 'erp') router.push('/dashboard');
   };
 
   const logout = () => {
@@ -129,19 +151,19 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     applyToken(null);
     setUser(null);
     clearQueryCache();
-    localStorage.removeItem('token');
-    localStorage.removeItem('user');
-    router.push('/login');
+    localStorage.removeItem(keys.token);
+    localStorage.removeItem(keys.user);
+    router.push(keys.home);
   };
 
   const updateUser = useCallback((updates: Partial<User>) => {
     setUser((current) => {
       if (!current) return current;
       const next = { ...current, ...updates };
-      localStorage.setItem('user', JSON.stringify(next));
+      localStorage.setItem(keys.user, JSON.stringify(next));
       return next;
     });
-  }, []);
+  }, [keys.user]);
 
   // Sesión vencida o revocada: se limpia todo y se vuelve al login.
   const expireSession = useCallback(() => {
@@ -149,13 +171,13 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
     setUser(null);
     clearQueryCache();
     try {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
+      localStorage.removeItem(keys.token);
+      localStorage.removeItem(keys.user);
     } catch {
       // Si el almacenamiento está bloqueado, basta con limpiar el estado.
     }
-    router.replace('/login');
-  }, [applyToken, router]);
+    router.replace(keys.home);
+  }, [applyToken, router, keys.token, keys.user, keys.home]);
 
   // El cliente HTTP (lib/api/client.ts) avisa aquí cuando recibe un 401.
   useEffect(() => {
@@ -182,7 +204,16 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   }, [token, expireSession]);
 
   return (
-    <AuthContext.Provider value={{ user, token, login, updateUser, logout, isLoading }}>
+    <AuthContext.Provider
+      value={{
+        user: loadedArea === area ? user : null,
+        token: loadedArea === area ? token : null,
+        login,
+        updateUser,
+        logout,
+        isLoading: isLoading || loadedArea !== area,
+      }}
+    >
       {children}
     </AuthContext.Provider>
   );

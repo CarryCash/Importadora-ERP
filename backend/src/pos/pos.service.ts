@@ -22,6 +22,13 @@ function text(value: unknown, max: number) {
   return result ? result.slice(0, max) : null;
 }
 
+function date(value: unknown, field: string) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || Number.isNaN(Date.parse(value))) {
+    throw new BadRequestException(`${field} debe tener el formato AAAA-MM-DD.`);
+  }
+  return value;
+}
+
 function uuid(value: unknown, field: string) {
   if (typeof value !== 'string' || !UUID.test(value)) throw new BadRequestException(`${field} no es válido.`);
   return value;
@@ -97,6 +104,30 @@ export class PosService {
     return this.repository.listSessions(actor, {
       status,
       terminal_id: query?.terminal_id ? uuid(query.terminal_id, 'La caja') : undefined,
+      from: query?.from ? date(query.from, 'La fecha inicial') : undefined,
+      to: query?.to ? date(query.to, 'La fecha final') : undefined,
+    });
+  }
+
+  listCashiers(actor: PosActor) {
+    return this.repository.listCashiers(actor);
+  }
+
+  setAssignment(actor: PosActor, userId: string, data: any) {
+    const terminalId = data?.terminal_id === null || data?.terminal_id === '' ? null : uuid(data?.terminal_id, 'La caja');
+    return this.repository.setAssignment(actor, userId, terminalId);
+  }
+
+  async salesReport(actor: PosActor, query: any) {
+    const today = await this.repository.businessDate(actor);
+    const from = query?.from ? date(query.from, 'La fecha inicial') : today;
+    const to = query?.to ? date(query.to, 'La fecha final') : from;
+    if (to < from) throw new BadRequestException('La fecha final es anterior a la inicial.');
+    return this.repository.salesReport(actor, {
+      from,
+      to,
+      terminal_id: query?.terminal_id ? uuid(query.terminal_id, 'La caja') : undefined,
+      cashier_id: query?.cashier_id ? uuid(query.cashier_id, 'El cajero') : undefined,
     });
   }
 

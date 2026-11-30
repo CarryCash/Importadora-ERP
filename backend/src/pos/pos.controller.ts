@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { Request } from 'express';
 import { Permissions } from '../auth/permissions.decorator';
 import { PosService } from './pos.service';
@@ -27,6 +27,24 @@ export class PosController {
   @Patch('terminals/:id') @Permissions('pos.terminals')
   updateTerminal(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.service.updateTerminal(this.actor(req), id, body);
+  }
+
+  /** Cajeros de la empresa con su caja asignada y su turno abierto (vista del administrador). */
+  @Get('cashiers') @Permissions('pos.reports')
+  cashiers(@Req() req: AuthRequest) {
+    return this.service.listCashiers(this.actor(req));
+  }
+
+  /** Asigna (o quita, con terminal_id null) la caja de un cajero. */
+  @Put('cashiers/:userId/assignment') @Permissions('pos.terminals')
+  assign(@Req() req: AuthRequest, @Param('userId', ParseUUIDPipe) userId: string, @Body() body: unknown) {
+    return this.service.setAssignment(this.actor(req), userId, body);
+  }
+
+  /** Ventas del POS por rango de fechas, caja y cajero (vista del administrador). */
+  @Get('sales') @Permissions('pos.reports')
+  salesReport(@Req() req: AuthRequest, @Query() query: unknown) {
+    return this.service.salesReport(this.actor(req), query);
   }
 
   @Get('sessions/current') @Permissions('pos.access')

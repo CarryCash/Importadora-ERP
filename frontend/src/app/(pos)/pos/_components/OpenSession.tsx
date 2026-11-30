@@ -1,8 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import Link from 'next/link';
-import { Store } from 'lucide-react';
+import { LogOut, Store } from 'lucide-react';
 import { Button, Field, Input, Skeleton } from '@/components/ui';
 import { useApiQuery } from '@/lib/api/query';
 import { ApiError } from '@/lib/api/client';
@@ -10,15 +9,22 @@ import { formatDateTime } from '@/lib/format';
 import { posApi, type SessionReport, type Terminal } from '../pos-api';
 import styles from '../register.module.css';
 
-/** Apertura de caja: elegir una caja libre de la sucursal y declarar el fondo inicial. */
+/**
+ * Apertura de caja. El cajero ve solo la caja que le asignó el administrador (un supervisor
+ * ve todas). Al abrir empieza su turno, que dura las horas configuradas (8 por defecto).
+ */
 export function OpenSession({
   onOpened,
-  canUseBackOffice,
+  cashierName,
+  onLogout,
 }: {
   onOpened: (report: SessionReport) => void;
-  canUseBackOffice: boolean;
+  cashierName: string;
+  onLogout: () => void;
 }) {
   const terminals = useApiQuery<Terminal[]>('/api/pos/terminals', { staleTime: 0 });
+  const settings = useApiQuery<{ shift_hours: number }>('/api/pos/settings');
+  const shiftHours = settings.data?.shift_hours ?? 8;
   const [selected, setSelected] = useState<string | null>(null);
   const [float, setFloat] = useState('');
   const [notes, setNotes] = useState('');
@@ -54,13 +60,15 @@ export function OpenSession({
         <div>
           <Store size={32} aria-hidden="true" />
           <h1 className={styles.cardTitle}>Abrir caja</h1>
-          <p className={styles.cardText}>Elige la caja y cuenta el efectivo con el que empiezas el turno.</p>
+          <p className={styles.cardText}>
+            {cashierName}: cuenta el efectivo con el que empiezas. Tu turno dura {shiftHours} horas desde que abres la caja.
+          </p>
         </div>
 
         {terminals.loading ? (
           <Skeleton height={96} />
         ) : available.length === 0 ? (
-          <p className={styles.error}>No hay cajas activas en tu sucursal. Pide a un administrador que configure una.</p>
+          <p className={styles.error}>No tienes una caja asignada. Pide al administrador que te asigne una en Cajas y turnos.</p>
         ) : (
           <div className={styles.terminals} role="radiogroup" aria-label="Caja">
             {available.map((terminal) => {
@@ -99,11 +107,9 @@ export function OpenSession({
         <Button type="submit" size="lg" block loading={saving} disabled={!terminalId || !Number.isFinite(amount) || amount < 0}>
           Abrir caja
         </Button>
-        {canUseBackOffice && (
-          <Link href="/dashboard" className={styles.cardText}>
-            Volver al back-office
-          </Link>
-        )}
+        <Button variant="ghost" icon={<LogOut size={16} />} onClick={onLogout}>
+          Cambiar de usuario
+        </Button>
         <span className={styles.note}>Hora del equipo: {formatDateTime(new Date())}</span>
       </form>
     </main>

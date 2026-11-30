@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import Link from 'next/link';
 import {
+  AlarmClock,
   ArrowDownUp,
   FileText,
   History,
@@ -80,13 +80,11 @@ function readHeld(sessionId: string): HeldSale[] {
 /** Pantalla de venta de una sesión de caja abierta. */
 export function Register({
   session,
-  canUseBackOffice,
   canVoid,
   onSessionClosed,
   onLogout,
 }: {
   session: SessionReport['session'];
-  canUseBackOffice: boolean;
   canVoid: boolean;
   onSessionClosed: () => void;
   onLogout: () => void;
@@ -111,6 +109,18 @@ export function Register({
   // Clave de idempotencia del cobro en curso: se conserva mientras la venta no cambie,
   // para que un reintento tras un error de red no duplique una venta ya registrada.
   const [chargeKey, setChargeKey] = useState<string | null>(null);
+
+  // Turno: dura desde la apertura hasta shift_ends_at; al vencer, la caja no cobra y pide cerrar.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(timer);
+  }, []);
+  const shiftEnds = session.shift_ends_at ? new Date(session.shift_ends_at).getTime() : null;
+  const minutesLeft = shiftEnds === null ? null : Math.floor((shiftEnds - now) / 60_000);
+  const shiftExpired = minutesLeft !== null && minutesLeft <= 0;
+  const shiftLabel =
+    minutesLeft === null ? null : shiftExpired ? 'Turno terminado' : `Turno: quedan ${Math.floor(minutesLeft / 60)} h ${String(minutesLeft % 60).padStart(2, '0')} min`;
 
   const cashierLimit = settings.data?.cashier_max_discount_percent ?? null;
   const finalConsumerLimit = settings.data?.final_consumer_max_amount ?? null;
@@ -247,6 +257,11 @@ export function Register({
    */
   async function charge(overrides: { customer?: PosCustomer | null; authorization?: Authorization | null } = {}) {
     if (!cart.length || charging) return;
+    if (shiftExpired) {
+      toast('Tu turno terminó: cierra la caja. El siguiente turno abre una caja nueva.', 'error');
+      setModal({ kind: 'close' });
+      return;
+    }
     setCharging(true);
     try {
       const draft = buildDraft(overrides);
@@ -361,6 +376,11 @@ export function Register({
             {session.cashier_name} · abierta {formatDateTime(session.opened_at)} · {session.branch_name}
           </span>
         </div>
+        {shiftLabel && (
+          <span className={[styles.shiftChip, minutesLeft !== null && minutesLeft <= 30 && styles.shiftChipWarn, shiftExpired && styles.shiftChipOver].filter(Boolean).join(' ')}>
+            <AlarmClock size={14} aria-hidden="true" /> {shiftLabel}
+          </span>
+        )}
         <div className={styles.topbarActions}>
           <Button variant="secondary" size="sm" icon={<History size={14} />} onClick={() => setModal({ kind: 'history' })}>
             Ventas del turno
@@ -374,16 +394,22 @@ export function Register({
           <Button variant="secondary" size="sm" icon={<Vault size={14} />} onClick={() => setModal({ kind: 'close' })}>
             Cerrar caja
           </Button>
-          {canUseBackOffice && (
-            <Link href="/dashboard" className={styles.topbarMeta} style={{ alignSelf: 'center' }}>
-              Back-office
-            </Link>
-          )}
           <Button variant="ghost" size="sm" icon={<LogOut size={14} />} onClick={onLogout}>
             Salir
           </Button>
         </div>
       </header>
+
+      {shiftExpired && (
+        <div className={styles.shiftBanner} role="alert">
+          <span>
+            <strong>Tu turno terminó.</strong> Ya no se puede vender en esta caja: cuenta el efectivo y ciérrala. El siguiente cajero abre su propio turno.
+          </span>
+          <Button size="sm" icon={<Vault size={14} />} onClick={() => setModal({ kind: 'close' })}>
+            Cerrar caja
+          </Button>
+        </div>
+      )}
 
       <div className={styles.body}>
         <main className={styles.main}>
@@ -568,8 +594,8 @@ export function Register({
           </div>
 
           <div className={styles.charge}>
-            <Button size="lg" block loading={charging} disabled={!cart.length} onClick={() => void charge()}>
-              Cobrar (F9)
+            <Button size="lg" block loading={charging} disabled={!cart.length || shiftExpired} onClick={() => void charge()}>
+              {shiftExpired ? 'Turno terminado' : 'Cobrar (F9)'}
             </Button>
             <div className={styles.chargeSecondary}>
               <Button variant="secondary" icon={<PauseCircle size={14} />} disabled={!cart.length} onClick={holdSale}>
