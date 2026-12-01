@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { CustomersRepository } from './customers.repository';
 
-function validEcuadorIdentification(type:string,value:string){
+export function validEcuadorIdentification(type:string,value:string){
   if(type==='PASAPORTE'||type==='OTHER')return Boolean(value.trim());
   if(!/^\d+$/.test(value))return false;
   const checkCedula=(cedula:string)=>{if(cedula.length!==10)return false;const province=Number(cedula.slice(0,2)),third=Number(cedula[2]);if(province<1||province>24||third>5)return false;const sum=[2,1,2,1,2,1,2,1,2].reduce((total,coefficient,index)=>{let digit=Number(cedula[index])*coefficient;if(digit>=10)digit-=9;return total+digit;},0);return ((10-sum%10)%10)===Number(cedula[9]);};

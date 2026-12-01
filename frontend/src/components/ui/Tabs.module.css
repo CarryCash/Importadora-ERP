@@ -1,11 +1,68 @@
+.bar {
+  position: relative;
+  margin-bottom: var(--space-4);
+  border-bottom: 1px solid var(--line);
+}
+
 .list {
   display: flex;
   gap: var(--space-1);
-  margin-bottom: var(--space-4);
   overflow-x: auto;
   /* El borde activo usa margin-bottom:-1px; sin esto aparece scroll vertical. */
   overflow-y: hidden;
-  border-bottom: 1px solid var(--line);
+  margin-bottom: -1px;
+  /* Sin barra de desplazamiento visible: se usan las flechas, la rueda o el teclado. */
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+.list::-webkit-scrollbar {
+  display: none;
+}
+
+/* Las pestañas se desvanecen en el borde donde hay más (máscara: sirve sobre cualquier fondo). */
+.fadeRight .list {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 64px), transparent);
+}
+
+.fadeLeft .list {
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 64px), transparent);
+  mask-image: linear-gradient(to left, #000 calc(100% - 64px), transparent);
+}
+
+.fadeLeft.fadeRight .list {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 64px, #000 calc(100% - 64px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 64px, #000 calc(100% - 64px), transparent);
+}
+
+.arrow {
+  position: absolute;
+  top: 50%;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  transform: translateY(-50%);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+}
+
+.arrow:hover {
+  background: var(--surface-sunken);
+}
+
+.arrowLeft {
+  left: 0;
+}
+
+.arrowRight {
+  right: 0;
 }
 .tab {
   flex: none;

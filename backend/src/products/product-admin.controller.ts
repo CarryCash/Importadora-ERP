@@ -331,6 +331,281 @@ export class ProductAdminService {
     await this.audit(companyId, userId, 'product.bulkiva', null, { to: t.code, from: body?.from_iva_code ?? null, count: result.rowCount });
     return { updated: result.rowCount };
   }
+
+  // ─── Códigos de barras internos (EAN-13 con prefijo 20) ──────────────────
+  /** Siguiente EAN-13 interno libre de la empresa: 20 + 10 dígitos consecutivos + verificador. */
+  private async nextBarcode(client: { query: DatabaseService['query'] }, companyId: string): Promise<string> {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const n = (await client.query(
+        `INSERT INTO company_barcode_sequences(company_id, last_value) VALUES ($1, 1)
+         ON CONFLICT (company_id) DO UPDATE SET last_value = company_barcode_sequences.last_value + 1, updated_at = now()
+         RETURNING last_value`,
+        [companyId],
+      )).rows[0].last_value;
+      const base = `20${String(n).padStart(10, '0')}`;
+      const sum = base.split('').reduce((t, d, i) => t + Number(d) * (i % 2 === 0 ? 1 : 3), 0);
+      const code = `${base}${(10 - (sum % 10)) % 10}`;
+      // Por si alguien ya escribió ese número a mano: se salta.
+      const used = (await client.query(
+        `SELECT 1 FROM products WHERE company_id = $1 AND barcode = $2
+         UNION ALL SELECT 1 FROM product_identifiers WHERE company_id = $1 AND normalized_value = $2 LIMIT 1`,
+        [companyId, code],
+      )).rowCount;
+      if (!used) return code;
+    }
+    throw new ConflictException('No se pudo generar un código de barras libre.');
+  }
+
+  /** Un código nuevo para el formulario (queda reservado aunque no se guarde el producto). */
+  async generateBarcode(companyId: string) {
+    return { barcode: await this.nextBarcode(this.db, companyId) };
+  }
+
+  /** Asigna un código interno a los productos indicados que no tienen código de barras. */
+  async assignBarcodes(companyId: string, userId: string, body: any) {
+    const ids: string[] = Array.isArray(body?.product_ids) ? body.product_ids.filter((v: unknown) => typeof v === 'string' && UUID.test(v)) : [];
+    if (!ids.length) throw new BadRequestException('Elige los productos.');
+    if (ids.length > 2000) throw new BadRequestException('Máximo 2000 productos a la vez.');
+    const client = await this.db.getPool().connect();
+    const assigned: Array<{ id: string; barcode: string }> = [];
+    try {
+      await client.query('BEGIN');
+      const rows = (await client.query(
+        `SELECT id FROM products WHERE company_id = $1 AND id = ANY($2::uuid[]) AND COALESCE(barcode, '') = '' AND archived_at IS NULL ORDER BY name FOR UPDATE`,
+        [companyId, ids],
+      )).rows;
+      for (const r of rows) {
+        const code = await this.nextBarcode(client, companyId);
+        await client.query('UPDATE products SET barcode = $3, updated_at = now() WHERE id = $1 AND company_id = $2', [r.id, companyId, code]);
+        assigned.push({ id: r.id, barcode: code });
+      }
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      this.conflict(error);
+    } finally {
+      client.release();
+    }
+    if (assigned.length) await this.audit(companyId, userId, 'product.barcode', null, { count: assigned.length });
+    return { assigned: assigned.length, skipped: ids.length - assigned.length, items: assigned };
+  }
+
+  // ─── Etiquetas con código de barras ──────────────────────────────────────
+  /** Datos para imprimir etiquetas: nombre, SKU, código de barras y PVP con IVA. */
+  async labels(companyId: string, body: any) {
+    const ids: string[] = Array.isArray(body?.ids) ? body.ids.filter((v: unknown) => typeof v === 'string' && UUID.test(v)) : [];
+    if (!ids.length) return [];
+    if (ids.length > 500) throw new BadRequestException('Máximo 500 productos por impresión.');
+    const company = (await this.db.query('SELECT COALESCE(trade_name, legal_name) name FROM companies WHERE id = $1', [companyId])).rows[0];
+    return (await this.db.query(
+      `SELECT p.id, p.name, p.commercial_name, p.sku, p.barcode, COALESCE(p.sale_price, p.price, 0)::numeric net, COALESCE(p.iva_rate, 0)::numeric iva_rate, t.name iva_name
+       FROM products p LEFT JOIN iva_tariffs t ON t.code = p.iva_code
+       WHERE p.company_id = $1 AND p.id = ANY($2::uuid[]) AND p.archived_at IS NULL
+       ORDER BY array_position($2::uuid[], p.id)`,
+      [companyId, ids],
+    )).rows.map((r) => {
+      const net = Number(r.net);
+      const rate = Number(r.iva_rate);
+      return { ...r, net, iva_rate: rate, pvp: r2(net * (1 + rate / 100)), company: company?.name ?? null };
+    });
+  }
+
+  // ─── Carga masiva desde Excel / CSV ──────────────────────────────────────
+  /**
+   * Recibe las filas ya leídas del archivo (el navegador lee el Excel) y las valida igual que la
+   * ficha. `commit: false` solo devuelve la revisión fila por fila; `commit: true` crea o actualiza
+   * las filas válidas (las que tienen error se saltan). Con `create_catalogs` se crean las
+   * categorías y marcas que no existan; con `update_existing` un SKU ya registrado se actualiza.
+   */
+  async importProducts(companyId: string, userId: string, body: any) {
+    const rows: any[] = Array.isArray(body?.rows) ? body.rows : [];
+    if (!rows.length) throw new BadRequestException('El archivo no tiene filas con productos.');
+    if (rows.length > 2000) throw new BadRequestException('Máximo 2000 productos por archivo: divídelo en partes.');
+    const commit = body?.commit === true;
+    const updateExisting = body?.update_existing === true;
+    const createCatalogs = body?.create_catalogs === true;
+    const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max);
+    const number = (v: unknown) => {
+      if (v === null || v === undefined || String(v).trim() === '') return null;
+      const n = Number(String(v).replace(/[$\s%]/g, '').replace(',', '.'));
+      return Number.isFinite(n) ? n : NaN;
+    };
+    const key = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+
+    const [tariffs, categories, brands, existing] = await Promise.all([
+      this.db.query('SELECT code, name, rate, is_active FROM iva_tariffs ORDER BY sort_order, code'),
+      this.db.query('SELECT id, name, is_active, default_iva_code, default_ad_valorem_rate FROM product_categories WHERE company_id = $1', [companyId]),
+      this.db.query('SELECT id, name FROM product_brands WHERE company_id = $1', [companyId]),
+      this.db.query(
+        `SELECT id, company_id, upper(btrim(sku)) sku, barcode FROM products
+         WHERE company_id = $3 AND (upper(btrim(sku)) = ANY($1::text[]) OR barcode = ANY($2::text[]))`,
+        [rows.map((r) => text(r?.sku, 80).toUpperCase()).filter(Boolean), rows.map((r) => text(r?.barcode, 40)).filter(Boolean), companyId],
+      ),
+    ]);
+    const active = tariffs.rows.filter((t) => t.is_active);
+    const catByName = new Map(categories.rows.map((c) => [key(c.name), c]));
+    const brandByName = new Map(brands.rows.map((b) => [key(b.name), b]));
+    const skuOwner = new Map(existing.rows.filter((r) => r.sku).map((r) => [r.sku as string, r]));
+    const barcodeOwner = new Map(existing.rows.filter((r) => r.barcode).map((r) => [r.barcode as string, r]));
+
+    /** «15», «15%», «0», «5», «exento», «no objeto» o el código SRI → tarifa vigente. */
+    const resolveIva = (raw: unknown, fallback: string | null) => {
+      const v = key(String(raw ?? ''));
+      if (!v) return active.find((t) => t.code === (fallback ?? '4')) ?? active.find((t) => t.code === '4') ?? null;
+      if (v.includes('exent')) return active.find((t) => t.code === '7') ?? null;
+      if (v.includes('no objeto')) return active.find((t) => t.code === '6') ?? null;
+      const byCode = /^\d{1,2}$/.test(v) && !['0', '5', '15'].includes(v) ? active.find((t) => t.code === v) : null;
+      if (byCode) return byCode;
+      const rate = number(v);
+      if (rate === null || Number.isNaN(rate)) return undefined;
+      const matches = active.filter((t) => Number(t.rate) === rate);
+      // Con 0 % hay varias (0 %, exento, no objeto): se usa la tarifa 0 % (código 0).
+      return matches.find((t) => ['4', '5', '0'].includes(t.code)) ?? matches[0] ?? undefined;
+    };
+
+    const seenSku = new Map<string, number>();
+    const seenBarcode = new Map<string, number>();
+    const newCategories = new Set<string>();
+    const newBrands = new Set<string>();
+    const result = rows.map((raw, index) => {
+      const errors: string[] = [];
+      const warnings: string[] = [];
+      const line = Number(raw?.__row) || index + 2;
+      const sku = text(raw?.sku, 80).toUpperCase();
+      const name = text(raw?.name, 200);
+      const barcode = text(raw?.barcode, 40);
+      if (!name || name.length < 2) errors.push('Falta el nombre.');
+      if (!sku) errors.push('Falta el SKU.');
+      if (sku && seenSku.has(sku)) errors.push(`SKU repetido en el archivo (fila ${seenSku.get(sku)}).`);
+      if (sku) seenSku.set(sku, line);
+      if (barcode && !/^[0-9A-Za-z-]{4,40}$/.test(barcode)) errors.push('Código de barras no válido (solo letras, números y guiones).');
+      if (barcode && seenBarcode.has(barcode)) errors.push(`Código de barras repetido en el archivo (fila ${seenBarcode.get(barcode)}).`);
+      if (barcode) seenBarcode.set(barcode, line);
+
+      const owner = sku ? skuOwner.get(sku) : undefined;
+      let action: 'create' | 'update' = 'create';
+      if (owner) {
+        if (updateExisting) action = 'update';
+        else errors.push('Ese SKU ya existe. Marca «Actualizar los que ya existen» para modificarlo.');
+      }
+      const bOwner = barcode ? barcodeOwner.get(barcode) : undefined;
+      if (bOwner && bOwner.id !== owner?.id) errors.push('Ese código de barras ya lo tiene otro producto.');
+
+      const categoryName = text(raw?.category, 120);
+      let category = categoryName ? catByName.get(key(categoryName)) : undefined;
+      if (categoryName && !category) {
+        if (createCatalogs) newCategories.add(categoryName);
+        else errors.push(`La categoría «${categoryName}» no existe. Créala o marca «Crear categorías y marcas nuevas».`);
+      }
+      if (category && !category.is_active) warnings.push(`La categoría «${category.name}» está inactiva.`);
+      const brandName = text(raw?.brand, 120);
+      if (brandName && !brandByName.get(key(brandName))) {
+        if (createCatalogs) newBrands.add(brandName);
+        else errors.push(`La marca «${brandName}» no existe. Créala o marca «Crear categorías y marcas nuevas».`);
+      }
+
+      const iva = resolveIva(raw?.iva, category?.default_iva_code ?? null);
+      if (iva === undefined || iva === null) errors.push(`Tarifa de IVA no reconocida: «${text(raw?.iva, 20)}». Usa 15, 5, 0, exento o no objeto.`);
+      const rate = iva ? Number(iva.rate) : 0;
+
+      const net = number(raw?.price);
+      const gross = number(raw?.pvp);
+      let price: number | null = null;
+      if (Number.isNaN(net) || Number.isNaN(gross)) errors.push('El precio no es un número.');
+      else if (net !== null) price = r2(net);
+      else if (gross !== null) price = r2(gross / (1 + rate / 100));
+      if (price === null && action === 'create' && !Number.isNaN(net) && !Number.isNaN(gross)) errors.push('Falta el precio (sin IVA o PVP).');
+      if (price !== null && price <= 0) errors.push('El precio debe ser mayor a 0.');
+
+      const numbers: Record<string, number | null> = {};
+      for (const [k, label, max] of [['cost', 'costo', 10_000_000], ['min_stock', 'stock mínimo', 10_000_000], ['ad_valorem', 'ad valorem', 100]] as const) {
+        const v = number(raw?.[k]);
+        if (Number.isNaN(v) || (v !== null && (v < 0 || v > max))) errors.push(`El ${label} no es válido.`);
+        numbers[k] = Number.isNaN(v) ? null : v;
+      }
+      const tariff = text(raw?.tariff_code, 20).replace(/\s/g, '');
+      if (tariff && !/^\d{4}(\.?\d{2}){0,3}(\.?\d{2,4})?$/.test(tariff)) errors.push('Subpartida no válida (10 dígitos, p. ej. 8421.23.00.00).');
+      if (!tariff) warnings.push('Sin subpartida arancelaria.');
+      if (!barcode) warnings.push(body?.generate_barcodes === true && action === 'create' ? 'Se generará un código de barras interno.' : 'Sin código de barras.');
+      if (price !== null && numbers.cost && price < numbers.cost) warnings.push('El precio está por debajo del costo.');
+
+      return {
+        row: line, sku, name, action: errors.length ? 'error' : action, errors, warnings,
+        product_id: owner?.id ?? null,
+        category: categoryName || null, category_new: Boolean(categoryName && !category), brand: brandName || null,
+        iva_code: iva ? iva.code : null, iva_name: iva ? iva.name : null, price, pvp: price !== null ? r2(price * (1 + rate / 100)) : null,
+        data: {
+          name, sku, barcode: barcode || null, commercial_name: text(raw?.commercial_name, 160) || undefined, description: text(raw?.description, 4000) || undefined,
+          iva_code: iva?.code, tariff_code: tariff || undefined, sale_price: price ?? undefined,
+          cost_price: numbers.cost ?? undefined, min_stock: numbers.min_stock ?? undefined, ad_valorem_rate: numbers.ad_valorem ?? undefined,
+          _category: categoryName, _brand: brandName,
+        },
+      };
+    });
+
+    const summary = {
+      total: result.length,
+      create: result.filter((r) => r.action === 'create').length,
+      update: result.filter((r) => r.action === 'update').length,
+      errors: result.filter((r) => r.action === 'error').length,
+      new_categories: [...newCategories],
+      new_brands: [...newBrands],
+    };
+    const strip = (r: (typeof result)[number]) => {
+      const { data, ...rest } = r;
+      void data;
+      return rest;
+    };
+    if (!commit) return { summary, rows: result.map(strip) };
+
+    // Confirmación: primero los catálogos nuevos, luego cada fila válida por separado.
+    for (const name of newCategories) {
+      const row = (await this.db.query('INSERT INTO product_categories(company_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id, name, is_active, default_iva_code, default_ad_valorem_rate', [companyId, name])).rows[0];
+      if (row) catByName.set(key(name), row);
+    }
+    for (const name of newBrands) {
+      const row = (await this.db.query('INSERT INTO product_brands(company_id, name) VALUES ($1, $2) ON CONFLICT DO NOTHING RETURNING id, name', [companyId, name])).rows[0];
+      if (row) brandByName.set(key(name), row);
+    }
+    // Por si ON CONFLICT no devolvió fila (nombre repetido con otra capitalización), se recarga.
+    if ([...newCategories].some((n) => !catByName.get(key(n))) || [...newBrands].some((n) => !brandByName.get(key(n)))) {
+      for (const c of (await this.db.query('SELECT id, name, is_active, default_iva_code, default_ad_valorem_rate FROM product_categories WHERE company_id = $1', [companyId])).rows) catByName.set(key(c.name), c);
+      for (const b of (await this.db.query('SELECT id, name FROM product_brands WHERE company_id = $1', [companyId])).rows) brandByName.set(key(b.name), b);
+    }
+
+    let created = 0;
+    let updated = 0;
+    const failed: Array<{ row: number; sku: string; error: string }> = [];
+    for (const r of result) {
+      if (r.action === 'error') continue;
+      const { _category, _brand, ...data } = r.data;
+      const payload: Record<string, unknown> = Object.fromEntries(Object.entries(data).filter(([, v]) => v !== undefined));
+      if (_category) payload.category_id = catByName.get(key(_category))?.id ?? null;
+      if (_brand) payload.brand_id = brandByName.get(key(_brand))?.id ?? null;
+      const source = rows[result.indexOf(r)] ?? {};
+      // Columna de IVA vacía: al crear se hereda de la categoría; al actualizar no se toca.
+      if (String(source.iva ?? '').trim() === '') delete payload.iva_code;
+      // Al actualizar, una celda vacía no borra lo que ya tiene el producto.
+      if (r.action === 'update' && String(source.barcode ?? '').trim() === '') delete payload.barcode;
+      try {
+        if (r.action === 'update' && r.product_id) {
+          await this.update(companyId, userId, r.product_id, payload);
+          updated++;
+        } else {
+          const row = await this.create(companyId, userId, payload);
+          // Opción de la carga: los que vienen sin código de barras reciben uno interno.
+          if (body?.generate_barcodes === true && !payload.barcode && row?.id) {
+            await this.db.query('UPDATE products SET barcode = $3 WHERE id = $1 AND company_id = $2', [row.id, companyId, await this.nextBarcode(this.db, companyId)]);
+          }
+          created++;
+        }
+      } catch (error) {
+        failed.push({ row: r.row, sku: r.sku, error: error instanceof Error ? error.message : 'Error al guardar.' });
+      }
+    }
+    await this.audit(companyId, userId, 'product.import', null, { created, updated, skipped: summary.errors, failed: failed.length, new_categories: summary.new_categories, new_brands: summary.new_brands });
+    return { summary: { ...summary, created, updated, failed: failed.length }, failed };
+  }
 }
 
 @Controller('api/product-admin')
@@ -348,6 +623,18 @@ export class ProductAdminController {
 
   @Post('bulk-price') @Permissions('products.write')
   bulkPrice(@Req() req: any, @Body() body: unknown) { return this.service.bulkPrice(req.user.company_id, req.user.sub, body); }
+
+  @Post('barcodes/generate') @Permissions('products.write')
+  generateBarcode(@Req() req: any) { return this.service.generateBarcode(req.user.company_id); }
+
+  @Post('barcodes/assign') @Permissions('products.write')
+  assignBarcodes(@Req() req: any, @Body() body: unknown) { return this.service.assignBarcodes(req.user.company_id, req.user.sub, body); }
+
+  @Post('labels') @Permissions('products.read')
+  labels(@Req() req: any, @Body() body: unknown) { return this.service.labels(req.user.company_id, body); }
+
+  @Post('import') @Permissions('products.write')
+  importProducts(@Req() req: any, @Body() body: unknown) { return this.service.importProducts(req.user.company_id, req.user.sub, body); }
 
   @Post('bulk-iva') @Permissions('products.write')
   bulkIva(@Req() req: any, @Body() body: unknown) { return this.service.bulkIva(req.user.company_id, req.user.sub, body); }

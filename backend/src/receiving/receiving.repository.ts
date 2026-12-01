@@ -297,7 +297,9 @@ export class ReceivingRepository {
         const damaged = Number(item.damaged_quantity);
         if (damaged > received) throw new ConflictException('La cantidad dañada no puede superar la cantidad recibida.');
         const accepted = received - damaged;
-        const held = item.quarantine || item.quality_status !== 'approved' || damaged > 0;
+        // Cuarentena completa solo si la línea se marcó así o no pasó calidad; si solo hay dañados,
+        // lo bueno entra disponible y los dañados van a la bodega de cuarentena (antes se perdían).
+        const held = item.quarantine || item.quality_status !== 'approved';
         const targetWarehouseId = held ? quarantineRes.rows[0]?.id : receipt.target_warehouse_id;
         if (received > 0 && !targetWarehouseId) throw new NotFoundException('No existe una bodega de cuarentena configurada.');
         let batchId = item.batch_id || null;
@@ -328,6 +330,14 @@ export class ReceivingRepository {
           await client.query(`UPDATE warehouse_transfers SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM warehouse_transfer_items WHERE transfer_id=$1 AND received_quantity<quantity) THEN 'received' ELSE 'partial' END WHERE id=$1 AND company_id=$2`,[receipt.source_id,companyId]);
         } else {
           if (received > 0) {
+            // Costo vigente al confirmar: si la importación se reliquidó después de crear la recepción, manda la liquidación.
+            if (receipt.source_type === 'import' && item.source_line_id) {
+              const fresh = await client.query('SELECT unit_cost FROM import_items WHERE id=$1', [item.source_line_id]);
+              if (fresh.rowCount && fresh.rows[0].unit_cost !== null && Number(fresh.rows[0].unit_cost) !== Number(item.unit_cost)) {
+                item.unit_cost = fresh.rows[0].unit_cost;
+                await client.query('UPDATE goods_receipt_items SET unit_cost=$1 WHERE id=$2', [item.unit_cost, item.id]);
+              }
+            }
             const batch = await client.query(`INSERT INTO product_batches(import_id,product_id,batch_number,expiration_date,unit_cost)
               VALUES($1,$2,$3,$4,$5) RETURNING id`,[receipt.source_type==='import'?receipt.source_id:null,item.product_id,
                 item.batch_number||`${receipt.receipt_number}-${item.id.slice(0,8)}`,item.expiration_date||'2099-12-31',item.unit_cost||0]);
@@ -351,6 +361,18 @@ export class ReceivingRepository {
               await client.query(`INSERT INTO stock_movements(inventory_id,batch_id,movement_type,quantity_change,reference_id,notes,created_by)
                 VALUES($1,$2,'purchase',$3,$4,$5,$6)`,[inventory.rows[0].id,batchId,stocked,receiptId,
                   held?`Recepción en cuarentena ${receipt.receipt_number}`:`Recepción aprobada ${receipt.receipt_number}`,userId]);
+            }
+            if (!held && damaged > 0) {
+              const qWarehouse = quarantineRes.rows[0]?.id;
+              if (!qWarehouse) throw new NotFoundException('No existe una bodega de cuarentena configurada para los dañados.');
+              const qLocation = await client.query(`SELECT id,code FROM storage_locations WHERE warehouse_id=$1 AND company_id=$2 AND status='active' ORDER BY is_default DESC LIMIT 1`, [qWarehouse, companyId]);
+              if (!qLocation.rowCount) throw new NotFoundException('La bodega de cuarentena no tiene ubicación activa.');
+              const damagedStock = await client.query(`INSERT INTO inventory(batch_id,warehouse_id,storage_location_id,stock_status,quantity,bin_location)
+                VALUES($1,$2,$3,'damaged',$4,$5) ON CONFLICT(batch_id,warehouse_id,storage_location_id,stock_status)
+                DO UPDATE SET quantity=inventory.quantity+EXCLUDED.quantity,last_updated=CURRENT_TIMESTAMP RETURNING id`,
+                [batchId, qWarehouse, qLocation.rows[0].id, damaged, qLocation.rows[0].code]);
+              await client.query(`INSERT INTO stock_movements(inventory_id,batch_id,movement_type,quantity_change,reference_id,notes,created_by)
+                VALUES($1,$2,'purchase',$3,$4,$5,$6)`, [damagedStock.rows[0].id, batchId, damaged, receiptId, `Recepción con daño (a cuarentena) ${receipt.receipt_number}`, userId]);
             }
           }
           if (item.source_line_id && receipt.source_type==='purchase_order') {

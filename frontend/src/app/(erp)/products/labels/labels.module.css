@@ -1,0 +1,344 @@
+.page {
+  display: grid;
+  gap: var(--space-5);
+  padding: var(--space-6);
+  max-width: 1320px;
+}
+
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  justify-self: start;
+  color: var(--text-strong);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  text-decoration: none;
+}
+
+.layout {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(280px, 2fr);
+  gap: var(--space-4);
+  align-items: start;
+}
+
+@media (max-width: 900px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+.panel {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.panel h2,
+.previewTitle {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  color: var(--text-strong);
+}
+
+.searchBox {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-muted);
+}
+
+.searchBox > :last-child {
+  flex: 1;
+}
+
+.results,
+.items {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.results button {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+}
+
+.results button:hover {
+  background: var(--surface-sunken);
+}
+
+.results button span {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.items li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--line);
+  font-size: var(--text-sm);
+}
+
+.itemName {
+  display: grid;
+  min-width: 0;
+}
+
+.itemName small {
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.counter {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+}
+
+.counter button {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 30px;
+  border: 0;
+  background: var(--surface-sunken);
+  color: var(--text-strong);
+  cursor: pointer;
+}
+
+.counter input {
+  width: 44px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--text-strong);
+  font: inherit;
+  text-align: center;
+}
+
+.removeBtn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.removeBtn:hover {
+  background: var(--surface-sunken);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.muted {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--text-muted);
+}
+
+.note {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--info-bg);
+  color: var(--info-fg);
+  font-size: var(--text-sm);
+}
+
+/* ─── Etiquetas (mismas medidas en pantalla y en papel) ─── */
+.printArea {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.sheet {
+  display: grid;
+  box-sizing: border-box;
+  width: 210mm;
+  height: 297mm;
+  align-content: start;
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+}
+
+.label {
+  display: grid;
+  grid-template-rows: auto auto auto minmax(0, 1fr);
+  box-sizing: border-box;
+  padding: 1.5mm 2mm;
+  overflow: hidden;
+  background: #fff;
+  color: #000;
+  font-family: Arial, Helvetica, sans-serif;
+}
+
+.sheetMode .label {
+  outline: 1px dashed #d4d4d8;
+  outline-offset: -1px;
+}
+
+.rollLabel {
+  border: 1px solid #d4d4d8;
+  border-radius: 2mm;
+}
+
+.company {
+  font-size: 5.5pt;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font-size: 7.5pt;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2mm;
+}
+
+.price {
+  font-size: 11pt;
+  font-weight: 800;
+  line-height: 1.1;
+  white-space: nowrap;
+}
+
+.price small {
+  margin-left: 1mm;
+  font-size: 5pt;
+  font-weight: 400;
+}
+
+.sku {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 5.5pt;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.barcode {
+  min-height: 0;
+  padding-top: 0.5mm;
+}
+
+/* ─── Impresión: solo las etiquetas ─── */
+@media print {
+  :global(body) {
+    background: #fff !important;
+  }
+
+  :global(body *) {
+    visibility: hidden;
+  }
+
+  .printArea,
+  .printArea * {
+    visibility: visible;
+  }
+
+  .printArea {
+    position: absolute;
+    top: 0;
+    left: 0;
+    display: block;
+    gap: 0;
+  }
+
+  .noPrint {
+    display: none !important;
+  }
+
+  .sheet {
+    box-shadow: none;
+    break-after: page;
+  }
+
+  .sheetMode .label {
+    outline: none;
+  }
+
+  .rollLabel {
+    border: 0;
+    border-radius: 0;
+    break-after: page;
+  }
+}
+
+div.note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+/* Etiquetas anchas (p. ej. 105 × 29,7 mm): texto a la izquierda y código a la derecha. */
+.labelWide {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  grid-template-rows: auto auto minmax(0, 1fr);
+  column-gap: 3mm;
+  padding: 2mm 3mm;
+}
+
+.labelWide .company,
+.labelWide .name,
+.labelWide .row {
+  grid-column: 1;
+}
+
+.labelWide .name {
+  -webkit-line-clamp: 2 !important;
+}
+
+.labelWide .barcode {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+  padding-top: 0;
+}

@@ -1,10 +1,6 @@
-import Supplier360 from '../../Supplier360';
+import { redirect } from 'next/navigation';
 
-export default async function SupplierProfilePage({
-  params,
-}: {
-  params: Promise<{ supplierId: string }>;
-}) {
-  const { supplierId } = await params;
-  return <Supplier360 supplierId={supplierId} />;
+/** Proveedores se redujo a una sola pantalla (2026-12-01): las rutas antiguas llevan a la lista. */
+export default function SupplierLegacyRedirect() {
+  redirect('/suppliers');
 }

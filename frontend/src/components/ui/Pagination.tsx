@@ -19,7 +19,7 @@ function pageWindow(page: number, pages: number): Array<number | '…'> {
 /**
  * Paginación común del ERP: «Mostrando 11–20 de 57», saltos a primera/última página,
  * números de página y, opcionalmente, cuántas filas ver por página.
- * No se muestra si todo cabe en una página y no hay selector de tamaño.
+ * Con selector de tamaño se muestra siempre que haya registros; sin él, solo si hay más de una página.
  */
 export function Pagination({
   page,
@@ -39,7 +39,8 @@ export function Pagination({
   noun?: string;
 }) {
   const pages = Math.max(1, Math.ceil(total / pageSize));
-  if (total <= pageSize && (!onPageSize || total <= sizes[0])) return null;
+  // Las listas principales (con selector de tamaño) siempre muestran la barra; las tablas cortas, solo si hace falta.
+  if (total === 0 || (!onPageSize && total <= pageSize)) return null;
   const from = total ? (page - 1) * pageSize + 1 : 0;
   const to = Math.min(total, page * pageSize);
   const go = (p: number) => onPage(Math.min(pages, Math.max(1, p)));

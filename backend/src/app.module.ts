@@ -26,6 +26,7 @@ import { TmsModule } from './tms/tms.module';
 import { SecurityModule } from './security/security.module';
 import { PosModule } from './pos/pos.module';
 import { TaxModule } from './tax/tax-parameters.controller';
+import { BodegaModule } from './bodega/bodega.controller';
 
 @Module({
   imports: [
@@ -49,7 +50,8 @@ import { TaxModule } from './tax/tax-parameters.controller';
     TmsModule,
     SecurityModule,
     PosModule,
-    TaxModule
+    TaxModule,
+    BodegaModule
   ],
   controllers: [AppController],
   providers: [

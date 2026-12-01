@@ -98,6 +98,7 @@ export function ProductFormDialog({
   const [initial, setInitial] = useState<{ codes: string; attrs: string }>({ codes: '[]', attrs: '{}' });
   const [photo, setPhoto] = useState<{ file: File; url: string } | null>(null);
   const [saving, setSaving] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [preview, setPreview] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
 
@@ -162,6 +163,19 @@ export function ProductFormDialog({
     const target = Number(categoryOptions.find((c) => c.id === id)?.target_margin_percent);
     if (form.category_id && id !== form.category_id && Object.keys(attrs).length) setAttrs({});
     set({ category_id: id, ...(target ? { margin: String(target) } : {}) });
+  }
+
+  /** EAN-13 interno único (prefijo 20) que reserva el sistema. */
+  async function generateBarcode() {
+    setGenerating(true);
+    try {
+      const res = await api.post<{ barcode: string }>('/api/product-admin/barcodes/generate');
+      set({ barcode: res.barcode });
+    } catch (error) {
+      toast(message(error, 'No se pudo generar el código.'), 'error');
+    } finally {
+      setGenerating(false);
+    }
   }
 
   function generateSku() {
@@ -356,8 +370,13 @@ export function ProductFormDialog({
                         <Button variant="secondary" size="sm" icon={<Wand2 size={14} />} onClick={generateSku} aria-label="Generar SKU" title="Generar a partir del nombre" />
                       </div>
                     </Field>
-                    <Field label="Código de barras" hint="Lo lee el escáner del POS.">
-                      <Input value={form.barcode} onChange={(e) => set({ barcode: e.target.value })} />
+                    <Field label="Código de barras" hint={form.barcode ? 'Lo lee el escáner del POS.' : 'Si no trae uno de fábrica, genera uno interno.'}>
+                      <div className={styles.inline}>
+                        <Input value={form.barcode} onChange={(e) => set({ barcode: e.target.value })} />
+                        <Button variant="secondary" size="sm" loading={generating} disabled={Boolean(form.barcode)} onClick={() => void generateBarcode()} title="Generar un EAN-13 interno único">
+                          Generar
+                        </Button>
+                      </div>
                     </Field>
                     <Field label="Tipo de artículo">
                       <Select value={form.product_type} onChange={(e) => set({ product_type: e.target.value })}>

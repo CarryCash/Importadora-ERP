@@ -145,6 +145,7 @@ export function ProductSheet({ productId }: { productId: string }) {
           <span className={styles.priceDetail}>{formatMoney(p.base_price)} + IVA {formatNumber(p.iva_rate)} %</span>
           <div className={styles.heroActions}>
             {canWrite && !p.archived_at && <Button icon={<Pencil size={16} />} onClick={edit}>Editar</Button>}
+            <Link href={`/products/labels?ids=${p.id}`} className={styles.labelLink}><Barcode size={16} aria-hidden="true" /> Etiquetas</Link>
             {canWrite && <StatusActions productId={p.id} isActive={p.is_active} archived={Boolean(p.archived_at)} onChanged={() => void sheet.refresh()} />}
           </div>
         </aside>

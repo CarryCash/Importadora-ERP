@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, FileText, Pencil, Percent, Plus, Receipt, Tags } from 'lucide-react';
+import { AlertTriangle, Barcode, FileSpreadsheet, FileText, Pencil, Percent, Plus, Receipt, Tags } from 'lucide-react';
 import { Badge, Button, DataTable, Field, Input, PageHeader, Pagination, Select, type Column } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
 import { toQuery } from '@/lib/api/client';
@@ -43,7 +43,7 @@ export default function ProductsPage() {
   const [status, setStatus] = useState('active');
   const [alert, setAlert] = useState('');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = useState(10);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<ProductRow | 'new' | null>(null);
   const [bulk, setBulk] = useState<'price' | 'iva' | 'fix-iva' | null>(null);
@@ -176,6 +176,7 @@ export default function ProductsPage() {
           <>
             <Button variant="ghost" icon={<Tags size={16} />} onClick={() => router.push('/products/catalogs')}>Categorías y marcas</Button>
             <Button variant="ghost" icon={<Receipt size={16} />} onClick={() => router.push('/products/pricing')}>Listas de precios</Button>
+            {canWrite && <Button variant="secondary" icon={<FileSpreadsheet size={16} />} onClick={() => router.push('/products/import')}>Importar desde Excel</Button>}
             {canWrite && <Button icon={<Plus size={16} />} onClick={() => setEditing('new')}>Nuevo producto</Button>}
           </>
         }
@@ -253,6 +254,7 @@ export default function ProductsPage() {
           </label>
           <Button size="sm" variant="secondary" icon={<Percent size={14} />} disabled={!selected.size} onClick={() => setBulk('price')}>Cambiar precio</Button>
           <Button size="sm" variant="secondary" icon={<Receipt size={14} />} disabled={!selected.size} onClick={() => setBulk('iva')}>Cambiar IVA</Button>
+          <Button size="sm" variant="secondary" icon={<Barcode size={14} />} disabled={!selected.size} onClick={() => router.push(`/products/labels?ids=${[...selected].join(',')}`)}>Imprimir etiquetas</Button>
         </div>
       )}
 
@@ -273,7 +275,7 @@ export default function ProductsPage() {
         pageSize={pageSize}
         total={total}
         noun="productos"
-        sizes={[25, 50, 100]}
+        sizes={[10, 25, 50, 100]}
         onPage={(p) => {
           setPage(p);
           setSelected(new Set());

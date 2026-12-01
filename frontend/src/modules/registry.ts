@@ -192,17 +192,8 @@ export const MODULES: ErpModule[] = [
     family: 'business',
     icon: Factory,
     path: '/suppliers',
-    // Sin "Evaluación y riesgos" ni "Análisis" (retiradas, ver RETIRED_ROUTES). Categorías se usa
-    // en el alta de proveedores y Configuración tiene la política de aprobación: se quedan.
-    children: [
-      { label: 'Resumen', path: '/suppliers' },
-      { label: 'Nacionales', path: '/suppliers/national' },
-      { label: 'Del exterior', path: '/suppliers/international' },
-      { label: 'Aprobaciones', path: '/suppliers/approvals' },
-      { label: 'Documentos', path: '/suppliers/documents' },
-      { label: 'Categorías', path: '/suppliers/categories' },
-      { label: 'Configuración', path: '/suppliers/settings' },
-    ],
+    // Reducido a una sola pantalla (2026-12-01): lista, ficha y formulario corto enfocado en
+    // Ecuador. Aprobaciones, documentos, categorías, configuración y la vista 360 se retiraron.
     access: { anyPermission: ['suppliers.read'] },
     status: 'available',
   },
@@ -255,12 +246,11 @@ export const MODULES: ErpModule[] = [
     path: '/receiving',
     children: [
       { label: 'Recepción', path: '/receiving' },
-      { label: 'Almacenamiento', path: '/storage' },
       { label: 'Despacho', path: '/dispatch' },
       { label: 'Transferencias', path: '/transfers' },
-      { label: 'Bodegas y ubicaciones', path: '/logistics/configuration' },
+      { label: 'Bodegas y ubicaciones', path: '/warehouses' },
     ],
-    activePrefixes: ['/receiving', '/storage', '/dispatch', '/transfers', '/logistics/configuration'],
+    activePrefixes: ['/receiving', '/storage', '/dispatch', '/transfers', '/warehouses', '/logistics/configuration'],
     access: { anyPermission: LOGISTICS_PERMISSIONS },
     status: 'available',
   },
@@ -420,8 +410,6 @@ export const RETIRED_ROUTES: Array<{ path: string; name: string; reason: string 
   { path: '/logistics/inventory-traceability', name: 'Inventarios y trazabilidad', reason: 'Duplicaba el módulo Inventario.' },
   { path: '/sales', name: 'Ventas (carrito del back-office)', reason: 'Las ventas se hacen en el punto de venta (/pos) y se controlan en Cajas y turnos.' },
   { path: '/products/advanced', name: 'Herramientas avanzadas de productos', reason: 'Todo lo de «Avanzado» está ahora en la ficha del producto y en Categorías y marcas.' },
-  { path: '/suppliers/evaluation', name: 'Evaluación y riesgos de proveedores', reason: 'Es de compras corporativas; se puede recuperar si hace falta.' },
-  { path: '/suppliers/analysis', name: 'Análisis de proveedores', reason: 'Es de compras corporativas; se puede recuperar si hace falta.' },
 ];
 
 /** Pantalla retirada a la que corresponde la URL (coincidencia exacta o subruta), o null. */

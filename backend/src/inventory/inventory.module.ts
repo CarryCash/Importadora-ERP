@@ -6,9 +6,10 @@ import { StockMovementsRepository } from './stock-movements.repository';
 import { WarehousesRepository } from './warehouses.repository';
 import { FifoService } from './fifo.service';
 import { MovementService } from './movement.service';
+import { InventoryAdminController, InventoryAdminService } from './inventory-admin.controller';
 
 @Module({
-  controllers: [InventoryController],
+  controllers: [InventoryController, InventoryAdminController],
   providers: [
     InventoryService,
     InventoryRepository,
@@ -16,6 +17,7 @@ import { MovementService } from './movement.service';
     WarehousesRepository,
     FifoService,
     MovementService,
+    InventoryAdminService,
   ],
   exports: [
     InventoryService,

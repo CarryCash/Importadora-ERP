@@ -1,5 +1,6 @@
-import LogisticsPage from '../page';
+import { redirect } from 'next/navigation';
 
-export default function LogisticsConfigurationPage() {
-  return <LogisticsPage initialView="configuration" />;
+/** Bodega se simplificó (2026-12-01): ubicaciones y reubicación están en Bodegas y ubicaciones. */
+export default function BodegaLegacyRedirect() {
+  redirect('/warehouses');
 }

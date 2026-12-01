@@ -180,6 +180,8 @@ export class ImportsRepository {
         'SELECT id, expected_quantity, received_quantity, fob_unit_price, ad_valorem_rate FROM import_items WHERE import_id=$1 ORDER BY created_at, id',
         [id],
       );
+      const openReceipt = await client.query(`SELECT receipt_number FROM goods_receipts WHERE company_id=$1 AND source_type='import' AND source_id=$2 AND status IN ('in_progress','inspection','ready') LIMIT 1`, [companyId, id]);
+      if (openReceipt.rowCount) throw new BadRequestException(`La recepción ${openReceipt.rows[0].receipt_number} de esta importación está en curso: termínala o anúlala antes de reliquidar.`);
       if (items.rows.some((row: any) => Number(row.received_quantity) > 0)) {
         throw new BadRequestException('Ya se recibió mercadería de esta importación: su costo está en el inventario y no se puede reliquidar.');
       }
