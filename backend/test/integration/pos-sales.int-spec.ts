@@ -78,7 +78,10 @@ describe('POS: ventas (Etapa 2.3)', () => {
     );
     product = { id: row.rows[0].id, sku, inventoryId: inventory.rows[0].id };
 
+    // Cada cajero abre solo la caja que le asignó el administrador (D20).
+    expect((await api(app, a.token).put(`/api/pos/cashiers/${cashier.userId}/assignment`, { terminal_id: terminal })).status).toBe(200);
     const opened = await api(app, cashier.token).post('/api/pos/sessions', { terminal_id: terminal, opening_float: 20 });
+    expect(opened.status).toBe(201);
     session = opened.body.session.id;
   });
 
@@ -142,7 +145,7 @@ describe('POS: ventas (Etapa 2.3)', () => {
     const sequence = await lastSequence();
     const preview = await api(app, cashier.token).post('/api/pos/sales/preview', { items: [unit(3)] });
     expect(preview.status).toBe(201);
-    expect(preview.body).toEqual({ subtotal: 30, discount_amount: 0, tax: 4.5, total_amount: 34.5 });
+    expect(preview.body).toMatchObject({ subtotal: 30, discount_amount: 0, tax: 4.5, total_amount: 34.5, requires_authorization: false });
     expect(await stock()).toBe(before);
     expect(await lastSequence()).toBe(sequence);
     expect((await api(app, otherCashier.token).post('/api/pos/sales/preview', { items: [unit(1)] })).status).toBe(409);
@@ -163,7 +166,8 @@ describe('POS: ventas (Etapa 2.3)', () => {
     // La hora del ticket es la real (sales.created_at guarda UTC sin zona; se devuelve con zona).
     expect(Math.abs(new Date(ticket.body.created_at).getTime() - Date.now())).toBeLessThan(5 * 60_000);
     expect(ticket.body.items[0]).toMatchObject({ quantity: 2, unit_price: 10, tax_rate: 15 });
-    expect(ticket.body.payments).toEqual([{ method: 'cash', amount: 23, tendered_amount: 30, change: 7, reference: null }]);
+    expect(ticket.body.payments).toHaveLength(1);
+    expect(ticket.body.payments[0]).toMatchObject({ method: 'cash', amount: 23, tendered_amount: 30, change: 7, reference: null });
 
     expect((await api(app, otherCashier.token).get(`/api/pos/sales/${cashSale}`)).status).toBe(404);
     expect((await api(app, a.token).get(`/api/pos/sales/${cashSale}`)).status).toBe(200);

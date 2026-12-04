@@ -70,11 +70,24 @@ describe('POS: cajas y sesiones (Etapa 2.2)', () => {
       expect((await asA.post('/api/pos/terminals', { branch_id: a.branchId, code: `${MARK}-4`, name: 'Mal punto', emission_point: '1' })).status).toBe(400);
     });
 
-    it('el cajero ve las cajas pero no puede crearlas (403)', async () => {
+    it('sin caja asignada el cajero no ve cajas ni abre turno; el administrador le asigna una (D20)', async () => {
+      const asCashier = api(app, cashier1.token);
+      expect((await asCashier.get('/api/pos/terminals')).body).toEqual([]);
+      const denied = await asCashier.post('/api/pos/sessions', { terminal_id: terminal1, opening_float: 10 });
+      expect(denied.status).toBe(403);
+      expect(denied.body.message).toMatch(/No tienes una caja asignada/);
+
+      expect((await asCashier.put(`/api/pos/cashiers/${cashier1.userId}/assignment`, { terminal_id: terminal1 })).status).toBe(403);
+      const asAdmin = api(app, a.token);
+      expect((await asAdmin.put(`/api/pos/cashiers/${cashier1.userId}/assignment`, { terminal_id: terminal1 })).status).toBe(200);
+      expect((await asAdmin.put(`/api/pos/cashiers/${cashier2.userId}/assignment`, { terminal_id: terminal2 })).status).toBe(200);
+    });
+
+    it('el cajero solo ve la caja que tiene asignada y no puede crear cajas (403)', async () => {
       const asCashier = api(app, cashier1.token);
       const list = await asCashier.get('/api/pos/terminals');
       expect(list.status).toBe(200);
-      expect(list.body.map((t: { id: string }) => t.id)).toEqual(expect.arrayContaining([terminal1, terminal2]));
+      expect(list.body.map((t: { id: string }) => t.id)).toEqual([terminal1]);
       expect((await asCashier.post('/api/pos/terminals', { branch_id: a.branchId, code: `${MARK}-9`, name: 'X' })).status).toBe(403);
     });
   });
@@ -87,11 +100,21 @@ describe('POS: cajas y sesiones (Etapa 2.2)', () => {
       expect(opened.body.cash.expected).toBe(50);
       session1 = opened.body.session.id;
 
-      const busyTerminal = await api(app, cashier2.token).post('/api/pos/sessions', { terminal_id: terminal1, opening_float: 10 });
+      // Otro cajero no abre una caja que no es la suya.
+      const notOwn = await api(app, cashier2.token).post('/api/pos/sessions', { terminal_id: terminal1, opening_float: 10 });
+      expect(notOwn.status).toBe(403);
+      expect(notOwn.body.message).toMatch(/no es la caja que tienes asignada/);
+
+      // Un supervisor puede abrir cualquier caja, pero no una que ya tiene turno abierto.
+      const busyTerminal = await api(app, a.token).post('/api/pos/sessions', { terminal_id: terminal1, opening_float: 10 });
       expect(busyTerminal.status).toBe(409);
       expect(busyTerminal.body.message).toMatch(/ya tiene una sesión abierta/);
 
+      // Si le cambian la caja con el turno abierto, no abre un segundo turno.
+      const asAdmin = api(app, a.token);
+      await asAdmin.put(`/api/pos/cashiers/${cashier1.userId}/assignment`, { terminal_id: terminal2 });
       const secondOwn = await api(app, cashier1.token).post('/api/pos/sessions', { terminal_id: terminal2, opening_float: 10 });
+      await asAdmin.put(`/api/pos/cashiers/${cashier1.userId}/assignment`, { terminal_id: terminal1 });
       expect(secondOwn.status).toBe(409);
       expect(secondOwn.body.message).toMatch(/Ya tienes una sesión/);
 

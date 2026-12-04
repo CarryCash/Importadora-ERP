@@ -202,5 +202,10 @@ export function api(app: INestApplication, token: string) {
         .patch(path)
         .set('Authorization', `Bearer ${token}`)
         .send(body ?? {}),
+    put: (path: string, body?: object) =>
+      request(server)
+        .put(path)
+        .set('Authorization', `Bearer ${token}`)
+        .send(body ?? {}),
   };
 }
