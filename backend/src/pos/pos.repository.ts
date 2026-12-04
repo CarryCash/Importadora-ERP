@@ -475,7 +475,7 @@ export class PosRepository {
   }
 
   /** Fondo + cobros en efectivo de ventas no anuladas + ingresos − egresos. */
-  private async expectedCash(client: Client, session: { id: string; company_id: string; opening_float: string }) {
+  async expectedCash(client: Client, session: { id: string; company_id: string; opening_float: string }) {
     const result = await client.query(
       `SELECT
          COALESCE((SELECT SUM(p.amount) FROM sale_payments p JOIN sales s ON s.id = p.sale_id

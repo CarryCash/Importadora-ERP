@@ -6,7 +6,7 @@ import { api, toQuery } from '@/lib/api/client';
  */
 
 /** Tipo de pago (decide la lógica: el efectivo entra al arqueo). Los nombres los configura el admin. */
-export type PaymentMethod = 'cash' | 'card' | 'transfer' | 'mobile_payment' | 'cheque' | 'other';
+export type PaymentMethod = 'cash' | 'card' | 'transfer' | 'mobile_payment' | 'cheque' | 'other' | 'credit_note';
 
 export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   cash: 'Efectivo',
@@ -15,6 +15,7 @@ export const PAYMENT_LABELS: Record<PaymentMethod, string> = {
   mobile_payment: 'Pago móvil',
   cheque: 'Cheque',
   other: 'Otro',
+  credit_note: 'Nota de crédito',
 };
 
 /** Forma de pago configurada en Empresa → Formas de pago. */
@@ -184,6 +185,7 @@ export interface PaymentInput {
   amount: number;
   tendered_amount?: number;
   reference?: string;
+  credit_note_id?: string;
 }
 
 export interface SaleResult {
@@ -260,7 +262,11 @@ export const posApi = {
   createCustomer: (body: NewCustomer) => api.post<PosCustomer>('/api/pos/customers', body),
   priceLists: (customerId: string | null) => api.get<PriceList[]>(`/api/pos/price-lists${toQuery({ customer_id: customerId ?? undefined })}`),
   preview: (body: SaleDraft) => api.post<SalePreview>('/api/pos/sales/preview', body),
-  authorize: (body: { username: string; password: string; max_percent: number }) => api.post<Authorization>('/api/pos/authorizations', body),
+  authorize: (body: { username: string; password: string; max_percent?: number; action?: 'discount' | 'return' }) => api.post<Authorization>('/api/pos/authorizations', body),
+  // Devoluciones de clientes y notas de crédito (D38).
+  returnLookup: (number: string) => api.get<ReturnLookup>(`/api/pos/returns/lookup${toQuery({ number })}`),
+  createReturn: (body: ReturnInput) => api.post<ReturnResult>('/api/pos/returns', body),
+  creditNotes: (customerId: string) => api.get<CreditNote[]>(`/api/pos/customers/${customerId}/credit-notes`),
   /** La clave se genera al abrir el cobro y se reutiliza en cada reintento: el backend no duplica la venta. */
   sell: (body: SaleDraft & { payments: PaymentInput[] }, idempotencyKey: string) =>
     api.post<SaleResult>('/api/pos/sales', body, { headers: { 'Idempotency-Key': idempotencyKey } }),
@@ -286,4 +292,65 @@ export function estimateCart(lines: CartLine[], generalDiscount = 0) {
   }
   const discount = cents(subtotal * (generalDiscount / 100));
   return { subtotal: cents(subtotal), discount, tax: cents(tax), total: cents(subtotal - discount + tax) };
+}
+
+/** Venta encontrada para devolver: lo que queda por devolver de cada línea y cuánto se reembolsa por unidad. */
+export interface ReturnLookup {
+  id: string;
+  sale_number: string;
+  created_at: string;
+  total_amount: number;
+  customer_id: string | null;
+  customer_name: string | null;
+  customer_identification: string | null;
+  customer_credit_balance: number;
+  blocked: string | null;
+  lines: Array<{ sale_item_id: string; product: string; sku: string | null; quantity: number; returned: number; returnable: number; unit_refund: number }>;
+}
+
+export interface ReturnInput {
+  sale_id: string;
+  refund_method: 'cash' | 'credit_note';
+  reason: string;
+  items: Array<{ sale_item_id: string; quantity: number; condition: 'good' | 'damaged' }>;
+  authorization_id?: string;
+}
+
+export interface ReturnResult {
+  id: string;
+  return_number: string;
+  refund_amount: number;
+  refund_method: 'cash' | 'credit_note';
+  credit_note: { id: string; credit_number: string } | null;
+}
+
+export interface ReturnReceipt {
+  id: string;
+  return_number: string;
+  reason: string;
+  refund_amount: number;
+  refund_method: 'cash' | 'credit_note';
+  created_at: string;
+  sale_number: string;
+  customer_name: string | null;
+  customer_identification: string | null;
+  created_by_name: string | null;
+  authorized_by_name: string | null;
+  credit_number: string | null;
+  credit_balance: number | null;
+  terminal_code: string | null;
+  company_trade_name: string | null;
+  company_legal_name: string | null;
+  company_tax_id: string | null;
+  branch_name: string;
+  branch_address: string | null;
+  items: Array<{ product: string; sku: string | null; quantity: number; condition: string; refund_amount: number }>;
+}
+
+export interface CreditNote {
+  id: string;
+  credit_number: string;
+  amount: number;
+  balance: number;
+  created_at: string;
 }

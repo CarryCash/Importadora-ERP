@@ -364,11 +364,30 @@ export class SalesRepository {
           pay.method = m.kind;
           paymentMethodId = m.id;
         }
-        if (!['cash', 'card', 'transfer', 'mobile_payment', 'cheque', 'other'].includes(pay.method)) {
+        if (!['cash', 'card', 'transfer', 'mobile_payment', 'cheque', 'other', 'credit_note'].includes(pay.method)) {
           throw new BadRequestException('Método de pago no válido.');
         }
         if (totalPaid + amount > totalAmount + 0.01) {
           throw new BadRequestException('El pago supera el total de la venta.');
+        }
+        // Nota de crédito interna (D38): saldo a favor del mismo cliente; se descuenta del saldo.
+        let creditNoteId: string | null = null;
+        if (pay.method === 'credit_note') {
+          if (!customer_id) throw new BadRequestException('La nota de crédito se usa solo con el cliente a quien se emitió.');
+          if (typeof pay.credit_note_id !== 'string' || !/^[0-9a-f-]{36}$/i.test(pay.credit_note_id)) throw new BadRequestException('Elige la nota de crédito.');
+          const note = await client.query(
+            `SELECT id, credit_number, balance FROM customer_credit_notes WHERE id = $1 AND company_id = $2 AND customer_id = $3 AND status = 'open' FOR UPDATE`,
+            [pay.credit_note_id, company_id, customer_id],
+          );
+          if (!note.rowCount) throw new BadRequestException('La nota de crédito no existe, ya se usó o es de otro cliente.');
+          if (amount > Number(note.rows[0].balance) + 0.005) throw new BadRequestException(`La nota de crédito ${note.rows[0].credit_number} tiene un saldo de ${Number(note.rows[0].balance).toFixed(2)}.`);
+          await client.query(
+            `UPDATE customer_credit_notes SET balance = balance - $2, status = CASE WHEN balance - $2 <= 0.005 THEN 'used' ELSE 'open' END WHERE id = $1`,
+            [note.rows[0].id, amount],
+          );
+          await client.query('INSERT INTO customer_credit_note_uses(credit_note_id, sale_id, amount) VALUES ($1, $2, $3)', [note.rows[0].id, saleId, amount]);
+          creditNoteId = note.rows[0].id;
+          pay.reference = pay.reference || note.rows[0].credit_number;
         }
         // Efectivo entregado por el cliente: el vuelto es entregado − aplicado.
         let tendered: number | null = null;
@@ -379,9 +398,9 @@ export class SalesRepository {
           changeGiven = roundCurrency(changeGiven + tendered - amount);
         }
         await client.query(
-          `INSERT INTO sale_payments (sale_id, method, amount, reference, cost_center_id, tendered_amount, payment_method_id)
-           VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-          [saleId, pay.method, amount, pay.reference ?? null, costCenterId, tendered, paymentMethodId],
+          `INSERT INTO sale_payments (sale_id, method, amount, reference, cost_center_id, tendered_amount, payment_method_id, credit_note_id)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [saleId, pay.method, amount, pay.reference ?? null, costCenterId, tendered, paymentMethodId, creditNoteId],
         );
         totalPaid += amount;
       }
@@ -518,6 +537,14 @@ export class SalesRepository {
       }
       if (saleRes.rows[0].cash_session_id && !posVoid) {
         throw new BadRequestException('Esta venta es del punto de venta: anúlala desde el POS mientras su caja esté abierta; si la caja ya se cerró, registra una devolución.');
+      }
+      // Con devoluciones registradas ya no se anula (el stock y el dinero ya se movieron en parte).
+      const returned = await client.query(`SELECT return_number FROM returns WHERE sale_id = $1 AND direction = 'customer' LIMIT 1`, [id]);
+      if (returned.rowCount) throw new BadRequestException(`La venta tiene la devolución ${returned.rows[0].return_number}: no se anula; registra otra devolución por el resto.`);
+      // Lo pagado con notas de crédito vuelve a su saldo.
+      const uses = await client.query('UPDATE customer_credit_note_uses SET reverted_at = now() WHERE sale_id = $1 AND reverted_at IS NULL RETURNING credit_note_id, amount', [id]);
+      for (const use of uses.rows) {
+        await client.query(`UPDATE customer_credit_notes SET balance = balance + $2, status = 'open' WHERE id = $1`, [use.credit_note_id, use.amount]);
       }
 
       const fulfillment = await client.query(`SELECT status FROM fulfillment_orders WHERE sale_id=$1 AND status<>'cancelled' LIMIT 1`,[id]);

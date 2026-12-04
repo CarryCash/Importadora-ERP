@@ -4,6 +4,7 @@ import { Permissions } from '../auth/permissions.decorator';
 import { PosService } from './pos.service';
 import { PosPolicyService } from './pos-policy.service';
 import { PosSalesService } from './pos-sales.service';
+import { PosReturnsService } from './pos-returns.service';
 
 type AuthRequest = Request & { user?: { roles?: string[] } };
 
@@ -13,6 +14,7 @@ export class PosSalesController {
   constructor(
     private readonly service: PosSalesService,
     private readonly policy: PosPolicyService,
+    private readonly returns: PosReturnsService,
   ) {}
 
   private actor(req: AuthRequest) {
@@ -38,6 +40,19 @@ export class PosSalesController {
   void(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.service.voidSale(this.actor(req), id, body);
   }
+
+  // ─── Devoluciones de clientes y notas de crédito (D38) ───
+  @Get('returns/lookup') @Permissions('pos.access')
+  returnLookup(@Req() req: AuthRequest, @Query('number') number: string) { return this.returns.lookup(this.actor(req), number); }
+
+  @Post('returns') @Permissions('pos.access')
+  createReturn(@Req() req: AuthRequest, @Body() body: unknown) { return this.returns.create(this.actor(req), body); }
+
+  @Get('returns/:id') @Permissions('pos.access')
+  returnReceipt(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string) { return this.returns.receipt(this.actor(req), id); }
+
+  @Get('customers/:id/credit-notes') @Permissions('pos.access')
+  creditNotes(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string) { return this.returns.creditNotes(this.actor(req), id); }
 
   @Get('catalog') @Permissions('pos.access')
   catalog(@Req() req: AuthRequest, @Query('q') q: string) {

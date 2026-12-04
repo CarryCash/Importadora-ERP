@@ -13,6 +13,7 @@ import {
   PlayCircle,
   Plus,
   ScanBarcode,
+  RotateCcw,
   Search,
   Trash2,
   UserRound,
@@ -38,6 +39,7 @@ import {
   type SessionReport,
 } from '../pos-api';
 import { PaymentDialog } from './PaymentDialog';
+import { ReturnDialog } from './ReturnDialog';
 import { CloseSessionDialog, MovementDialog, ReportDialog, TicketDialog } from './Dialogs';
 import {
   CustomerDialog,
@@ -60,6 +62,7 @@ type Modal =
   | { kind: 'supervisor'; percent: number; limit: number }
   | { kind: 'held' }
   | { kind: 'history' }
+  | { kind: 'return' }
   | null;
 
 interface PosSettings {
@@ -386,6 +389,9 @@ export function Register({
           <Button variant="secondary" size="sm" icon={<History size={14} />} onClick={() => setModal({ kind: 'history' })}>
             Ventas del turno
           </Button>
+          <Button variant="secondary" size="sm" icon={<RotateCcw size={14} />} onClick={() => setModal({ kind: 'return' })}>
+            Devolución
+          </Button>
           <Button variant="secondary" size="sm" icon={<ArrowDownUp size={14} />} onClick={() => setModal({ kind: 'movement' })}>
             Ingreso / egreso
           </Button>
@@ -632,6 +638,7 @@ export function Register({
       )}
       {modal?.kind === 'ticket' && <TicketDialog saleId={modal.saleId} reprint={modal.reprint} onClose={closeModal} />}
       {modal?.kind === 'movement' && <MovementDialog sessionId={session.id} onClose={closeModal} />}
+      {modal?.kind === 'return' && <ReturnDialog canAuthorize={canVoid} onClose={closeModal} />}
       {modal?.kind === 'report' && <ReportDialog sessionId={session.id} onClose={closeModal} />}
       {modal?.kind === 'close' && (
         <CloseSessionDialog

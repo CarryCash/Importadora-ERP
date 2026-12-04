@@ -61,6 +61,9 @@ export class BodegaController {
   @Post('dispatch/orders/:id/prepare') @Permissions('dispatch.pick')
   prepare(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.prepare(req.user.company_id, req.user.sub, id, body); }
 
+  @Post('dispatch/orders/:id/cancel') @Permissions('dispatch.manage')
+  cancelDispatch(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.cancelDispatchOrder(req.user.company_id, req.user.sub, id, body); }
+
   @Post('dispatch/orders/:id/ship') @Permissions('dispatch.confirm')
   ship(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.ship(req.user.company_id, req.user.sub, id, body); }
 

@@ -57,9 +57,12 @@ export class PosPolicyService {
   async authorize(actor: PosActor, body: any) {
     const username = String(body?.username ?? '').trim();
     const password = String(body?.password ?? '');
-    const maxPercent = Number(body?.max_percent);
+    // Qué se autoriza: un descuento (hasta max_percent) o una devolución de cliente (D38).
+    const action: 'discount' | 'return' = body?.action === 'return' ? 'return' : 'discount';
+    const maxPercent = action === 'return' ? 0 : Number(body?.max_percent);
     if (!username || !password) throw new BadRequestException('Escribe el usuario y la clave del supervisor.');
-    if (!Number.isFinite(maxPercent) || maxPercent <= 0 || maxPercent > 100) throw new BadRequestException('El descuento a autorizar no es válido.');
+    if (action === 'discount' && (!Number.isFinite(maxPercent) || maxPercent <= 0 || maxPercent > 100)) throw new BadRequestException('El descuento a autorizar no es válido.');
+    const permission = action === 'return' ? 'pos.void' : 'pos.discount';
 
     const session = await this.db.query(
       `SELECT id FROM cash_sessions WHERE company_id = $1 AND cashier_id = $2 AND status = 'open'`,
@@ -88,20 +91,20 @@ export class PosPolicyService {
     }
     const allowed = await this.db.query(
       `SELECT 1 FROM company_user_roles ur JOIN role_permissions rp ON rp.company_id = ur.company_id AND rp.role = ur.role_key
-       WHERE ur.user_id = $1 AND ur.company_id = $2 AND rp.permission_key = 'pos.discount' AND rp.allowed LIMIT 1`,
-      [supervisor.id, actor.companyId],
+       WHERE ur.user_id = $1 AND ur.company_id = $2 AND rp.permission_key = $3 AND rp.allowed LIMIT 1`,
+      [supervisor.id, actor.companyId, permission],
     );
     if (!allowed.rowCount) {
-      await this.audit(actor, 'pos.auth_fail', { username, reason: 'sin permiso pos.discount' });
-      throw new ForbiddenException('Ese usuario no puede autorizar descuentos.');
+      await this.audit(actor, 'pos.auth_fail', { username, reason: `sin permiso ${permission}` });
+      throw new ForbiddenException(action === 'return' ? 'Ese usuario no puede autorizar devoluciones.' : 'Ese usuario no puede autorizar descuentos.');
     }
     const auth = await this.db.query(
       `INSERT INTO pos_authorizations(company_id, session_id, supervisor_id, requested_by, action, max_percent, expires_at)
-       VALUES ($1, $2, $3, $4, 'discount', $5, now() + make_interval(mins => $6)) RETURNING id, expires_at`,
-      [actor.companyId, session.rows[0].id, supervisor.id, actor.userId, maxPercent, AUTH_MINUTES],
+       VALUES ($1, $2, $3, $4, $7, $5, now() + make_interval(mins => $6)) RETURNING id, expires_at`,
+      [actor.companyId, session.rows[0].id, supervisor.id, actor.userId, maxPercent, AUTH_MINUTES, action],
     );
-    await this.audit(actor, 'pos.auth', { supervisor_id: supervisor.id, max_percent: maxPercent });
-    return { authorization_id: auth.rows[0].id, supervisor_name: supervisor.full_name, max_percent: maxPercent, expires_at: auth.rows[0].expires_at };
+    await this.audit(actor, 'pos.auth', { supervisor_id: supervisor.id, action, max_percent: maxPercent });
+    return { authorization_id: auth.rows[0].id, supervisor_id: supervisor.id, supervisor_name: supervisor.full_name, action, max_percent: maxPercent, expires_at: auth.rows[0].expires_at };
   }
 
   /** Descuento efectivo máximo (%) de un carrito: combina el descuento de línea con el general. */
@@ -136,6 +139,23 @@ export class PosPolicyService {
     }
     if (consume) await client.query('UPDATE pos_authorizations SET used_at = now() WHERE id = $1', [authId]);
     return authId as string;
+  }
+
+  /**
+   * Autorización de supervisor para una devolución: vigente, sin usar, pedida por este usuario
+   * en su caja abierta. Se consume dentro de la transacción de la devolución. Devuelve el supervisor.
+   */
+  async consumeReturnAuthorization(client: any, actor: PosActor, sessionId: string, authId: unknown) {
+    if (typeof authId !== 'string' || !authId) throw new ForbiddenException('La devolución necesita la clave de un supervisor.');
+    const auth = await client.query(
+      `SELECT id, supervisor_id FROM pos_authorizations
+       WHERE id = $1 AND company_id = $2 AND session_id = $3 AND requested_by = $4 AND action = 'return'
+         AND used_at IS NULL AND expires_at > now() FOR UPDATE`,
+      [authId, actor.companyId, sessionId, actor.userId],
+    );
+    if (!auth.rowCount) throw new ForbiddenException('La autorización del supervisor venció o ya se usó. Pídela de nuevo.');
+    await client.query('UPDATE pos_authorizations SET used_at = now() WHERE id = $1', [authId]);
+    return auth.rows[0].supervisor_id as string;
   }
 
   private async audit(actor: PosActor, action: string, changes: unknown) {

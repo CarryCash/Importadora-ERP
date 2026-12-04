@@ -605,6 +605,69 @@ export class BodegaService {
     return this.dispatchRepo.order(companyId, orderId);
   }
 
+  /**
+   * Anula un pedido que todavía no salió (D38): libera lo reservado y lo ya recogido en la zona de
+   * despacho. La venta vuelve a «Ventas por despachar» y, si es del POS, se puede anular en la caja.
+   * El disponible no cambia: la venta ya lo descontó al cobrar.
+   */
+  async cancelDispatchOrder(companyId: string, userId: string, orderId: string, body: any) {
+    const reason = String(body?.reason ?? '').trim().slice(0, 300);
+    if (reason.length < 5) throw new BadRequestException('Explica por qué se anula el pedido (mínimo 5 caracteres).');
+    const client = await this.db.getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const order = (await client.query(`SELECT id, fulfillment_number, status FROM fulfillment_orders WHERE id = $1 AND company_id = $2 FOR UPDATE`, [orderId, companyId])).rows[0];
+      if (!order) throw new NotFoundException('Pedido no encontrado.');
+      if (order.status === 'cancelled') throw new ConflictException('El pedido ya está anulado.');
+      const shipped = (await client.query('SELECT COALESCE(SUM(dispatched_quantity), 0)::int n FROM fulfillment_items WHERE fulfillment_order_id = $1', [orderId])).rows[0].n;
+      if (['dispatched', 'partially_dispatched'].includes(order.status) || shipped > 0) {
+        throw new ConflictException('El pedido ya salió con guía de remisión: no se anula. Registra una devolución.');
+      }
+      const note = `Anulación de pedido ${order.fulfillment_number}: ${reason}`;
+      const items = (await client.query('SELECT id, batch_id, reserved_inventory_id, ordered_quantity, picked_quantity FROM fulfillment_items WHERE fulfillment_order_id = $1 FOR UPDATE', [orderId])).rows;
+      for (const item of items) {
+        // Lo que sigue reservado en su ubicación (no se recogió).
+        const pending = Number(item.ordered_quantity) - Number(item.picked_quantity);
+        if (pending > 0) {
+          const r = await client.query('UPDATE inventory SET quantity = quantity - $1, last_updated = CURRENT_TIMESTAMP WHERE id = $2 AND quantity >= $1 RETURNING id', [pending, item.reserved_inventory_id]);
+          if (!r.rowCount) throw new ConflictException('La reserva del pedido no coincide con el inventario; revisa el kardex.');
+          await client.query(`INSERT INTO stock_movements(inventory_id, batch_id, movement_type, quantity_change, reference_id, notes, created_by) VALUES ($1, $2, 'adjustment', $3, $4, $5, $6)`,
+            [item.reserved_inventory_id, item.batch_id, -pending, orderId, note, userId]);
+        }
+        // Lo recogido que está en la zona de despacho.
+        const picks = (await client.query(
+          `SELECT fp.id, fp.inventory_id, fp.quantity - fp.dispatched_quantity qty FROM fulfillment_picks fp JOIN fulfillment_wave_items wi ON wi.id = fp.wave_item_id
+           WHERE wi.fulfillment_item_id = $1 AND fp.quantity > fp.dispatched_quantity FOR UPDATE OF fp`,
+          [item.id],
+        )).rows;
+        for (const pick of picks) {
+          const qty = Number(pick.qty);
+          const r = await client.query('UPDATE inventory SET quantity = quantity - $1, last_updated = CURRENT_TIMESTAMP WHERE id = $2 AND quantity >= $1 RETURNING id', [qty, pick.inventory_id]);
+          if (!r.rowCount) throw new ConflictException('Lo recogido no coincide con el inventario de la zona de despacho.');
+          await client.query(`INSERT INTO stock_movements(inventory_id, batch_id, movement_type, quantity_change, reference_id, notes, created_by) VALUES ($1, $2, 'adjustment', $3, $4, $5, $6)`,
+            [pick.inventory_id, item.batch_id, -qty, orderId, note, userId]);
+        }
+      }
+      await client.query(
+        `UPDATE fulfillment_orders SET status = 'cancelled', cancelled_at = now(), cancelled_by = $3, cancel_reason = $4, updated_at = CURRENT_TIMESTAMP WHERE id = $1 AND company_id = $2`,
+        [orderId, companyId, userId, reason],
+      );
+      await client.query(`UPDATE fulfillment_waves w SET status = 'cancelled' WHERE w.status IN ('open', 'picking') AND EXISTS (SELECT 1 FROM fulfillment_wave_orders wo WHERE wo.wave_id = w.id AND wo.fulfillment_order_id = $1)
+                          AND NOT EXISTS (SELECT 1 FROM fulfillment_wave_orders wo JOIN fulfillment_orders f ON f.id = wo.fulfillment_order_id WHERE wo.wave_id = w.id AND f.id <> $1 AND f.status <> 'cancelled')`, [orderId]);
+      await client.query(
+        `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'dispatch.cancel', 'fulfillment_orders', $3, 200, $4::jsonb)`,
+        [companyId, userId, orderId, JSON.stringify({ fulfillment_number: order.fulfillment_number, reason })],
+      );
+      await client.query('COMMIT');
+      return { id: orderId, fulfillment_number: order.fulfillment_number, status: 'cancelled' };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
   /** Despacha lo preparado con su guía de remisión. */
   async ship(companyId: string, userId: string, orderId: string, body: any) {
     const guide = this.validateGuide(body);

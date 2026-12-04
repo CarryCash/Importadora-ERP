@@ -1,8 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { FileText, Info, PackageCheck, Plus, Truck } from 'lucide-react';
-import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Tabs, useFeedback } from '@/components/ui';
+import { Ban, FileText, Info, PackageCheck, Plus, Truck } from 'lucide-react';
+import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Tabs, Textarea, useFeedback } from '@/components/ui';
 import { api, ApiError, toQuery } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatDateTime, formatMoney, formatNumber } from '@/lib/format';
@@ -130,6 +130,8 @@ function OrdersTab({ status }: { status: 'open' | 'dispatched' }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [shipping, setShipping] = useState<OrderRow | null>(null);
   const [guide, setGuide] = useState<string | null>(null);
+  const [cancelling, setCancelling] = useState<OrderRow | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
   const warehouses = useApiQuery<Array<{ id: string; operating_type: string | null; address: string | null; branch_address: string | null }>>('/api/bodega/warehouses');
   const origin = (() => {
     const w = (warehouses.data ?? []).find((x) => x.operating_type === 'principal') ?? warehouses.data?.[0];
@@ -165,6 +167,23 @@ function OrdersTab({ status }: { status: 'open' | 'dispatched' }) {
     }
   }
 
+  // Anular un pedido que todavía no salió (D38): libera la reserva y la venta vuelve a «Ventas por despachar».
+  async function cancel() {
+    if (!cancelling) return;
+    setBusy(cancelling.id);
+    try {
+      await api.post(`/api/bodega/dispatch/orders/${cancelling.id}/cancel`, { reason: cancelReason.trim() });
+      toast(`${cancelling.fulfillment_number} anulado. La venta volvió a «Ventas por despachar».`, 'success');
+      setCancelling(null);
+      setCancelReason('');
+      void data.refresh();
+    } catch (error) {
+      toast(message(error, 'No se pudo anular el pedido.'), 'error');
+    } finally {
+      setBusy(null);
+    }
+  }
+
   const rows = data.data?.items ?? [];
   return (
     <div className={styles.tab}>
@@ -186,6 +205,9 @@ function OrdersTab({ status }: { status: 'open' | 'dispatched' }) {
                       <span className={styles.rowActions}>
                         {['ready', 'picking', 'picked'].includes(o.status) && <Button size="sm" variant="secondary" icon={<PackageCheck size={14} />} loading={busy === o.id} onClick={() => void prepare(o)}>Preparar</Button>}
                         {o.ready_units > 0 && <Button size="sm" icon={<Truck size={14} />} onClick={() => setShipping(o)}>Despachar</Button>}
+                        {['ready', 'picking', 'picked', 'packed'].includes(o.status) && (
+                          <Button size="sm" variant="ghost" icon={<Ban size={14} />} onClick={() => { setCancelling(o); setCancelReason(''); }}>Anular</Button>
+                        )}
                         {(o.guides ?? []).map((g) => <Button key={g.id} size="sm" variant="ghost" icon={<FileText size={14} />} onClick={() => setGuide(g.id)}>{g.number}</Button>)}
                       </span>
                     </td>
@@ -213,6 +235,25 @@ function OrdersTab({ status }: { status: 'open' | 'dispatched' }) {
         />
       )}
       {guide && <GuideView id={guide} onClose={() => setGuide(null)} />}
+      {cancelling && (
+        <Dialog
+          open
+          onClose={() => setCancelling(null)}
+          dismissible={busy !== cancelling.id}
+          title={`Anular ${cancelling.fulfillment_number}`}
+          description="La mercadería reservada o recogida se libera. La venta vuelve a «Ventas por despachar»; si el cliente ya no la quiere, se anula en la caja o se registra una devolución."
+          footer={
+            <>
+              <Button variant="secondary" onClick={() => setCancelling(null)} disabled={busy === cancelling.id}>Volver</Button>
+              <Button variant="danger" loading={busy === cancelling.id} disabled={cancelReason.trim().length < 5} onClick={() => void cancel()}>Anular pedido</Button>
+            </>
+          }
+        >
+          <Field label="Motivo" required hint="Mínimo 5 caracteres.">
+            <Textarea rows={2} value={cancelReason} onChange={(e) => setCancelReason(e.target.value.slice(0, 300))} placeholder="El cliente lo retira en el local, dirección equivocada…" />
+          </Field>
+        </Dialog>
+      )}
     </div>
   );
 }

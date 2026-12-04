@@ -1,7 +1,7 @@
 'use client';
 
 import { formatDateTime, formatMoney, formatNumber } from '@/lib/format';
-import { DENOMINATIONS, PAYMENT_LABELS, type SessionReport, type Ticket } from '../pos-api';
+import { DENOMINATIONS, PAYMENT_LABELS, type ReturnReceipt, type SessionReport, type Ticket } from '../pos-api';
 import styles from '../register.module.css';
 
 /*
@@ -148,6 +148,49 @@ export function ReportView({ report }: { report: SessionReport }) {
       )}
       <hr className={styles.ticketRule} />
       <div className={styles.ticketCenter}>Impreso {formatDateTime(new Date())}</div>
+    </article>
+  );
+}
+
+/** Comprobante de devolución (D38): lo que devolvió el cliente y cómo se le reembolsó. Se firma. */
+export function ReturnView({ receipt }: { receipt: ReturnReceipt }) {
+  return (
+    <article className={styles.ticket} aria-label={`Devolución ${receipt.return_number}`}>
+      <div className={styles.ticketCenter}>
+        <div className={styles.ticketStrong}>{receipt.company_trade_name || receipt.company_legal_name}</div>
+        {receipt.company_tax_id && <div>RUC {receipt.company_tax_id}</div>}
+        <div>{[receipt.branch_name, receipt.branch_address].filter(Boolean).join(' · ')}</div>
+        <div className={styles.ticketStrong}>DEVOLUCIÓN {receipt.return_number}</div>
+      </div>
+      <hr className={styles.ticketRule} />
+      <Row label="Venta original" value={receipt.sale_number} />
+      <Row label="Fecha" value={formatDateTime(receipt.created_at)} />
+      {receipt.terminal_code && <Row label="Caja" value={`${receipt.terminal_code} · ${receipt.created_by_name ?? ''}`} />}
+      <Row label="Cliente" value={receipt.customer_name ?? 'Consumidor final'} />
+      {receipt.customer_identification && <Row label="Identificación" value={receipt.customer_identification} />}
+      {receipt.authorized_by_name && <Row label="Autorizó" value={receipt.authorized_by_name} />}
+      <hr className={styles.ticketRule} />
+      {receipt.items.map((item, index) => (
+        <div key={index} className={styles.ticketItem}>
+          <span>{item.product}</span>
+          <div className={styles.ticketRow}>
+            <span>{formatNumber(item.quantity)} u. · {item.condition === 'damaged' ? 'dañado' : 'buen estado'}</span>
+            <span>{formatMoney(item.refund_amount)}</span>
+          </div>
+        </div>
+      ))}
+      <hr className={styles.ticketRule} />
+      <Row label="Total devuelto" value={formatMoney(receipt.refund_amount)} strong />
+      <Row label="Forma" value={receipt.refund_method === 'cash' ? 'Efectivo' : `Nota de crédito ${receipt.credit_number ?? ''}`} />
+      {receipt.refund_method === 'credit_note' && receipt.credit_balance !== null && <Row label="Saldo a favor" value={formatMoney(receipt.credit_balance)} />}
+      <div>Motivo: {receipt.reason}</div>
+      <hr className={styles.ticketRule} />
+      <div className={styles.ticketCenter}>
+        <div>&nbsp;</div>
+        <div>______________________</div>
+        <div>Firma del cliente</div>
+        <div>Comprobante interno: no es nota de crédito del SRI.</div>
+      </div>
     </article>
   );
 }

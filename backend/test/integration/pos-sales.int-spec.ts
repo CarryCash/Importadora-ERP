@@ -28,6 +28,8 @@ describe('POS: ventas (Etapa 2.3)', () => {
   let product: { id: string; sku: string; inventoryId: string };
   let cashSale: string;
   let mixedSale: string;
+  let deliverySale: string;
+  let deliveryCustomer: string;
 
   const stock = async () =>
     Number((await pool.query('SELECT quantity FROM inventory WHERE id = $1', [product.inventoryId])).rows[0].quantity);
@@ -221,6 +223,8 @@ describe('POS: ventas (Etapa 2.3)', () => {
     expect((await sell(cashier.token, { items: [unit(1)], payments: card, customer_id: customer.body.id, delivery: { ...delivery, address: 'x' } })).status).toBe(400);
     const sold = await sell(cashier.token, { items: [unit(1)], payments: card, customer_id: customer.body.id, delivery });
     expect(sold.status).toBe(201);
+    deliverySale = sold.body.sale_id;
+    deliveryCustomer = customer.body.id;
     expect(sold.body.delivery_required).toBe(true);
 
     const ticket = await api(app, cashier.token).get(`/api/pos/sales/${sold.body.sale_id}`);
@@ -260,5 +264,95 @@ describe('POS: ventas (Etapa 2.3)', () => {
     expect((await api(app, b.token).get(`/api/pos/sales/${cashSale}`)).status).toBe(404);
     expect((await api(app, b.token).post(`/api/pos/sales/${cashSale}/void`, { reason: 'Intruso' })).status).toBe(404);
     expect((await api(app, b.token).get(`/api/pos/catalog?q=${MARK}BAR`)).body).toEqual([]);
+  });
+
+  describe('devoluciones y notas de crédito (D38)', () => {
+    let returnSession: string;
+    const asCashier = () => api(app, cashier.token);
+    const authorize = async () => {
+      const auth = await asCashier().post('/api/pos/authorizations', { username: a.username, password: a.password, action: 'return' });
+      expect(auth.status).toBe(201);
+      return auth.body.authorization_id as string;
+    };
+
+    beforeAll(async () => {
+      const opened = await asCashier().post('/api/pos/sessions', { terminal_id: terminal, opening_float: 20 });
+      expect(opened.status).toBe(201);
+      returnSession = opened.body.session.id;
+    });
+
+    it('bodega anula un pedido que no salió: libera la reserva y la venta vuelve a «por despachar»', async () => {
+      const order = await pool.query(`SELECT id FROM fulfillment_orders WHERE sale_id = $1 AND status <> 'cancelled'`, [deliverySale]);
+      const asAdmin = api(app, a.token);
+      expect((await asAdmin.post(`/api/bodega/dispatch/orders/${order.rows[0].id}/cancel`, { reason: 'x' })).status).toBe(400);
+      const cancelled = await asAdmin.post(`/api/bodega/dispatch/orders/${order.rows[0].id}/cancel`, { reason: 'El cliente lo retira en el local' });
+      expect(cancelled.status).toBe(201);
+      const reserved = await pool.query(
+        `SELECT COALESCE(SUM(i.quantity), 0)::int q FROM inventory i JOIN fulfillment_items fi ON fi.reserved_inventory_id = i.id WHERE fi.fulfillment_order_id = $1`,
+        [order.rows[0].id],
+      );
+      expect(reserved.rows[0].q).toBe(0);
+      const pending = (await asAdmin.get('/api/bodega/dispatch/sales')).body as Array<{ sale_id: string }>;
+      expect(pending.some((s) => s.sale_id === deliverySale)).toBe(true);
+    });
+
+    it('devuelve en efectivo con la clave del supervisor; no deja devolver más de lo vendido', async () => {
+      const lookup = await asCashier().get(`/api/pos/returns/lookup?number=${encodeURIComponent((await pool.query('SELECT sale_number FROM sales WHERE id = $1', [cashSale])).rows[0].sale_number)}`);
+      expect(lookup.status).toBe(200);
+      const line = lookup.body.lines[0];
+      expect(line).toMatchObject({ quantity: 2, returnable: 2, unit_refund: 11.5 });
+
+      const body = { sale_id: cashSale, refund_method: 'cash', reason: 'No le quedó al cliente', items: [{ sale_item_id: line.sale_item_id, quantity: 1, condition: 'good' }] };
+      expect((await asCashier().post('/api/pos/returns', body)).status).toBe(403);
+      expect((await asCashier().post('/api/pos/returns', { ...body, refund_method: 'credit_note', authorization_id: await authorize() })).status).toBe(400); // consumidor final
+
+      const before = await stock();
+      const done = await asCashier().post('/api/pos/returns', { ...body, authorization_id: await authorize() });
+      expect(done.status).toBe(201);
+      expect(done.body).toMatchObject({ refund_amount: 11.5, refund_method: 'cash', credit_note: null });
+      expect(done.body.return_number).toMatch(/^RET-\d{4}-\d{6}$/);
+      expect(await stock()).toBe(before + 1);
+      const report = await asCashier().get(`/api/pos/sessions/${returnSession}/report`);
+      expect(report.body.cash).toMatchObject({ cash_out: 11.5, expected: 8.5 });
+
+      const again = await asCashier().post('/api/pos/returns', { ...body, items: [{ sale_item_id: line.sale_item_id, quantity: 2 }], authorization_id: await authorize() });
+      expect(again.status).toBe(409);
+      expect(again.body.message).toMatch(/solo quedan 1/);
+      const receipt = await asCashier().get(`/api/pos/returns/${done.body.id}`);
+      expect(receipt.body).toMatchObject({ refund_amount: 11.5, items: [expect.objectContaining({ quantity: 1, condition: 'opened' })] });
+      expect((await api(app, b.token).get(`/api/pos/returns/${done.body.id}`)).status).toBe(404);
+    });
+
+    it('con nota de crédito lo dañado va a cuarentena y el saldo paga la próxima compra (y vuelve si se anula)', async () => {
+      const lookup = await asCashier().get(`/api/pos/returns/lookup?number=${encodeURIComponent((await pool.query('SELECT sale_number FROM sales WHERE id = $1', [deliverySale])).rows[0].sale_number)}`);
+      expect(lookup.body.blocked).toBeNull();
+      const done = await asCashier().post('/api/pos/returns', {
+        sale_id: deliverySale,
+        refund_method: 'credit_note',
+        reason: 'Llegó roto de fábrica',
+        items: [{ sale_item_id: lookup.body.lines[0].sale_item_id, quantity: 1, condition: 'damaged' }],
+        authorization_id: await authorize(),
+      });
+      expect(done.status).toBe(201);
+      expect(done.body.credit_note.credit_number).toMatch(/^NC-\d{4}-\d{6}$/);
+      const damaged = await pool.query(`SELECT i.quantity, i.stock_status FROM inventory i JOIN return_items ri ON ri.inventory_id = i.id WHERE ri.return_id = $1`, [done.body.id]);
+      expect(damaged.rows[0]).toMatchObject({ stock_status: 'damaged' });
+
+      const notes = (await asCashier().get(`/api/pos/customers/${deliveryCustomer}/credit-notes`)).body as Array<{ id: string; balance: number }>;
+      expect(notes).toEqual([expect.objectContaining({ id: done.body.credit_note.id, balance: 11.5 })]);
+
+      // Paga una compra con la nota (el saldo es del cliente: sin cliente no se acepta).
+      const pay = [{ method: 'credit_note', amount: 11.5, credit_note_id: done.body.credit_note.id }];
+      expect((await sell(cashier.token, { items: [unit(1)], payments: pay })).status).toBe(400);
+      const paid = await sell(cashier.token, { items: [unit(1)], payments: pay, customer_id: deliveryCustomer });
+      expect(paid.status).toBe(201);
+      expect((await asCashier().get(`/api/pos/customers/${deliveryCustomer}/credit-notes`)).body).toEqual([]);
+      expect((await sell(cashier.token, { items: [unit(1)], payments: pay, customer_id: deliveryCustomer })).status).toBe(400);
+
+      // Si esa venta se anula, el saldo vuelve a la nota.
+      expect((await api(app, a.token).post(`/api/pos/sales/${paid.body.sale_id}/void`, { reason: 'Error de caja' })).status).toBe(201);
+      const restored = (await asCashier().get(`/api/pos/customers/${deliveryCustomer}/credit-notes`)).body as Array<{ balance: number }>;
+      expect(restored[0].balance).toBe(11.5);
+    });
   });
 });

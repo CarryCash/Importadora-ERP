@@ -797,3 +797,37 @@
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: var(--space-2) var(--space-3);
 }
+
+/* Devolución de cliente (D38). */
+.returnSearch {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.returnSearch > :first-child {
+  flex: 1;
+}
+
+.returnTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.returnTable th,
+.returnTable td {
+  padding: var(--space-2);
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: middle;
+}
+
+.returnTable small {
+  display: block;
+  color: var(--text-muted);
+}
+
+.returnTable input {
+  max-width: 90px;
+}
