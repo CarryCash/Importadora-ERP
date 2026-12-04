@@ -59,6 +59,14 @@
   font-variant-numeric: tabular-nums;
 }
 
+.kpiStatic {
+  cursor: default;
+}
+
+a.kpi {
+  text-decoration: none;
+}
+
 .tone_success { --tone: var(--success-fg); }
 .tone_warning { --tone: var(--warning-fg); }
 .tone_danger { --tone: var(--danger-fg); }
@@ -699,6 +707,105 @@
   flex-wrap: wrap;
   justify-content: flex-end;
   gap: var(--space-1);
+}
+
+/* Lector de código de barras en Recepción (D39). */
+.scanRow {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  align-items: end;
+  gap: var(--space-3);
+}
+
+.scanError {
+  border-color: var(--danger-fg) !important;
+}
+
+/* Etiquetas de ubicación (D39): A4, 2 × 5 de 100 × 55 mm. */
+.locationSheet {
+  display: grid;
+  grid-template-columns: repeat(2, 100mm);
+  grid-auto-rows: 55mm;
+  gap: 0;
+  justify-content: center;
+}
+
+.locationLabel {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 2mm;
+  padding: 4mm 5mm;
+  border: 1px dashed #9ca3af;
+  background: #fff;
+  color: #000;
+  break-inside: avoid;
+}
+
+.locationHead {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 3mm;
+}
+
+.locationHead strong {
+  font-size: 20pt;
+  letter-spacing: 0.04em;
+}
+
+.locationHead span,
+.locationDetail {
+  font-size: 8pt;
+}
+
+.locationBarcode {
+  height: 100%;
+  min-height: 18mm;
+}
+
+@media print {
+  .locationLabel {
+    border-color: transparent;
+  }
+}
+
+/* Panel de Bodega (D39). */
+.columns2 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  gap: var(--space-4);
+}
+
+.panelList {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-3);
+  padding: 0;
+  list-style: none;
+  font-size: var(--text-sm);
+}
+
+.panelList li {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  padding-bottom: var(--space-2);
+  border-bottom: 1px solid var(--line);
+}
+
+.panelList li a,
+.panelMore {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.card h3 svg {
+  vertical-align: -2px;
 }
 
 @media print {

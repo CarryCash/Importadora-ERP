@@ -3,7 +3,7 @@
 import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { FileText, Info, PackageCheck, Plus, Search, Trash2, X } from 'lucide-react';
+import { FileText, Info, PackageCheck, Plus, ScanBarcode, Search, Trash2, X } from 'lucide-react';
 import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Select, Tabs, useFeedback } from '@/components/ui';
 import { api, ApiError, toQuery } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
@@ -25,11 +25,13 @@ import styles from '../_bodega/bodega.module.css';
 interface Warehouse { id: string; name: string; code: string; operating_type: string | null; is_active: boolean }
 interface PendingImport { id: string; import_date: string | null; bl_number: string | null; status: string; incoterm: string | null; liquidated_at: string | null; supplier: string | null; country: string | null; lines: number; pending_units: number; pending_value: number; has_open_receipt: boolean }
 interface OpenReceipt { id: string; receipt_number: string; source_type: string; status: string; created_at: string; warehouse: string | null; supplier: string | null }
-interface ImportDetail { id: string; bl_number: string | null; supplier: string | null; lines: Array<{ id: string; product: string; sku: string | null; pending: number; unit_cost: number | null; batch_number: string | null; expiration_date: string | null }> }
+interface ImportDetail { id: string; bl_number: string | null; supplier: string | null; lines: Array<{ id: string; product: string; sku: string | null; barcode: string | null; pending: number; unit_cost: number | null; batch_number: string | null; expiration_date: string | null }> }
 interface HistoryRow { id: string; receipt_number: string; source_type: string; closed_at: string | null; supplier_invoice_number: string | null; supplier: string | null; warehouse: string | null; closed_by: string | null; units: number; damaged: number; value: number; bl_number: string | null }
 
 const SOURCE: Record<string, string> = { import: 'Importación', purchase_order: 'Compra nacional', transfer: 'Transferencia', manual: 'Manual' };
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
+/** Lo leído por el lector coincide con el código de barras o el SKU (sin distinguir mayúsculas). */
+const sameCode = (a: string | null | undefined, b: string) => Boolean(a) && a!.trim().toUpperCase() === b.trim().toUpperCase();
 type TabId = 'pending' | 'national' | 'history';
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -159,6 +161,10 @@ function ReceiveImportDialog({ importId, warehouses, onClose, onDone }: { import
   const [warehouse, setWarehouse] = useState(warehouses.find((w) => w.operating_type === 'principal')?.id ?? warehouses[0]?.id ?? '');
   const [lines, setLines] = useState<Record<string, { received: string; damaged: string; batch_number: string; expiration_date: string }>>({});
   const [saving, setSaving] = useState(false);
+  // Conteo con lector (D39): todo empieza en 0 y cada lectura suma 1 al producto leído.
+  const [scanMode, setScanMode] = useState(false);
+  const [scan, setScan] = useState('');
+  const [lastScan, setLastScan] = useState<{ ok: boolean; text: string } | null>(null);
   const d = detail.data;
   const line = (id: string, pending: number) => lines[id] ?? { received: String(pending), damaged: '0', batch_number: '', expiration_date: '' };
   const set = (id: string, pending: number, patch: Partial<{ received: string; damaged: string; batch_number: string; expiration_date: string }>) =>
@@ -171,6 +177,26 @@ function ReceiveImportDialog({ importId, warehouses, onClose, onDone }: { import
     },
     { units: 0, damaged: 0, value: 0 },
   );
+
+  function startScan() {
+    if (!d) return;
+    setLines((c) => Object.fromEntries(d.lines.map((l) => [l.id, { ...(c[l.id] ?? { damaged: '0', batch_number: '', expiration_date: '' }), received: '0' }])));
+    setScanMode(true);
+    setLastScan(null);
+  }
+
+  function onScan(code: string) {
+    if (!d || !code.trim()) return;
+    const hit = d.lines.find((l) => sameCode(l.barcode, code) || sameCode(l.sku, code));
+    if (!hit) {
+      setLastScan({ ok: false, text: `«${code.trim()}» no está en esta importación.` });
+    } else {
+      const next = (Number(line(hit.id, hit.pending).received) || 0) + 1;
+      set(hit.id, hit.pending, { received: String(next) });
+      setLastScan({ ok: true, text: `+1 ${hit.product}: ${next} de ${hit.pending}${next > hit.pending ? ' (sobrante)' : ''}` });
+    }
+    setScan('');
+  }
 
   async function save() {
     if (!d) return;
@@ -208,11 +234,27 @@ function ReceiveImportDialog({ importId, warehouses, onClose, onDone }: { import
     >
       {!d ? <p className={styles.muted}>Cargando…</p> : (
         <div className={styles.tab}>
-          <Field label="Bodega de destino">
-            <Select value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
-              {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
-            </Select>
-          </Field>
+          <div className={styles.scanRow}>
+            <Field label="Bodega de destino">
+              <Select value={warehouse} onChange={(e) => setWarehouse(e.target.value)}>
+                {warehouses.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
+              </Select>
+            </Field>
+            {scanMode ? (
+              <Field label="Lector de código de barras" hint={lastScan?.text ?? 'Lee cada unidad: suma 1 al producto.'}>
+                <Input
+                  autoFocus
+                  value={scan}
+                  placeholder="Escanea aquí"
+                  className={lastScan && !lastScan.ok ? styles.scanError : undefined}
+                  onChange={(e) => setScan(e.target.value)}
+                  onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); onScan(scan); } }}
+                />
+              </Field>
+            ) : (
+              <Button variant="secondary" icon={<ScanBarcode size={16} />} onClick={startScan}>Contar con lector</Button>
+            )}
+          </div>
           <div className={styles.tableWrap}>
             <table className={styles.table}>
               <thead><tr><th>Producto</th><th className={styles.num}>Esperado</th><th className={styles.num}>Llegó</th><th className={styles.num}>Dañado</th><th>Lote</th><th>Vence</th><th className={styles.num}>Costo unit.</th></tr></thead>
@@ -337,6 +379,24 @@ function NationalTab({ warehouses, preset, onDone }: { warehouses: Warehouse[]; 
   const lineError = lines.find((l) => (Number(l.damaged) || 0) > (Number(l.quantity) || 0) || (l.expiration_date && l.expiration_date <= todayEc()));
   const invoiceOk = /^\d{3}-\d{3}-\d{9}$/.test(form.invoice_number);
 
+  // Lector de código de barras (D39): una lectura exacta agrega el producto o le suma 1.
+  async function scanProduct(code: string) {
+    const text = code.trim();
+    if (text.length < 2) return;
+    try {
+      const res = await api.get<ProductList>(`/api/product-admin/products${toQuery({ search: text, pageSize: 10 })}`);
+      const p = res.items.find((x) => sameCode(x.barcode, text) || sameCode(x.sku, text));
+      if (!p) {
+        toast(res.items.length ? 'Elige el producto en la lista: el código no coincide exacto.' : `No hay un producto con el código «${text}».`, 'error');
+        return;
+      }
+      setLines((c) => (c.some((l) => l.product_id === p.id) ? c.map((l) => (l.product_id === p.id ? { ...l, quantity: String((Number(l.quantity) || 0) + 1) } : l)) : [...c, { ...newLine(p), quantity: '1' }]));
+      setSearch('');
+    } catch (error) {
+      toast(message(error, 'No se pudo buscar el código.'), 'error');
+    }
+  }
+
   function formatInvoice(v: string) {
     const d = v.replace(/\D/g, '').slice(0, 15);
     return [d.slice(0, 3), d.slice(3, 6), d.slice(6)].filter(Boolean).join('-');
@@ -403,7 +463,12 @@ function NationalTab({ warehouses, preset, onDone }: { warehouses: Warehouse[]; 
         <h3>Productos de la factura</h3>
         <div className={styles.searchBox}>
           <Search size={16} aria-hidden="true" />
-          <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Busca por nombre, SKU o código de barras para agregar" />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void scanProduct(search); } }}
+            placeholder="Busca por nombre, SKU o código de barras; con el lector, cada lectura suma 1"
+          />
         </div>
         {search.trim().length >= 2 && (
           <ul className={styles.results}>

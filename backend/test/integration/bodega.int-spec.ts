@@ -245,6 +245,35 @@ describe('Bodega', () => {
     });
   });
 
+  describe('reposición del local y panel (D39)', () => {
+    it('sugiere lo que falta en el local según su mínimo y crea la transferencia con los lotes que vencen primero', async () => {
+      const asA = api(app, a.token);
+      await pool.query('UPDATE products SET min_stock = 5 WHERE id = $1', [taxed]);
+      const origin = await available(taxed, main);
+      const suggestion = await asA.get(`/api/bodega/replenishment?from=${main}&to=${second}&days=7`);
+      expect(suggestion.status).toBe(200);
+      const line = (suggestion.body.items as Array<{ product_id: string; suggested: number; dest_available: number; target: number }>).find((i) => i.product_id === taxed);
+      expect(line).toMatchObject({ dest_available: 0, target: 5, suggested: Math.min(5, origin) });
+      expect((await asA.get(`/api/bodega/replenishment?from=${main}&to=${main}`)).status).toBe(400);
+
+      expect((await asA.post('/api/bodega/replenishment', { from_warehouse_id: main, to_warehouse_id: second, lines: [{ product_id: taxed, quantity: origin + 1 }] })).status).toBe(409);
+      const created = await asA.post('/api/bodega/replenishment', { from_warehouse_id: main, to_warehouse_id: second, lines: [{ product_id: taxed, quantity: line!.suggested }] });
+      expect(created.status).toBe(201);
+      const detail = await asA.get(`/api/bodega/transfers/${created.body.id}`);
+      expect(detail.body.reason).toBe('Reposición del local');
+      expect((detail.body.items as Array<{ requested_quantity: number }>).reduce((t, i) => t + Number(i.requested_quantity), 0)).toBe(line!.suggested);
+    });
+
+    it('el panel resume lo pendiente de bodega', async () => {
+      const panel = await api(app, a.token).get('/api/bodega/panel');
+      expect(panel.status).toBe(200);
+      expect(panel.body.counts).toEqual(expect.objectContaining({ transfers_open: expect.any(Number), receipts_today: expect.any(Number) }));
+      expect(panel.body.quarantine).toEqual(expect.objectContaining({ units: expect.any(Number), value: expect.any(Number) }));
+      expect(Array.isArray(panel.body.restock)).toBe(true);
+      expect((await api(app, b.token).get('/api/bodega/panel')).body.transfers.some((t: { id: string }) => t.id)).toBe(false);
+    });
+  });
+
   it('otra empresa no ve ni opera la recepción, la cuarentena ni las transferencias de A', async () => {
     const asB = api(app, b.token);
     expect((await asB.get(`/api/bodega/receiving/${receiptId}/note`)).status).toBe(404);

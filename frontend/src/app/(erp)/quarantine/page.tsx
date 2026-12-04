@@ -66,9 +66,9 @@ export default function QuarantinePage() {
         description="Lo que llegó dañado o quedó retenido. Revisa cada lote y decide: liberarlo, devolverlo al proveedor o darlo de baja."
       />
       <div className={styles.kpis}>
-        <div><span>Lotes retenidos</span><strong>{formatNumber(data.data?.total ?? 0)}</strong></div>
-        <div><span>Unidades</span><strong>{formatNumber(data.data?.totals.units ?? 0)}</strong></div>
-        <div><span>Valor a costo</span><strong>{formatMoney(data.data?.totals.value ?? 0)}</strong></div>
+        <div className={`${styles.kpi} ${styles.kpiStatic}`}><span>Lotes retenidos</span><strong>{formatNumber(data.data?.total ?? 0)}</strong></div>
+        <div className={`${styles.kpi} ${styles.kpiStatic}`}><span>Unidades</span><strong>{formatNumber(data.data?.totals.units ?? 0)}</strong></div>
+        <div className={`${styles.kpi} ${styles.kpiStatic}`}><span>Valor a costo</span><strong>{formatMoney(data.data?.totals.value ?? 0)}</strong></div>
       </div>
       <p className={styles.note}><Info size={15} aria-hidden="true" /><span>Nada de lo que está aquí se vende en el POS ni cuenta como disponible. Cada decisión queda en el kardex y en el historial de abajo.</span></p>
       <div className={styles.filters}>

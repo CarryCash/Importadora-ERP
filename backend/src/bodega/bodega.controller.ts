@@ -10,6 +10,15 @@ import { BodegaService, GUIDE_REASONS } from './bodega.service';
 export class BodegaController {
   constructor(private readonly service: BodegaService) {}
 
+  @Get('panel') @Permissions('inventory.read')
+  panel(@Req() req: any) { return this.service.panel(req.user.company_id); }
+
+  @Get('replenishment') @Permissions('transfers.read')
+  replenishment(@Req() req: any, @Query() q: unknown) { return this.service.replenishment(req.user.company_id, q); }
+
+  @Post('replenishment') @Permissions('transfers.request')
+  createReplenishment(@Req() req: any, @Body() body: unknown) { return this.service.createReplenishment(req.user.company_id, req.user.sub, body); }
+
   @Get('overview') @Permissions('receiving.read')
   overview(@Req() req: any) { return this.service.overview(req.user.company_id); }
 

@@ -1,7 +1,8 @@
 'use client';
 
 import { useState } from 'react';
-import { ArrowRightLeft, Lock, Pencil, Plus, Unlock } from 'lucide-react';
+import { ArrowRightLeft, Lock, Pencil, Plus, Printer, Tag, Unlock } from 'lucide-react';
+import { Barcode } from '@/components/Barcode';
 import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Select, useFeedback } from '@/components/ui';
 import { api, ApiError, toQuery } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
@@ -134,6 +135,11 @@ function WarehouseDetail({ warehouse, onChanged }: { warehouse: Warehouse; onCha
   const stock = useApiQuery<{ items: StockLine[]; total: number }>(`/api/bodega/warehouses/${warehouse.id}/stock${toQuery({ search: search.trim(), page, pageSize: 25 })}`, { staleTime: 0 });
   const [newLoc, setNewLoc] = useState({ code: '', zone: '', aisle: '', rack: '', level: '' });
   const [moving, setMoving] = useState<StockLine | null>(null);
+  // Etiquetas de ubicación (D39): código de barras del código de cada estante.
+  const [picked, setPicked] = useState<Record<string, boolean>>({});
+  const [printing, setPrinting] = useState(false);
+  const labelable = (locations.data ?? []).filter((l) => l.location_type === 'storage');
+  const chosen = labelable.filter((l) => picked[l.id]);
   const storage = (locations.data ?? []).filter((l) => l.location_type === 'storage' && l.status === 'active');
 
   async function addLocation() {
@@ -158,13 +164,21 @@ function WarehouseDetail({ warehouse, onChanged }: { warehouse: Warehouse; onCha
 
   return (
     <div className={styles.twoCols}>
+      {printing && <LocationLabels warehouse={warehouse.name} locations={chosen} onClose={() => setPrinting(false)} />}
       <section className={styles.card}>
         <h3>Ubicaciones de {warehouse.name}</h3>
+        <div className={styles.filters}>
+          <Button variant="secondary" size="sm" icon={<Tag size={14} />} disabled={!labelable.length} onClick={() => setPicked(chosen.length === labelable.length ? {} : Object.fromEntries(labelable.map((l) => [l.id, true])))}>
+            {chosen.length === labelable.length && labelable.length ? 'Quitar selección' : 'Elegir todas'}
+          </Button>
+          <Button size="sm" icon={<Printer size={14} />} disabled={!chosen.length} onClick={() => setPrinting(true)}>Imprimir etiquetas ({chosen.length})</Button>
+        </div>
         <table className={styles.table}>
-          <thead><tr><th>Código</th><th>Tipo</th><th>Zona / pasillo / estante / nivel</th><th className={styles.num}>Unidades</th><th /></tr></thead>
+          <thead><tr><th aria-label="Elegir" /><th>Código</th><th>Tipo</th><th>Zona / pasillo / estante / nivel</th><th className={styles.num}>Unidades</th><th /></tr></thead>
           <tbody>
             {(locations.data ?? []).map((l) => (
               <tr key={l.id}>
+                <td>{l.location_type === 'storage' && <input type="checkbox" aria-label={`Etiqueta de ${l.code}`} checked={Boolean(picked[l.id])} onChange={(e) => setPicked((c) => ({ ...c, [l.id]: e.target.checked }))} />}</td>
                 <td className={styles.mono}>{l.code}{l.is_default && <Badge tone="info">Por defecto</Badge>}</td>
                 <td>{LOCATION_TYPE[l.location_type] ?? l.location_type}{l.status !== 'active' && <> <Badge tone="danger">Bloqueada</Badge></>}</td>
                 <td>{[l.zone, l.aisle, l.rack, l.level].filter(Boolean).join(' · ') || '—'}</td>
@@ -250,6 +264,40 @@ function MoveDialog({ line, locations, onClose, onDone }: { line: StockLine; loc
           </Select>
         </Field>
         <Field label="Unidades"><Input inputMode="numeric" value={qty} onChange={(e) => setQty(e.target.value.replace(/\D/g, ''))} /></Field>
+      </div>
+    </Dialog>
+  );
+}
+
+/** Etiquetas de ubicación para pegar en cada estante: código de barras del código, bodega y detalle. */
+function LocationLabels({ warehouse, locations, onClose }: { warehouse: string; locations: Location[]; onClose: () => void }) {
+  return (
+    <Dialog
+      open
+      size="wide"
+      onClose={onClose}
+      title={`Etiquetas de ubicación · ${warehouse}`}
+      description="Hojas A4 de 10 etiquetas (2 × 5) para pegar en cada estante: el código grande se ve de lejos y el código de barras se puede leer con el lector."
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose}>Cerrar</Button>
+          <Button icon={<Printer size={16} />} onClick={() => window.print()}>Imprimir</Button>
+        </>
+      }
+    >
+      <div className={styles.guidePrint}>
+        <div className={styles.locationSheet}>
+          {locations.map((l) => (
+            <div key={l.id} className={styles.locationLabel}>
+              <div className={styles.locationHead}>
+                <strong>{l.code}</strong>
+                <span>{warehouse}</span>
+              </div>
+              <span className={styles.locationDetail}>{[l.zone && `Zona ${l.zone}`, l.aisle && `Pasillo ${l.aisle}`, l.rack && `Estante ${l.rack}`, l.level && `Nivel ${l.level}`].filter(Boolean).join(' · ') || l.name}</span>
+              <Barcode value={l.code} className={styles.locationBarcode} />
+            </div>
+          ))}
+        </div>
       </div>
     </Dialog>
   );

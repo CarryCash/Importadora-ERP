@@ -80,6 +80,143 @@ export class BodegaService {
     return r;
   }
 
+  /** Panel de Bodega (D39): lo pendiente del día con lo más urgente de cada frente. */
+  async panel(companyId: string) {
+    const [counts, imports, orders, transfers, quarantine, receipts] = await Promise.all([
+      this.overview(companyId),
+      this.db.query(
+        `SELECT i.id, i.bl_number, i.estimated_arrival, i.status, s.name supplier,
+                SUM(ii.expected_quantity - ii.received_quantity)::int pending_units
+         FROM imports i JOIN import_items ii ON ii.import_id = i.id LEFT JOIN suppliers s ON s.id = i.supplier_id
+         WHERE i.company_id = $1 AND upper(COALESCE(i.status, '')) NOT IN ('CANCELED', 'WAREHOUSE') AND ii.received_quantity < ii.expected_quantity
+         GROUP BY i.id, s.name ORDER BY i.estimated_arrival NULLS LAST LIMIT 5`,
+        [companyId],
+      ),
+      this.db.query(
+        `SELECT f.id, f.fulfillment_number, f.status, f.recipient_name, f.shipping_city, f.created_at
+         FROM fulfillment_orders f WHERE f.company_id = $1 AND f.status NOT IN ('dispatched', 'cancelled') ORDER BY f.created_at LIMIT 5`,
+        [companyId],
+      ),
+      this.db.query(
+        `SELECT t.id, t.transfer_number, t.status, fw.name from_warehouse, tw.name to_warehouse, t.created_at
+         FROM inventory_transfers t JOIN warehouses fw ON fw.id = t.from_warehouse_id JOIN warehouses tw ON tw.id = t.to_warehouse_id
+         WHERE t.company_id = $1 AND t.status IN ('requested', 'approved', 'partially_shipped', 'in_transit', 'partially_received') ORDER BY t.created_at LIMIT 5`,
+        [companyId],
+      ),
+      this.db.query(
+        `SELECT COUNT(*)::int lots, COALESCE(SUM(i.quantity), 0)::int units, COALESCE(SUM(i.quantity * COALESCE(b.unit_cost, 0)), 0)::numeric value
+         FROM inventory i JOIN warehouses w ON w.id = i.warehouse_id JOIN product_batches b ON b.id = i.batch_id
+         WHERE w.company_id = $1 AND i.quantity > 0 AND ${this.HELD}`,
+        [companyId],
+      ),
+      this.db.query(
+        `SELECT COUNT(*)::int n, COALESCE(SUM((SELECT SUM(gi.received_quantity) FROM goods_receipt_items gi WHERE gi.receipt_id = g.id)), 0)::int units
+         FROM goods_receipts g WHERE g.company_id = $1 AND g.status = 'closed'
+           AND (g.closed_at AT TIME ZONE 'America/Guayaquil')::date = (now() AT TIME ZONE 'America/Guayaquil')::date`,
+        [companyId],
+      ),
+    ]);
+    // Locales (bodegas de venta que no son la principal) con productos bajo lo sugerido.
+    const shops = (await this.db.query(
+      `SELECT id, name FROM warehouses WHERE company_id = $1 AND COALESCE(is_active, true) AND type = 'physical'
+       AND COALESCE(operating_type, 'principal') NOT IN ('transito', 'cuarentena', 'danada', 'devoluciones') ORDER BY (operating_type = 'principal') DESC, name`,
+      [companyId],
+    )).rows;
+    const main = shops[0];
+    const restock: Array<{ warehouse_id: string; warehouse: string; from_warehouse_id: string; from_warehouse: string; products: number }> = [];
+    for (const shop of main ? shops.slice(1) : []) {
+      const r = await this.replenishment(companyId, { from: main.id, to: shop.id });
+      if (r.items.length) restock.push({ warehouse_id: shop.id, warehouse: shop.name, from_warehouse_id: main.id, from_warehouse: main.name, products: r.items.length });
+    }
+    return {
+      counts: { ...counts, receipts_today: receipts.rows[0].n, units_received_today: receipts.rows[0].units },
+      quarantine: { ...quarantine.rows[0], value: r2(Number(quarantine.rows[0].value)) },
+      imports: imports.rows,
+      orders: orders.rows,
+      transfers: transfers.rows,
+      restock,
+    };
+  }
+
+  // ─── Reposición de un local desde otra bodega (D39) ────────────────────
+  /**
+   * Sugiere qué pasar de una bodega (origen) a un local (destino). Objetivo por producto: el mayor
+   * entre su stock mínimo y la venta diaria del local (últimos 30 días) × días de cobertura.
+   * Sugerido = objetivo − disponible en el local, sin pasar de lo disponible en el origen.
+   */
+  async replenishment(companyId: string, q: any) {
+    if (!UUID.test(String(q?.from ?? '')) || !UUID.test(String(q?.to ?? ''))) throw new BadRequestException('Elige la bodega de origen y el local a reponer.');
+    if (q.from === q.to) throw new BadRequestException('Elige bodegas distintas.');
+    const cover = Math.min(60, Math.max(1, Math.floor(Number(q?.days) || 7)));
+    const rows = (await this.db.query(
+      `WITH wh AS (SELECT id FROM warehouses WHERE company_id = $1 AND id IN ($2, $3)),
+       origin AS (
+         SELECT b.product_id, SUM(i.quantity)::int qty FROM inventory i JOIN product_batches b ON b.id = i.batch_id
+         WHERE i.warehouse_id = $2 AND i.stock_status = 'available' AND i.quantity > 0 GROUP BY b.product_id
+       ),
+       dest AS (
+         SELECT b.product_id, SUM(i.quantity)::int qty FROM inventory i JOIN product_batches b ON b.id = i.batch_id
+         WHERE i.warehouse_id = $3 AND i.stock_status = 'available' GROUP BY b.product_id
+       ),
+       sold AS (
+         SELECT b.product_id, SUM(si.quantity)::numeric qty FROM sales_items si JOIN sales s ON s.id = si.sale_id
+         JOIN inventory i ON i.id = si.inventory_id JOIN product_batches b ON b.id = si.batch_id
+         WHERE s.company_id = $1 AND s.status = 'completed' AND i.warehouse_id = $3 AND s.created_at >= now() - interval '30 days'
+         GROUP BY b.product_id
+       )
+       SELECT p.id product_id, p.name product, p.sku, COALESCE(p.min_stock, 0)::int min_stock,
+              o.qty origin_available, COALESCE(d.qty, 0) dest_available, ROUND(COALESCE(sd.qty, 0) / 30.0, 2)::numeric daily_sales
+       FROM origin o JOIN products p ON p.id = o.product_id AND p.company_id = $1 AND p.archived_at IS NULL AND p.is_active
+       LEFT JOIN dest d ON d.product_id = o.product_id LEFT JOIN sold sd ON sd.product_id = o.product_id
+       WHERE (SELECT COUNT(*) FROM wh) = 2`,
+      [companyId, q.from, q.to],
+    )).rows;
+    const items = rows
+      .map((r) => {
+        const daily = Number(r.daily_sales);
+        const target = Math.max(Number(r.min_stock), Math.ceil(daily * cover));
+        const suggested = Math.min(target - Number(r.dest_available), Number(r.origin_available));
+        return { ...r, daily_sales: daily, target, suggested };
+      })
+      .filter((r) => r.target > 0 && r.suggested > 0)
+      .sort((a, b) => (a.dest_available === 0 ? 0 : 1) - (b.dest_available === 0 ? 0 : 1) || b.daily_sales - a.daily_sales || a.product.localeCompare(b.product));
+    return { cover_days: cover, items };
+  }
+
+  /** Crea la transferencia de reposición tomando del origen los lotes que vencen primero. */
+  async createReplenishment(companyId: string, userId: string, body: any) {
+    const lines: Array<{ product_id: string; quantity: number }> = (Array.isArray(body?.lines) ? body.lines : [])
+      .map((l: any) => ({ product_id: String(l?.product_id ?? ''), quantity: Number(l?.quantity) }))
+      .filter((l: any) => l.quantity > 0);
+    if (!lines.length) throw new BadRequestException('Elige qué productos pasar.');
+    if (lines.some((l) => !UUID.test(l.product_id) || !Number.isInteger(l.quantity))) throw new BadRequestException('Las cantidades deben ser enteras.');
+    const items: Array<{ inventory_id: string; quantity: number }> = [];
+    for (const l of lines) {
+      const lots = (await this.db.query(
+        `SELECT i.id, i.quantity::int qty, p.name FROM inventory i JOIN product_batches b ON b.id = i.batch_id JOIN products p ON p.id = b.product_id
+         JOIN warehouses w ON w.id = i.warehouse_id JOIN storage_locations s ON s.id = i.storage_location_id
+         WHERE i.warehouse_id = $1 AND w.company_id = $2 AND b.product_id = $3 AND i.stock_status = 'available' AND i.quantity > 0 AND s.status = 'active'
+         ORDER BY b.expiration_date NULLS LAST, b.created_at, i.quantity DESC`,
+        [body?.from_warehouse_id, companyId, l.product_id],
+      )).rows;
+      let left = l.quantity;
+      for (const lot of lots) {
+        if (left <= 0) break;
+        const take = Math.min(left, lot.qty);
+        items.push({ inventory_id: lot.id, quantity: take });
+        left -= take;
+      }
+      if (left > 0) throw new ConflictException(`En el origen solo hay ${l.quantity - left} de ${lots[0]?.name ?? 'un producto'}.`);
+    }
+    return this.createTransfer(companyId, userId, {
+      from_warehouse_id: body?.from_warehouse_id,
+      to_warehouse_id: body?.to_warehouse_id,
+      reason: 'Reposición del local',
+      notes: body?.notes || null,
+      items,
+    });
+  }
+
   // ─── Recepción ───────────────────────────────────────────────────────────
   async receivingPending(companyId: string) {
     const [imports, receipts] = await Promise.all([
