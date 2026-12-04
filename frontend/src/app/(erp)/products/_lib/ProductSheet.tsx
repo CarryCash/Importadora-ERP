@@ -3,7 +3,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import {
-  ArrowLeft, Barcode, Boxes, CheckCircle2, Circle, Copy, DollarSign, ImagePlus, Landmark, Package, Pencil, Ship, Star, Trash2, TrendingUp, X,
+  ArrowLeft, Barcode, Boxes, PackagePlus, CheckCircle2, Circle, Copy, DollarSign, ImagePlus, Landmark, Package, Pencil, Ship, Star, Trash2, TrendingUp, X,
 } from 'lucide-react';
 import { Badge, Button, Field, Input, Pagination, Select, Skeleton, Tabs, paginate, useFeedback, type Tone } from '@/components/ui';
 import { ProductPhoto, forgetPhoto } from '@/components/ProductPhoto';
@@ -70,11 +70,19 @@ function marginState(margin: number | null, target: number | null): { tone: Tone
   return { tone: 'success', text: target ? `Cumple el objetivo de la categoría (${formatNumber(target)} %).` : 'Sobre el precio sin IVA.' };
 }
 
+/** Recepción → Compra nacional con este producto cargado y, si tiene, su proveedor nacional preferido. */
+function receiveHref(productId: string, suppliers: Sheet['suppliers']) {
+  const national = suppliers.filter((x) => x.supplier_type === 'national');
+  const supplier = national.find((x) => x.is_preferred) ?? (national.length === 1 ? national[0] : undefined);
+  return `/receiving?tab=national&product=${productId}${supplier ? `&supplier=${supplier.supplier_id}` : ''}`;
+}
+
 export function ProductSheet({ productId }: { productId: string }) {
   const { user } = useAuth();
   const canWrite = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r))) || Boolean(user?.permissions?.includes('products.write'));
   const hasRole = (roles: string[]) => user?.role === 'admin' || Boolean(user?.roles?.some((r) => roles.includes(r)));
   const canApproveUnits = hasRole(['admin', 'erp_admin', 'inventory_manager']);
+  const canReceive = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r))) || Boolean(user?.permissions?.includes('receiving.close'));
   const canReviewCustoms = hasRole(['admin', 'erp_admin', 'imports_manager', 'jefe_importaciones']) || Boolean(user?.permissions?.includes('imports.write'));
   const sheet = useApiQuery<Sheet>(`/api/product-hub/products/${productId}`, { staleTime: 0 });
   const tariffs = useApiQuery<IvaTariff[]>('/api/product-admin/iva-tariffs');
@@ -145,6 +153,11 @@ export function ProductSheet({ productId }: { productId: string }) {
           <span className={styles.priceDetail}>{formatMoney(p.base_price)} + IVA {formatNumber(p.iva_rate)} %</span>
           <div className={styles.heroActions}>
             {canWrite && !p.archived_at && <Button icon={<Pencil size={16} />} onClick={edit}>Editar</Button>}
+            {canReceive && p.is_active && !p.archived_at && (
+              <Link href={receiveHref(p.id, s.suppliers)} className={styles.labelLink} title="Registrar la compra con la factura del proveedor: suma las unidades al stock">
+                <PackagePlus size={16} aria-hidden="true" /> Registrar entrada
+              </Link>
+            )}
             <Link href={`/products/labels?ids=${p.id}`} className={styles.labelLink}><Barcode size={16} aria-hidden="true" /> Etiquetas</Link>
             {canWrite && <StatusActions productId={p.id} isActive={p.is_active} archived={Boolean(p.archived_at)} onChanged={() => void sheet.refresh()} />}
           </div>

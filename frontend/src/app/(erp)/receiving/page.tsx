@@ -1,8 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Info, PackageCheck, Plus, Search, Trash2, X } from 'lucide-react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { FileText, Info, PackageCheck, Plus, Search, Trash2, X } from 'lucide-react';
 import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Select, Tabs, useFeedback } from '@/components/ui';
 import { api, ApiError, toQuery } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
@@ -10,6 +11,7 @@ import { formatDate, formatDateTime, formatMoney, formatNumber } from '@/lib/for
 import type { ProductList } from '../products/_lib/products';
 import type { SupplierList } from '../suppliers/_lib/suppliers';
 import { todayEc } from '../inventory/_lib/inventory';
+import { ReceiptNoteView } from '../_bodega/ReceiptNote';
 import styles from '../_bodega/bodega.module.css';
 
 /*
@@ -30,8 +32,25 @@ const SOURCE: Record<string, string> = { import: 'Importación', purchase_order:
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 type TabId = 'pending' | 'national' | 'history';
 
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export default function ReceivingPage() {
-  const [tab, setTab] = useState<TabId>('pending');
+  return (
+    <Suspense fallback={null}>
+      <ReceivingView />
+    </Suspense>
+  );
+}
+
+/** /receiving?tab=national&product=<id>&supplier=<id>: viene de «Registrar entrada» en la ficha del producto. */
+function ReceivingView() {
+  const router = useRouter();
+  const params = useSearchParams();
+  const asked = params.get('tab');
+  const product = params.get('product');
+  const supplier = params.get('supplier');
+  const preset = { productId: product && UUID_RE.test(product) ? product : null, supplierId: supplier && UUID_RE.test(supplier) ? supplier : null };
+  const [tab, setTab] = useState<TabId>(asked === 'national' || asked === 'history' ? asked : 'pending');
   const warehouses = useApiQuery<Warehouse[]>('/api/bodega/warehouses');
   const active = (warehouses.data ?? []).filter((w) => w.is_active && !['transito', 'cuarentena', 'danada', 'devoluciones'].includes(w.operating_type ?? ''));
   return (
@@ -43,7 +62,7 @@ export default function ReceivingPage() {
       />
       <Tabs value={tab} onChange={(t) => setTab(t as TabId)} label="Recepción" items={[{ id: 'pending', label: 'Importaciones por recibir' }, { id: 'national', label: 'Compra nacional' }, { id: 'history', label: 'Historial' }]}>
         {tab === 'pending' && <PendingTab warehouses={active} onDone={() => setTab('history')} />}
-        {tab === 'national' && <NationalTab warehouses={active} onDone={() => setTab('history')} />}
+        {tab === 'national' && <NationalTab warehouses={active} preset={preset} onDone={() => { setTab('history'); if (preset.productId) router.replace('/receiving', { scroll: false }); }} />}
         {tab === 'history' && <HistoryTab />}
       </Tabs>
     </main>
@@ -219,7 +238,7 @@ function ReceiveImportDialog({ importId, warehouses, onClose, onDone }: { import
               </tbody>
             </table>
           </div>
-          {totals.damaged > 0 && <p className={styles.warnBox}>{formatNumber(totals.damaged)} u. dañadas irán a la bodega de cuarentena (no se venden). Para darlas de baja usa Inventario → Ajustes.</p>}
+          {totals.damaged > 0 && <p className={styles.warnBox}>{formatNumber(totals.damaged)} u. dañadas irán a la bodega de cuarentena (no se venden). Desde Bodega → Cuarentena decides si se liberan, se devuelven al proveedor o se dan de baja.</p>}
         </div>
       )}
     </Dialog>
@@ -267,20 +286,55 @@ function CancelDialog({ receipt, onClose, onDone }: { receipt: OpenReceipt; onCl
 
 // ─── Compra nacional ────────────────────────────────────────────────────────
 
-interface NatLine { key: string; product_id: string; name: string; sku: string | null; quantity: string; unit_cost: string; damaged: string }
+interface NatLine { key: string; product_id: string; name: string; sku: string | null; iva_rate: number; quantity: string; unit_cost: string; damaged: string; batch_number: string; expiration_date: string }
+const newLine = (p: { id: string; name: string; sku: string | null; iva_rate?: number | null; cost_price?: number | null }): NatLine => ({
+  key: `n${++lineSeq}`, product_id: p.id, name: p.name, sku: p.sku, iva_rate: Number(p.iva_rate ?? 0), quantity: '', unit_cost: p.cost_price ? String(p.cost_price) : '', damaged: '0', batch_number: '', expiration_date: '',
+});
+const money = (v: string) => Number(v.replace(/[$\s]/g, '').replace(',', '.'));
 let lineSeq = 0;
 
-function NationalTab({ warehouses, onDone }: { warehouses: Warehouse[]; onDone: () => void }) {
-  const { toast } = useFeedback();
+function NationalTab({ warehouses, preset, onDone }: { warehouses: Warehouse[]; preset?: { productId: string | null; supplierId: string | null }; onDone: () => void }) {
+  const { toast, confirm } = useFeedback();
   const suppliers = useApiQuery<SupplierList>('/api/supplier-admin/suppliers?type=national&status=active&pageSize=100');
-  const [form, setForm] = useState({ supplier_id: '', invoice_number: '', invoice_date: todayEc(), authorization: '', warehouse_id: '' });
+  const [form, setForm] = useState({ supplier_id: preset?.supplierId ?? '', invoice_number: '', invoice_date: todayEc(), authorization: '', warehouse_id: '', declared_total: '' });
   const [lines, setLines] = useState<NatLine[]>([]);
+  // Un proveedor que llegó por la URL pero ya no está activo no queda elegido.
+  const supplierId = suppliers.data && !suppliers.data.items.some((s) => s.id === form.supplier_id) ? '' : form.supplier_id;
+  const presetProduct = preset?.productId ?? null;
+
+  // Producto que viene de la ficha: se agrega como primera línea, listo para poner la cantidad.
+  useEffect(() => {
+    if (!presetProduct) return;
+    let cancelled = false;
+    api
+      .get<ProductList>(`/api/product-admin/products${toQuery({ id: presetProduct, status: 'active', pageSize: 10 })}`)
+      .then((res) => {
+        const p = res.items[0];
+        if (cancelled || !p) return;
+        setLines((c) => (c.some((l) => l.product_id === p.id) ? c : [newLine(p), ...c]));
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [presetProduct]);
   const [search, setSearch] = useState('');
   const [saving, setSaving] = useState(false);
   const results = useApiQuery<ProductList>(search.trim().length >= 2 ? `/api/product-admin/products${toQuery({ search: search.trim(), pageSize: 8 })}` : null);
   const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
   const wh = form.warehouse_id || warehouses.find((w) => w.operating_type === 'principal')?.id || warehouses[0]?.id || '';
-  const subtotal = lines.reduce((t, l) => t + (Number(l.quantity) || 0) * (Number(l.unit_cost.replace(',', '.')) || 0), 0);
+  // Totales como en la factura: subtotal por tarifa de IVA de cada producto, IVA y total (el backend los vuelve a calcular).
+  const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+  const byRate = new Map<number, number>();
+  for (const l of lines) byRate.set(l.iva_rate, (byRate.get(l.iva_rate) ?? 0) + (Number(l.quantity) || 0) * (money(l.unit_cost) || 0));
+  const subtotalTaxed = r2([...byRate].filter(([rate]) => rate > 0).reduce((t, [, v]) => t + v, 0));
+  const subtotalZero = r2(byRate.get(0) ?? 0);
+  const tax = r2([...byRate].reduce((t, [rate, v]) => t + r2((v * rate) / 100), 0));
+  const total = r2(subtotalTaxed + subtotalZero + tax);
+  const taxedRates = [...byRate.keys()].filter((r) => r > 0);
+  const declared = form.declared_total.trim() ? money(form.declared_total) : null;
+  const difference = declared !== null && Number.isFinite(declared) ? r2(declared - total) : null;
+  const lineError = lines.find((l) => (Number(l.damaged) || 0) > (Number(l.quantity) || 0) || (l.expiration_date && l.expiration_date <= todayEc()));
   const invoiceOk = /^\d{3}-\d{3}-\d{9}$/.test(form.invoice_number);
 
   function formatInvoice(v: string) {
@@ -289,16 +343,30 @@ function NationalTab({ warehouses, onDone }: { warehouses: Warehouse[]; onDone: 
   }
 
   async function save() {
+    let acceptDifference = false;
+    if (difference !== null && Math.abs(difference) > 0.05) {
+      const ok = await confirm({
+        title: 'El total no cuadra con la factura',
+        message: `La factura dice ${formatMoney(declared ?? 0)} y los productos suman ${formatMoney(total)} con IVA (diferencia ${formatMoney(difference)}). Revisa cantidades, costos y la tarifa de IVA de cada producto. ¿Registrar igual?`,
+        confirmLabel: 'Registrar igual',
+        danger: true,
+      });
+      if (!ok) return;
+      acceptDifference = true;
+    }
     setSaving(true);
     try {
       const res = await api.post<{ receipt_number: string; purchase_order: string }>('/api/bodega/receiving/national', {
         ...form,
+        supplier_id: supplierId,
         warehouse_id: wh,
-        lines: lines.map((l) => ({ product_id: l.product_id, quantity: Number(l.quantity), unit_cost: l.unit_cost, damaged: Number(l.damaged) || 0 })),
+        declared_total: form.declared_total.trim() || null,
+        accept_difference: acceptDifference,
+        lines: lines.map((l) => ({ product_id: l.product_id, quantity: Number(l.quantity), unit_cost: l.unit_cost, damaged: Number(l.damaged) || 0, batch_number: l.batch_number.trim() || null, expiration_date: l.expiration_date || null })),
       });
       toast(`Compra registrada (${res.receipt_number}). El stock ya está disponible.`, 'success');
       setLines([]);
-      setForm({ supplier_id: form.supplier_id, invoice_number: '', invoice_date: todayEc(), authorization: '', warehouse_id: form.warehouse_id });
+      setForm({ supplier_id: form.supplier_id, invoice_number: '', invoice_date: todayEc(), authorization: '', warehouse_id: form.warehouse_id, declared_total: '' });
       onDone();
     } catch (error) {
       toast(message(error, 'No se pudo registrar la compra.'), 'error');
@@ -313,7 +381,7 @@ function NationalTab({ warehouses, onDone }: { warehouses: Warehouse[]; onDone: 
         <h3>Factura del proveedor</h3>
         <div className={styles.grid3}>
           <Field label="Proveedor" required hint={suppliers.data && !suppliers.data.items.length ? 'Registra proveedores nacionales en Proveedores.' : undefined}>
-            <Select value={form.supplier_id} onChange={(e) => set({ supplier_id: e.target.value })}>
+            <Select value={supplierId} onChange={(e) => set({ supplier_id: e.target.value })}>
               <option value="">Elige…</option>
               {(suppliers.data?.items ?? []).map((s) => <option key={s.id} value={s.id}>{s.name} · {s.tax_id}</option>)}
             </Select>
@@ -345,7 +413,7 @@ function NationalTab({ warehouses, onDone }: { warehouses: Warehouse[]; onDone: 
                   type="button"
                   onClick={() => {
                     if (lines.some((l) => l.product_id === p.id)) return toast('Ese producto ya está en la factura.', 'error');
-                    setLines((c) => [...c, { key: `n${++lineSeq}`, product_id: p.id, name: p.name, sku: p.sku, quantity: '', unit_cost: p.cost_price ? String(p.cost_price) : '', damaged: '0' }]);
+                    setLines((c) => [...c, newLine(p)]);
                     setSearch('');
                   }}
                 >
@@ -358,15 +426,17 @@ function NationalTab({ warehouses, onDone }: { warehouses: Warehouse[]; onDone: 
         {lines.length > 0 && (
           <div className={styles.tableWrap}>
             <table className={styles.table}>
-              <thead><tr><th>Producto</th><th className={styles.num}>Cantidad</th><th className={styles.num}>Costo unit. sin IVA</th><th className={styles.num}>Dañadas</th><th className={styles.num}>Subtotal</th><th /></tr></thead>
+              <thead><tr><th>Producto</th><th className={styles.num}>Cantidad</th><th className={styles.num}>Costo unit. sin IVA</th><th className={styles.num}>Dañadas</th><th>Lote</th><th>Vence</th><th className={styles.num}>Subtotal</th><th /></tr></thead>
               <tbody>
                 {lines.map((l) => (
                   <tr key={l.key}>
-                    <td><strong>{l.name}</strong><span className={styles.muted}>{l.sku}</span></td>
+                    <td><strong>{l.name}</strong><span className={styles.muted}>{l.sku} · IVA {formatNumber(l.iva_rate)} %</span></td>
                     <td className={styles.num}><input className={styles.cellInput} inputMode="numeric" aria-label="Cantidad" value={l.quantity} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, quantity: e.target.value.replace(/\D/g, '') } : x)))} /></td>
                     <td className={styles.num}><input className={styles.cellInput} inputMode="decimal" aria-label="Costo unitario" value={l.unit_cost} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, unit_cost: e.target.value } : x)))} /></td>
                     <td className={styles.num}><input className={styles.cellInput} inputMode="numeric" aria-label="Dañadas" value={l.damaged} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, damaged: e.target.value.replace(/\D/g, '') } : x)))} /></td>
-                    <td className={styles.num}>{formatMoney((Number(l.quantity) || 0) * (Number(l.unit_cost.replace(',', '.')) || 0))}</td>
+                    <td><input className={styles.cellInput} aria-label={`Lote de ${l.name}`} placeholder="Opcional" value={l.batch_number} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, batch_number: e.target.value.slice(0, 60) } : x)))} /></td>
+                    <td><input className={styles.cellInput} type="date" aria-label={`Vencimiento de ${l.name}`} min={todayEc()} value={l.expiration_date} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, expiration_date: e.target.value } : x)))} /></td>
+                    <td className={styles.num}>{formatMoney((Number(l.quantity) || 0) * (money(l.unit_cost) || 0))}</td>
                     <td className={styles.num}><Button variant="ghost" size="sm" aria-label="Quitar" icon={<Trash2 size={14} />} onClick={() => setLines((c) => c.filter((x) => x.key !== l.key))} /></td>
                   </tr>
                 ))}
@@ -374,10 +444,22 @@ function NationalTab({ warehouses, onDone }: { warehouses: Warehouse[]; onDone: 
             </table>
           </div>
         )}
+        {lineError && <p className={styles.warnBox}>Revisa {lineError.name}: las dañadas no pueden superar la cantidad y el vencimiento debe ser posterior a hoy.</p>}
+        <div className={styles.invoiceTotals}>
+          <dl>
+            {taxedRates.length > 0 && <div><dt>Subtotal IVA {taxedRates.map((r) => `${formatNumber(r)} %`).join(' / ')}</dt><dd>{formatMoney(subtotalTaxed)}</dd></div>}
+            <div><dt>Subtotal IVA 0 %</dt><dd>{formatMoney(subtotalZero)}</dd></div>
+            <div><dt>IVA</dt><dd>{formatMoney(tax)}</dd></div>
+            <div className={styles.invoiceTotal}><dt>Total</dt><dd>{formatMoney(total)}</dd></div>
+          </dl>
+          <Field label="Total impreso en la factura" hint={difference === null ? 'Opcional: para comprobar que cuadra.' : Math.abs(difference) <= 0.05 ? 'Cuadra con la factura.' : `No cuadra: diferencia ${formatMoney(difference)}.`}>
+            <Input inputMode="decimal" placeholder="0,00" value={form.declared_total} onChange={(e) => set({ declared_total: e.target.value })} />
+          </Field>
+        </div>
         <div className={styles.reviewBox}>
-          <span>Subtotal sin IVA <b>{formatMoney(subtotal)}</b></span>
+          <span>Al inventario entra <b>{formatMoney(subtotalTaxed + subtotalZero)}</b> a costo</span>
           <span className={styles.muted}>El IVA de la factura es crédito tributario: no forma parte del costo del inventario.</span>
-          <Button icon={<Plus size={16} />} loading={saving} disabled={!form.supplier_id || !invoiceOk || !lines.length || lines.some((l) => !Number(l.quantity) || !(Number(l.unit_cost.replace(',', '.')) > 0))} onClick={() => void save()}>
+          <Button icon={<Plus size={16} />} loading={saving} disabled={!supplierId || !invoiceOk || !lines.length || Boolean(lineError) || lines.some((l) => !Number(l.quantity) || !(money(l.unit_cost) > 0))} onClick={() => void save()}>
             Registrar compra
           </Button>
         </div>
@@ -392,6 +474,7 @@ function HistoryTab() {
   const [source, setSource] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
+  const [note, setNote] = useState<string | null>(null);
   const data = useApiQuery<{ items: HistoryRow[]; total: number }>(`/api/bodega/receiving/history${toQuery({ source, search: search.trim(), page, pageSize: 25 })}`, { staleTime: 0 });
   return (
     <div className={styles.tab}>
@@ -407,7 +490,7 @@ function HistoryTab() {
       </div>
       <div className={styles.tableWrap}>
         <table className={styles.table}>
-          <thead><tr><th>Recepción</th><th>Origen</th><th>Proveedor / documento</th><th>Bodega</th><th className={styles.num}>Unidades</th><th className={styles.num}>Valor a costo</th><th>Cerrada</th></tr></thead>
+          <thead><tr><th>Recepción</th><th>Origen</th><th>Proveedor / documento</th><th>Bodega</th><th className={styles.num}>Unidades</th><th className={styles.num}>Valor a costo</th><th>Cerrada</th><th /></tr></thead>
           <tbody>
             {(data.data?.items ?? []).map((r) => (
               <tr key={r.id}>
@@ -418,6 +501,7 @@ function HistoryTab() {
                 <td className={styles.num}>{formatNumber(r.units)}{r.damaged > 0 && <span className={`${styles.muted} ${styles.bad}`}>{r.damaged} dañadas</span>}</td>
                 <td className={styles.num}>{formatMoney(r.value)}</td>
                 <td>{r.closed_at ? formatDateTime(r.closed_at) : '—'}<span className={styles.muted}>{r.closed_by}</span></td>
+                <td className={styles.num}><Button variant="ghost" size="sm" icon={<FileText size={14} />} onClick={() => setNote(r.id)}>Nota de ingreso</Button></td>
               </tr>
             ))}
           </tbody>
@@ -425,6 +509,7 @@ function HistoryTab() {
         {!data.loading && !(data.data?.items ?? []).length && <p className={styles.emptyRow}>Sin recepciones.</p>}
       </div>
       <Pagination page={page} pageSize={25} total={data.data?.total ?? 0} noun="recepciones" onPage={setPage} />
+      {note && <ReceiptNoteView id={note} onClose={() => setNote(null)} />}
     </div>
   );
 }

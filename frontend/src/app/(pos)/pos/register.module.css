@@ -763,3 +763,37 @@
   color: var(--danger-fg);
   font-size: var(--text-sm);
 }
+
+/* Entrega a domicilio en el cobro (D37). */
+.deliveryBox {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.deliveryToggle {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  cursor: pointer;
+}
+
+.deliveryToggle input {
+  margin-top: 3px;
+}
+
+.deliveryToggle span {
+  display: grid;
+}
+
+.deliveryToggle small {
+  color: var(--text-muted);
+}
+
+.deliveryFields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: var(--space-2) var(--space-3);
+}

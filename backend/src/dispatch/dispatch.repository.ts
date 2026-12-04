@@ -15,29 +15,7 @@ const checklistDefaults = [
 export class DispatchRepository {
   constructor(private readonly db: DatabaseService) {}
 
-  async sales(companyId:string) {
-    return (await this.db.query(`SELECT s.id AS sale_id,s.sale_number,s.sale_date,s.total_amount,s.payment_status,
-      COALESCE(c.name,'Venta de mostrador') AS customer_name,COUNT(si.id)::int AS line_count,
-      COALESCE(SUM(si.quantity),0)::int AS unit_count
-      FROM sales s LEFT JOIN customers c ON c.id=s.customer_id JOIN sales_items si ON si.sale_id=s.id
-      WHERE s.company_id=$1 AND s.status='completed' AND NOT EXISTS(SELECT 1 FROM fulfillment_orders f WHERE f.sale_id=s.id AND f.company_id=$1)
-      GROUP BY s.id,c.name ORDER BY s.sale_date DESC,s.created_at DESC LIMIT 200`,[companyId])).rows;
-  }
 
-  async orders(companyId:string,status?:string) {
-    const params:any[]=[companyId];
-    const statusFilter=status&&status!=='all'?`AND f.status=$${params.push(status)}`:'';
-    return (await this.db.query(`SELECT f.*,s.sale_number,s.sale_date,s.payment_status,s.total_amount,
-      COALESCE(c.name,'Venta de mostrador') customer_name,
-      COUNT(fi.id)::int line_count,COALESCE(SUM(fi.ordered_quantity),0)::int unit_count,
-      COALESCE(SUM(fi.picked_quantity),0)::int picked_units,COALESCE(SUM(fi.packed_quantity),0)::int packed_units,
-      COALESCE(SUM(fi.dispatched_quantity),0)::int dispatched_units,
-      (SELECT COUNT(*)::int FROM fulfillment_packages fp WHERE fp.fulfillment_order_id=f.id) package_count
-      FROM fulfillment_orders f JOIN sales s ON s.id=f.sale_id LEFT JOIN customers c ON c.id=s.customer_id
-      LEFT JOIN fulfillment_items fi ON fi.fulfillment_order_id=f.id
-      WHERE f.company_id=$1 ${statusFilter} GROUP BY f.id,s.sale_number,s.sale_date,s.payment_status,s.total_amount,c.name
-      ORDER BY CASE f.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,f.created_at`,params)).rows;
-  }
 
   async order(companyId:string,id:string) {
     const header=await this.db.query(`SELECT f.*,s.sale_number,s.sale_date,s.payment_status,s.total_amount,s.discount,s.tax,
@@ -121,12 +99,6 @@ export class DispatchRepository {
     finally { client.release(); }
   }
 
-  async waves(companyId:string) {
-    return (await this.db.query(`SELECT w.*,u.full_name assigned_name,COUNT(DISTINCT wo.fulfillment_order_id)::int order_count,
-      COALESCE(SUM(wi.quantity),0)::int unit_count,COALESCE(SUM(wi.picked_quantity),0)::int picked_units
-      FROM fulfillment_waves w LEFT JOIN users u ON u.id=w.assigned_to LEFT JOIN fulfillment_wave_orders wo ON wo.wave_id=w.id
-      LEFT JOIN fulfillment_wave_items wi ON wi.wave_id=w.id WHERE w.company_id=$1 GROUP BY w.id,u.full_name ORDER BY w.created_at DESC LIMIT 100`,[companyId])).rows;
-  }
 
   async createWave(companyId:string,userId:string,data:any) {
     const client=await this.db.getPool().connect();
@@ -262,13 +234,6 @@ export class DispatchRepository {
     return updated.rows[0];
   }
 
-  async addEvidence(companyId:string,userId:string,orderId:string,data:any) {
-    const result=await this.db.query(`INSERT INTO fulfillment_evidence(fulfillment_order_id,evidence_type,file_name,file_url,notes,created_by)
-      SELECT f.id,$3,$4,$5,$6,$7 FROM fulfillment_orders f WHERE f.id=$1 AND f.company_id=$2 RETURNING *`,
-      [orderId,companyId,data.evidence_type,String(data.file_name).trim(),data.file_url||null,data.notes||null,userId||null]);
-    if(!result.rowCount) throw new NotFoundException('Pedido de preparación no encontrado.');
-    return result.rows[0];
-  }
 
   async dispatch(companyId:string,userId:string,orderId:string,data:any,idempotencyKey?:string) {
     const client=await this.db.getPool().connect();

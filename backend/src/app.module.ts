@@ -18,11 +18,6 @@ import { LogisticsModule } from './logistics/logistics.module';
 import { CompanyModule } from './company/company.module';
 import { PermissionsGuard } from './auth/permissions.guard';
 import { AuditInterceptor } from './database/audit.interceptor';
-import { ReceivingModule } from './receiving/receiving.module';
-import { StorageModule } from './storage/storage.module';
-import { DispatchModule } from './dispatch/dispatch.module';
-import { TransfersModule } from './transfers/transfers.module';
-import { TmsModule } from './tms/tms.module';
 import { SecurityModule } from './security/security.module';
 import { PosModule } from './pos/pos.module';
 import { TaxModule } from './tax/tax-parameters.controller';
@@ -43,11 +38,6 @@ import { BodegaModule } from './bodega/bodega.controller';
     FinanceModule,
     LogisticsModule,
     CompanyModule,
-    ReceivingModule,
-    StorageModule,
-    DispatchModule,
-    TransfersModule,
-    TmsModule,
     SecurityModule,
     PosModule,
     TaxModule,

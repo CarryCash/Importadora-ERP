@@ -38,6 +38,13 @@ export function TicketView({ ticket }: { ticket: Ticket }) {
       <Row label="Caja" value={`${ticket.terminal_code} · ${ticket.cashier_name ?? ''}`} />
       <Row label="Cliente" value={ticket.customer_name} />
       {ticket.customer_identification && <Row label="Identificación" value={ticket.customer_identification} />}
+      {ticket.delivery_required && (
+        <>
+          <Row label="Para entregar" value={[ticket.delivery_address, ticket.delivery_city].filter(Boolean).join(', ')} strong />
+          {ticket.delivery_phone && <Row label="Contacto" value={ticket.delivery_phone} />}
+          {ticket.delivery_notes && <Row label="Indicaciones" value={ticket.delivery_notes} />}
+        </>
+      )}
       <hr className={styles.ticketRule} />
       {ticket.items.map((item, index) => (
         <div key={index} className={styles.ticketItem}>

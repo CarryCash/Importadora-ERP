@@ -70,7 +70,7 @@ export class BodegaService {
          (SELECT COUNT(*)::int FROM imports i WHERE i.company_id = $1 AND upper(COALESCE(i.status, '')) NOT IN ('CANCELED', 'WAREHOUSE')
             AND EXISTS (SELECT 1 FROM import_items ii WHERE ii.import_id = i.id AND ii.received_quantity < ii.expected_quantity)) imports_pending,
          (SELECT COUNT(*)::int FROM goods_receipts g WHERE g.company_id = $1 AND g.status IN ('in_progress', 'inspection', 'ready')) receipts_open,
-         (SELECT COUNT(*)::int FROM sales s WHERE s.company_id = $1 AND s.status = 'completed' AND s.cash_session_id IS NULL AND s.customer_id IS NOT NULL
+         (SELECT COUNT(*)::int FROM sales s WHERE s.company_id = $1 AND s.status = 'completed' AND (s.cash_session_id IS NULL OR s.delivery_required) AND s.customer_id IS NOT NULL
             AND NOT EXISTS (SELECT 1 FROM fulfillment_orders f WHERE f.sale_id = s.id)) sales_to_dispatch,
          (SELECT COUNT(*)::int FROM fulfillment_orders f WHERE f.company_id = $1 AND f.status NOT IN ('dispatched', 'cancelled')) orders_open,
          (SELECT COUNT(*)::int FROM inventory_transfers t WHERE t.company_id = $1 AND t.status IN ('requested', 'approved', 'partially_shipped', 'in_transit', 'partially_received')) transfers_open,
@@ -199,15 +199,47 @@ export class BodegaService {
     const wh = await this.assertWarehouse(companyId, body.warehouse_id);
     const raw: any[] = Array.isArray(body?.lines) ? body.lines : [];
     if (!raw.length) throw new BadRequestException('Agrega los productos de la factura.');
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guayaquil' });
     const merged = new Map<string, any>();
     for (const l of raw) {
       if (!UUID.test(String(l?.product_id ?? ''))) throw new BadRequestException('Hay una línea sin producto.');
       const qty = Number(l.quantity);
       const cost = Number(String(l.unit_cost ?? '').replace(',', '.'));
+      const damaged = Number(l.damaged ?? 0) || 0;
       if (!Number.isInteger(qty) || qty <= 0) throw new BadRequestException('Las cantidades deben ser enteras y mayores a 0.');
       if (!Number.isFinite(cost) || cost <= 0) throw new BadRequestException('Escribe el costo unitario sin IVA de cada producto.');
+      if (!Number.isInteger(damaged) || damaged < 0 || damaged > qty) throw new BadRequestException('Las dañadas no pueden ser más que la cantidad de la línea.');
       if (merged.has(l.product_id)) throw new BadRequestException('Un producto aparece dos veces: súmalo en una sola línea.');
-      merged.set(l.product_id, { ...l, quantity: qty, unit_cost: cost, received: qty });
+      // Lote y vencimiento (opcionales): el despacho entrega primero lo que vence antes.
+      const batch = String(l.batch_number ?? '').trim().slice(0, 60) || null;
+      const expiry = String(l.expiration_date ?? '').trim() || null;
+      if (expiry) {
+        const d = /^\d{4}-\d{2}-\d{2}$/.test(expiry) ? new Date(`${expiry}T12:00:00Z`) : null;
+        if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== expiry) throw new BadRequestException('Hay una fecha de vencimiento no válida.');
+        if (expiry <= today) throw new BadRequestException(`Un lote ya está vencido (${expiry}): no se recibe como disponible.`);
+      }
+      merged.set(l.product_id, { product_id: l.product_id, quantity: qty, unit_cost: cost, received: qty, damaged, batch_number: batch, expiration_date: expiry });
+    }
+    // Totales de la factura: subtotal por tarifa de IVA de cada producto, IVA y total.
+    const rates = new Map<string, number>((await this.db.query(
+      'SELECT id, COALESCE(iva_rate, 0)::numeric rate FROM products WHERE company_id = $1 AND id = ANY($2::uuid[])',
+      [companyId, [...merged.keys()]],
+    )).rows.map((r) => [r.id, Number(r.rate)]));
+    if (rates.size !== merged.size) throw new NotFoundException('Un producto no pertenece a esta empresa.');
+    const byRate = new Map<number, number>();
+    for (const l of merged.values()) {
+      const rate = rates.get(l.product_id) ?? 0;
+      byRate.set(rate, (byRate.get(rate) ?? 0) + l.quantity * l.unit_cost);
+    }
+    const subtotalTaxed = r2([...byRate].filter(([rate]) => rate > 0).reduce((t, [, v]) => t + v, 0));
+    const subtotalZero = r2(byRate.get(0) ?? 0);
+    const tax = r2([...byRate].reduce((t, [rate, v]) => t + r2((v * rate) / 100), 0));
+    const total = r2(subtotalTaxed + subtotalZero + tax);
+    const declaredRaw = String(body?.declared_total ?? '').replace(/[$\s]/g, '').replace(',', '.');
+    const declared = declaredRaw === '' ? null : Number(declaredRaw);
+    if (declared !== null && (!Number.isFinite(declared) || declared <= 0)) throw new BadRequestException('El total de la factura no es válido.');
+    if (declared !== null && Math.abs(declared - total) > 0.05 && body?.accept_difference !== true) {
+      throw new ConflictException(`La factura dice $${declared.toFixed(2)} pero los productos suman $${total.toFixed(2)} (con IVA): revisa cantidades y costos.`);
     }
     const po = await this.receiving.createPurchaseOrder(companyId, userId, {
       supplier_id: supplier.id,
@@ -217,11 +249,13 @@ export class BodegaService {
     const receipt = await this.receiving.createReceipt(companyId, userId, { source_type: 'purchase_order', source_id: po.id, target_warehouse_id: wh.id, notes: body.notes || null });
     const full = receipt.items ? receipt : await this.receiving.getReceipt(companyId, receipt.id);
     await this.db.query(
-      'UPDATE goods_receipts SET supplier_invoice_number = $1, supplier_invoice_date = $2, supplier_invoice_authorization = $3 WHERE id = $4 AND company_id = $5',
-      [invoice, date, auth || null, full.id, companyId],
+      `UPDATE goods_receipts SET supplier_invoice_number = $1, supplier_invoice_date = $2, supplier_invoice_authorization = $3,
+              supplier_invoice_subtotal_taxed = $6, supplier_invoice_subtotal_zero = $7, supplier_invoice_tax = $8, supplier_invoice_total = $9, supplier_invoice_declared_total = $10
+       WHERE id = $4 AND company_id = $5`,
+      [invoice, date, auth || null, full.id, companyId, subtotalTaxed, subtotalZero, tax, total, declared],
     );
     await this.fillAndClose(companyId, userId, full, merged, false);
-    return { id: full.id, receipt_number: full.receipt_number, purchase_order: po.order_number };
+    return { id: full.id, receipt_number: full.receipt_number, purchase_order: po.order_number, totals: { subtotal_taxed: subtotalTaxed, subtotal_zero: subtotalZero, tax, total, declared } };
   }
 
   /** Anula una recepción abierta (todavía no movió stock): libera la importación para reliquidarla o recibirla de nuevo. */
@@ -239,6 +273,176 @@ export class BodegaService {
       [companyId, userId, id, JSON.stringify({ reason })],
     );
     return { receipt_number: r.rows[0].receipt_number };
+  }
+
+  /** Nota de ingreso de una recepción: cabecera, factura del proveedor, líneas con lote y costo. */
+  async receiptNote(companyId: string, id: string) {
+    const head = (await this.db.query(
+      `SELECT g.id, g.receipt_number, g.source_type, g.status, g.created_at, g.closed_at, g.notes,
+              g.supplier_invoice_number, g.supplier_invoice_date, g.supplier_invoice_authorization,
+              g.supplier_invoice_subtotal_taxed, g.supplier_invoice_subtotal_zero, g.supplier_invoice_tax, g.supplier_invoice_total, g.supplier_invoice_declared_total,
+              s.name supplier, s.tax_id supplier_tax_id, w.name warehouse, uc.full_name created_by, ux.full_name closed_by,
+              (SELECT im.bl_number FROM imports im WHERE g.source_type = 'import' AND im.id = g.source_id) bl_number,
+              c.trade_name company, c.legal_name company_legal, c.tax_id company_ruc
+       FROM goods_receipts g JOIN companies c ON c.id = g.company_id
+       LEFT JOIN suppliers s ON s.id = g.supplier_id LEFT JOIN warehouses w ON w.id = g.target_warehouse_id
+       LEFT JOIN users uc ON uc.id = g.created_by LEFT JOIN users ux ON ux.id = g.closed_by
+       WHERE g.id = $1 AND g.company_id = $2`,
+      [id, companyId],
+    )).rows[0];
+    if (!head) throw new NotFoundException('Recepción no encontrada.');
+    const items = (await this.db.query(
+      `SELECT p.sku, p.name product, COALESCE(pb.batch_number, i.batch_number) batch_number,
+              to_char(COALESCE(pb.expiration_date, i.expiration_date), 'YYYY-MM-DD') expiration_date,
+              i.expected_quantity::int expected, i.received_quantity::int received, i.damaged_quantity::int damaged, i.unit_cost
+       FROM goods_receipt_items i JOIN products p ON p.id = i.product_id LEFT JOIN product_batches pb ON pb.id = i.batch_id
+       WHERE i.receipt_id = $1 ORDER BY p.name`,
+      [id],
+    )).rows.map((r) => ({
+      ...r,
+      // Los lotes sin vencimiento se guardan con 2099-12-31: en la nota se muestran sin fecha.
+      expiration_date: r.expiration_date === '2099-12-31' ? null : r.expiration_date,
+      unit_cost: r.unit_cost === null ? null : Number(r.unit_cost),
+      value: r2(Number(r.received) * Number(r.unit_cost ?? 0)),
+    }));
+    const n = (v: unknown) => (v === null || v === undefined ? null : Number(v));
+    return {
+      ...head,
+      supplier_invoice_subtotal_taxed: n(head.supplier_invoice_subtotal_taxed),
+      supplier_invoice_subtotal_zero: n(head.supplier_invoice_subtotal_zero),
+      supplier_invoice_tax: n(head.supplier_invoice_tax),
+      supplier_invoice_total: n(head.supplier_invoice_total),
+      supplier_invoice_declared_total: n(head.supplier_invoice_declared_total),
+      items,
+      totals: { received: items.reduce((t, i) => t + i.received, 0), damaged: items.reduce((t, i) => t + i.damaged, 0), value: r2(items.reduce((t, i) => t + i.value, 0)) },
+    };
+  }
+
+  // ─── Cuarentena ──────────────────────────────────────────────────────────
+  /** Lo retenido: dañado al recibir, en la bodega de cuarentena o de dañados, o marcado en cuarentena. */
+  private readonly HELD = `(i.stock_status IN ('quarantine', 'damaged') OR w.operating_type IN ('cuarentena', 'danada'))`;
+
+  async quarantine(companyId: string, q: any) {
+    const { size, p, offset } = this.page(q);
+    const params: unknown[] = [companyId];
+    let filter = '';
+    const search = String(q?.search ?? '').trim();
+    if (search) { params.push(`%${search.toLowerCase()}%`); filter = `AND (lower(p.name) LIKE $2 OR lower(COALESCE(p.sku, '')) LIKE $2 OR lower(COALESCE(b.batch_number, '')) LIKE $2)`; }
+    const from = `FROM inventory i JOIN warehouses w ON w.id = i.warehouse_id JOIN product_batches b ON b.id = i.batch_id JOIN products p ON p.id = b.product_id
+                  WHERE w.company_id = $1 AND i.quantity > 0 AND ${this.HELD} ${filter}`;
+    const [rows, count, totals, history] = await Promise.all([
+      this.db.query(
+        `SELECT i.id inventory_id, i.quantity::int quantity, i.stock_status, i.last_updated, w.id warehouse_id, w.name warehouse, p.id product_id, p.name product, p.sku,
+                b.batch_number, to_char(NULLIF(b.expiration_date, '2099-12-31'), 'YYYY-MM-DD') expiration_date, b.unit_cost,
+                -- Origen: la última recepción que dejó este lote aquí y su proveedor (para devolverle).
+                (SELECT json_build_object('receipt_number', g.receipt_number, 'supplier_id', g.supplier_id, 'supplier', s.name, 'invoice', g.supplier_invoice_number)
+                 FROM goods_receipt_items gi JOIN goods_receipts g ON g.id = gi.receipt_id LEFT JOIN suppliers s ON s.id = g.supplier_id
+                 WHERE gi.batch_id = b.id ORDER BY g.closed_at DESC NULLS LAST LIMIT 1) origin,
+                (SELECT s2.id FROM imports im JOIN suppliers s2 ON s2.id = im.supplier_id WHERE im.id = b.import_id) import_supplier_id
+         ${from} ORDER BY i.last_updated DESC NULLS LAST, p.name LIMIT ${size} OFFSET ${offset}`,
+        params,
+      ),
+      this.db.query(`SELECT COUNT(*)::int n ${from}`, params),
+      this.db.query(`SELECT COALESCE(SUM(i.quantity), 0)::int units, COALESCE(SUM(i.quantity * COALESCE(b.unit_cost, 0)), 0)::numeric value ${from}`, params),
+      this.db.query(
+        `SELECT r.id, r.action, r.quantity, r.document, r.reason, r.created_at, p.name product, p.sku, w.name target_warehouse, s.name supplier, u.full_name created_by,
+                r.unit_cost
+         FROM quarantine_resolutions r JOIN products p ON p.id = r.product_id LEFT JOIN warehouses w ON w.id = r.target_warehouse_id
+         LEFT JOIN suppliers s ON s.id = r.supplier_id LEFT JOIN users u ON u.id = r.created_by
+         WHERE r.company_id = $1 ORDER BY r.created_at DESC LIMIT 20`,
+        [companyId],
+      ),
+    ]);
+    return {
+      items: rows.rows.map((r) => ({ ...r, unit_cost: r.unit_cost === null ? null : Number(r.unit_cost), value: r2(Number(r.quantity) * Number(r.unit_cost ?? 0)) })),
+      total: count.rows[0].n,
+      page: p,
+      pageSize: size,
+      totals: { units: totals.rows[0].units, value: r2(Number(totals.rows[0].value)) },
+      history: history.rows.map((r) => ({ ...r, value: r2(Number(r.quantity) * Number(r.unit_cost ?? 0)) })),
+    };
+  }
+
+  /**
+   * Decide qué pasa con un lote retenido:
+   *   - release: pasa a una bodega de venta como disponible (revisado y en buen estado).
+   *   - return: sale hacia el proveedor (con el número de nota de crédito o acta de devolución).
+   *   - write_off: baja por daño con número de acta.
+   */
+  async resolveQuarantine(companyId: string, userId: string, body: any) {
+    const action = ['release', 'return', 'write_off'].includes(body?.action) ? body.action : null;
+    if (!action) throw new BadRequestException('Elige qué hacer con el lote.');
+    if (!UUID.test(String(body?.inventory_id ?? ''))) throw new BadRequestException('Elige el lote.');
+    const qty = Number(body?.quantity);
+    if (!Number.isInteger(qty) || qty <= 0) throw new BadRequestException('La cantidad debe ser entera y mayor a 0.');
+    const reason = String(body?.reason ?? '').trim().slice(0, 300);
+    if (reason.length < 5) throw new BadRequestException('Explica el motivo (mínimo 5 caracteres).');
+    const document = String(body?.document ?? '').trim().slice(0, 60) || null;
+    if (action === 'write_off' && !document) throw new BadRequestException('La baja necesita el número de acta.');
+    if (action === 'return' && !document) throw new BadRequestException('Escribe el número de la nota de crédito o del acta de devolución.');
+    let target: { id: string; name: string; operating_type: string | null } | null = null;
+    if (action === 'release') {
+      const w = await this.assertWarehouse(companyId, body?.target_warehouse_id);
+      target = w;
+      if (['transito', 'cuarentena', 'danada', 'devoluciones'].includes(w.operating_type ?? '')) throw new BadRequestException('Libera a una bodega de venta (principal, secundaria o de distribución).');
+    }
+    let supplierId: string | null = null;
+    if (action === 'return') {
+      if (!UUID.test(String(body?.supplier_id ?? ''))) throw new BadRequestException('Elige el proveedor al que se devuelve.');
+      const s = (await this.db.query('SELECT id FROM suppliers WHERE id = $1 AND company_id = $2', [body.supplier_id, companyId])).rows[0];
+      if (!s) throw new NotFoundException('Proveedor no encontrado.');
+      supplierId = s.id;
+    }
+    const client = await this.db.getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const row = (await client.query(
+        `SELECT i.id, i.quantity, i.batch_id, i.stock_status, b.product_id, b.unit_cost, w.name warehouse
+         FROM inventory i JOIN warehouses w ON w.id = i.warehouse_id JOIN product_batches b ON b.id = i.batch_id
+         WHERE i.id = $1 AND w.company_id = $2 AND ${this.HELD} FOR UPDATE OF i`,
+        [body.inventory_id, companyId],
+      )).rows[0];
+      if (!row) throw new NotFoundException('Ese lote no está en cuarentena.');
+      if (qty > Number(row.quantity)) throw new ConflictException(`Solo hay ${row.quantity} unidades retenidas en ese lote.`);
+      await client.query('UPDATE inventory SET quantity = quantity - $2, last_updated = CURRENT_TIMESTAMP WHERE id = $1', [row.id, qty]);
+      const label = action === 'release' ? `Liberado de cuarentena a ${target!.name}` : action === 'return' ? 'Devolución al proveedor' : 'Baja por daño (cuarentena)';
+      const notes = `${label} · ${reason}${document ? ` · Doc. ${document}` : ''}`;
+      const type = action === 'release' ? 'adjustment' : action === 'return' ? 'return' : 'write_off';
+      await client.query(
+        `INSERT INTO stock_movements(inventory_id, batch_id, movement_type, quantity_change, notes, created_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+        [row.id, row.batch_id, type, -qty, notes, userId],
+      );
+      if (action === 'release') {
+        const loc = (await client.query(`SELECT id, code FROM storage_locations WHERE warehouse_id = $1 AND is_default AND status = 'active' LIMIT 1`, [target!.id])).rows[0];
+        if (!loc) throw new NotFoundException('La bodega de destino no tiene ubicación predeterminada.');
+        const dest = (await client.query(
+          `INSERT INTO inventory(batch_id, warehouse_id, storage_location_id, stock_status, quantity, bin_location) VALUES ($1, $2, $3, 'available', $4, $5)
+           ON CONFLICT (batch_id, warehouse_id, storage_location_id, stock_status) DO UPDATE SET quantity = inventory.quantity + EXCLUDED.quantity, last_updated = CURRENT_TIMESTAMP
+           RETURNING id`,
+          [row.batch_id, target!.id, loc.id, qty, loc.code],
+        )).rows[0];
+        await client.query(
+          `INSERT INTO stock_movements(inventory_id, batch_id, movement_type, quantity_change, notes, created_by) VALUES ($1, $2, 'adjustment', $3, $4, $5)`,
+          [dest.id, row.batch_id, qty, `Ingreso desde cuarentena (${row.warehouse}) · ${reason}`, userId],
+        );
+      }
+      const saved = (await client.query(
+        `INSERT INTO quarantine_resolutions(company_id, inventory_id, batch_id, product_id, action, quantity, target_warehouse_id, supplier_id, document, reason, unit_cost, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
+        [companyId, row.id, row.batch_id, row.product_id, action, qty, target?.id ?? null, supplierId, document, reason, row.unit_cost, userId],
+      )).rows[0];
+      await client.query(
+        `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, $3, 'inventory', $4, 200, $5::jsonb)`,
+        [companyId, userId, `qtn.${action}`, row.id, JSON.stringify({ quantity: qty, reason, document, target_warehouse_id: target?.id ?? null, supplier_id: supplierId, value: r2(qty * Number(row.unit_cost ?? 0)) })],
+      );
+      await client.query('COMMIT');
+      return { id: saved.id, action, quantity: qty, value: r2(qty * Number(row.unit_cost ?? 0)) };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   // ─── Guías de remisión ───────────────────────────────────────────────────
@@ -316,13 +520,17 @@ export class BodegaService {
   }
 
   // ─── Despacho ────────────────────────────────────────────────────────────
+  /** Ventas por despachar: las del POS marcadas «para entregar» (D37) y las de crédito sin caja. */
   async salesToDispatch(companyId: string) {
     return (await this.db.query(
-      `SELECT s.id sale_id, s.sale_number, s.sale_date, s.total_amount, c.name customer, c.identification_number, c.address, c.city, c.phone,
+      `SELECT s.id sale_id, s.sale_number, s.sale_date, s.total_amount, c.name customer, c.identification_number,
+              COALESCE(s.delivery_address, c.address) address, COALESCE(s.delivery_city, c.city) city, COALESCE(s.delivery_phone, c.phone) phone,
+              s.delivery_notes, s.delivery_required, t.code terminal_code,
               COUNT(si.id)::int lines, COALESCE(SUM(si.quantity), 0)::int units
-       FROM sales s JOIN customers c ON c.id = s.customer_id JOIN sales_items si ON si.sale_id = s.id
-       WHERE s.company_id = $1 AND s.status = 'completed' AND s.cash_session_id IS NULL AND NOT EXISTS (SELECT 1 FROM fulfillment_orders f WHERE f.sale_id = s.id)
-       GROUP BY s.id, c.name, c.identification_number, c.address, c.city, c.phone ORDER BY s.sale_date DESC, s.created_at DESC LIMIT 200`,
+       FROM sales s JOIN customers c ON c.id = s.customer_id JOIN sales_items si ON si.sale_id = s.id LEFT JOIN pos_terminals t ON t.id = s.pos_terminal_id
+       WHERE s.company_id = $1 AND s.status = 'completed' AND (s.cash_session_id IS NULL OR s.delivery_required)
+         AND NOT EXISTS (SELECT 1 FROM fulfillment_orders f WHERE f.sale_id = s.id AND f.status <> 'cancelled')
+       GROUP BY s.id, c.name, c.identification_number, c.address, c.city, c.phone, t.code ORDER BY s.sale_date DESC, s.created_at DESC LIMIT 200`,
       [companyId],
     )).rows;
   }
@@ -352,7 +560,17 @@ export class BodegaService {
 
   async createDispatchOrder(companyId: string, userId: string, body: any) {
     if (!UUID.test(String(body?.sale_id ?? ''))) throw new BadRequestException('Elige la venta.');
-    return this.dispatchRepo.createOrder(companyId, userId, { sale_id: body.sale_id, priority: body.priority || 'normal', shipping_address: body.shipping_address, shipping_city: body.shipping_city, notes: body.notes, picking_strategy: 'fefo' });
+    // La dirección que anotó el cajero (venta «para entregar») es la propuesta; bodega puede corregirla.
+    const sale = (await this.db.query('SELECT delivery_address, delivery_city, delivery_phone, delivery_notes FROM sales WHERE id = $1 AND company_id = $2', [body.sale_id, companyId])).rows[0];
+    return this.dispatchRepo.createOrder(companyId, userId, {
+      sale_id: body.sale_id,
+      priority: body.priority || 'normal',
+      shipping_address: body.shipping_address || sale?.delivery_address || undefined,
+      shipping_city: body.shipping_city || sale?.delivery_city || undefined,
+      shipping_phone: body.shipping_phone || sale?.delivery_phone || undefined,
+      notes: body.notes || sale?.delivery_notes || undefined,
+      picking_strategy: 'fefo',
+    });
   }
 
   /** Prepara el pedido completo: lo recoge (vencimiento más próximo primero) y lo empaca en un bulto. */
@@ -454,6 +672,10 @@ export class BodegaService {
       this.db.query(`SELECT COUNT(*)::int n ${from}`, [companyId]),
     ]);
     return { items: rows.rows, total: count.rows[0].n, page: p, pageSize: size };
+  }
+
+  async transfer(companyId: string, id: string) {
+    return this.transfers.get(companyId, id);
   }
 
   async createTransfer(companyId: string, userId: string, body: any) {

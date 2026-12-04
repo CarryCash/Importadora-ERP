@@ -105,6 +105,17 @@ export interface PosCustomer {
   name: string;
   identification_number: string | null;
   customer_type: string | null;
+  phone?: string | null;
+  address?: string | null;
+  city?: string | null;
+}
+
+/** Entrega a domicilio: la venta pasa a Bodega → Despacho (exige cliente registrado). */
+export interface DeliveryInput {
+  address: string;
+  city: string;
+  phone?: string;
+  notes?: string;
 }
 
 export interface SalePreview {
@@ -164,6 +175,7 @@ export interface SaleDraft {
   discount: number;
   price_list_id: string | null;
   authorization_id?: string;
+  delivery?: DeliveryInput;
 }
 
 export interface PaymentInput {
@@ -180,6 +192,7 @@ export interface SaleResult {
   total_amount: number;
   change_given: number;
   replayed?: boolean;
+  delivery_required?: boolean;
 }
 
 export interface Ticket {
@@ -204,6 +217,11 @@ export interface Ticket {
   branch_address: string | null;
   branch_city: string | null;
   invoice_internal_number: string | null;
+  delivery_required?: boolean;
+  delivery_address?: string | null;
+  delivery_city?: string | null;
+  delivery_phone?: string | null;
+  delivery_notes?: string | null;
   items: Array<{
     product_name: string;
     sku: string | null;

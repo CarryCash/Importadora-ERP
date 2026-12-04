@@ -32,6 +32,15 @@ export class BodegaController {
   @Post('receiving/national') @Permissions('receiving.close')
   receiveNational(@Req() req: any, @Body() body: unknown) { return this.service.receiveNational(req.user.company_id, req.user.sub, body); }
 
+  @Get('receiving/:id/note') @Permissions('receiving.read')
+  receiptNote(@Req() req: any, @Param('id', ParseUUIDPipe) id: string) { return this.service.receiptNote(req.user.company_id, id); }
+
+  @Get('quarantine') @Permissions('inventory.read')
+  quarantine(@Req() req: any, @Query() q: unknown) { return this.service.quarantine(req.user.company_id, q); }
+
+  @Post('quarantine/resolve') @Permissions('inventory.adjust')
+  resolveQuarantine(@Req() req: any, @Body() body: unknown) { return this.service.resolveQuarantine(req.user.company_id, req.user.sub, body); }
+
   @Post('receiving/:id/cancel') @Permissions('receiving.close')
   cancelReceipt(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.cancelReceipt(req.user.company_id, req.user.sub, id, body); }
 
@@ -58,6 +67,9 @@ export class BodegaController {
   // Transferencias
   @Get('transfers') @Permissions('transfers.read')
   transfers(@Req() req: any, @Query() q: unknown) { return this.service.transfersList(req.user.company_id, q); }
+
+  @Get('transfers/:id') @Permissions('transfers.read')
+  transfer(@Req() req: any, @Param('id', ParseUUIDPipe) id: string) { return this.service.transfer(req.user.company_id, id); }
 
   @Post('transfers') @Permissions('transfers.request')
   createTransfer(@Req() req: any, @Body() body: unknown) { return this.service.createTransfer(req.user.company_id, req.user.sub, body); }

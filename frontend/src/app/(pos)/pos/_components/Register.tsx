@@ -624,6 +624,7 @@ export function Register({
           preview={modal.preview}
           draft={modal.draft}
           customerName={customer?.name ?? null}
+          customer={customer ?? null}
           idempotencyKey={modal.key}
           onClose={closeModal}
           onPaid={onPaid}

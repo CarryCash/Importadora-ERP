@@ -63,6 +63,24 @@ export class PosSalesService {
     );
   }
 
+  /**
+   * Entrega a domicilio (opcional): exige cliente registrado (es el destinatario de la guía de
+   * remisión) y la dirección. null = se entrega en el mostrador.
+   */
+  private delivery(body: any) {
+    const d = body?.delivery;
+    if (!d) return null;
+    if (!body.customer_id) throw new BadRequestException('Para entregar a domicilio, identifica al cliente.');
+    const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max) || null;
+    const address = text(d.address, 300);
+    if (!address || address.length < 5) throw new BadRequestException('Escribe la dirección de entrega.');
+    const city = text(d.city, 100);
+    if (!city) throw new BadRequestException('Indica la ciudad de entrega.');
+    const phone = text(d.phone, 20);
+    if (phone && !/^[0-9+()\s-]{7,20}$/.test(phone)) throw new BadRequestException('El teléfono de contacto no es válido.');
+    return { address, city, phone, notes: text(d.notes, 300) };
+  }
+
   async createSale(actor: PosActor, roles: string[], body: any, idempotencyKey: string | undefined) {
     if (!idempotencyKey?.trim()) throw new BadRequestException('La venta del POS requiere la cabecera Idempotency-Key.');
     const items = this.cartItems(body);
@@ -71,6 +89,7 @@ export class PosSalesService {
     if (body.customer_id !== undefined && body.customer_id !== null && (typeof body.customer_id !== 'string' || !UUID.test(body.customer_id))) {
       throw new BadRequestException('El cliente no es válido.');
     }
+    const delivery = this.delivery(body);
 
     const client = await this.db.getPool().connect();
     try {
@@ -118,7 +137,14 @@ export class PosSalesService {
         throw this.finalConsumerError(settings.final_consumer_max_amount);
       }
       if (authorizationId) await client.query('UPDATE pos_authorizations SET sale_id = $1 WHERE id = $2', [sale.sale_id, authorizationId]);
-      const response = { ...sale, cash_session_id: open.id, terminal_code: open.terminal_code };
+      // Para entregar: queda en Bodega → Despacho → Ventas por despachar.
+      if (delivery) {
+        await client.query(
+          `UPDATE sales SET delivery_required = true, delivery_address = $2, delivery_city = $3, delivery_phone = $4, delivery_notes = $5 WHERE id = $1`,
+          [sale.sale_id, delivery.address, delivery.city, delivery.phone, delivery.notes],
+        );
+      }
+      const response = { ...sale, cash_session_id: open.id, terminal_code: open.terminal_code, delivery_required: Boolean(delivery) };
       await completeLogisticsRequest(client, actor.companyId, 'pos.sale', idempotencyKey, body, response);
       await client.query('COMMIT');
       return response;
@@ -204,6 +230,19 @@ export class PosSalesService {
       if (session.rows[0]?.status !== 'open') {
         throw new ConflictException('La caja de esta venta ya se cerró: no se puede anular. Registra una devolución.');
       }
+      // Una venta para entregar que bodega ya tomó (pedido de despacho) no se anula desde la caja:
+      // su mercadería está reservada o ya salió con guía de remisión.
+      const order = await client.query(
+        `SELECT fulfillment_number, status FROM fulfillment_orders WHERE sale_id = $1 AND company_id = $2 AND status <> 'cancelled' LIMIT 1`,
+        [saleId, actor.companyId],
+      );
+      if (order.rowCount) {
+        throw new ConflictException(
+          order.rows[0].status === 'dispatched'
+            ? `La venta ya salió con guía de remisión (${order.rows[0].fulfillment_number}): no se puede anular. Registra una devolución.`
+            : `Bodega ya está preparando esta venta (${order.rows[0].fulfillment_number}): no se puede anular desde la caja.`,
+        );
+      }
       await this.sales.cancelInTransaction(client, actor.companyId, saleId, null, { userId: actor.userId, reason });
       await client.query(
         `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes)
@@ -230,7 +269,7 @@ export class PosSalesService {
       // sales.created_at es "timestamp without time zone" con la hora UTC de la base: se convierte
       // a timestamptz para que el navegador muestre la hora local correcta (hallazgo en DISENO_POS.md §8).
       `SELECT s.id, s.sale_number, s.sale_date, (s.created_at AT TIME ZONE 'UTC') AS created_at, s.status, s.subtotal, s.discount, s.tax, s.total_amount,
-              s.voided_at, s.void_reason, s.cash_session_id, t.code terminal_code, t.name terminal_name, t.emission_point,
+              s.voided_at, s.void_reason, s.cash_session_id, s.delivery_required, s.delivery_address, s.delivery_city, s.delivery_phone, s.delivery_notes, t.code terminal_code, t.name terminal_name, t.emission_point,
               u.full_name cashier_name, c.name customer_name, c.identification_number customer_identification,
               co.trade_name company_trade_name, co.legal_name company_legal_name, co.tax_id company_tax_id,
               b.name branch_name, b.address branch_address, b.city branch_city,
@@ -330,7 +369,7 @@ export class PosSalesService {
     const q = String(query ?? '').trim();
     if (q.length < 2) return [];
     return (await this.db.query(
-      `SELECT id, name, identification_number, customer_type, email, phone
+      `SELECT id, name, identification_number, customer_type, email, phone, address, city
        FROM customers
        WHERE company_id = $1 AND is_active AND (name ILIKE $2 OR identification_number ILIKE $2)
        ORDER BY name LIMIT 20`,

@@ -639,6 +639,68 @@
   border-top: 1px solid currentColor;
 }
 
+/* Totales de la factura del proveedor (Compra nacional). */
+.invoiceTotals {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  align-items: flex-start;
+  gap: var(--space-5);
+}
+
+.invoiceTotals dl {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 260px;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+
+.invoiceTotals dl > div,
+.noteTotals > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
+.invoiceTotals dt,
+.noteTotals dt {
+  color: var(--text-muted);
+}
+
+.invoiceTotals dd,
+.noteTotals dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.invoiceTotal {
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--line);
+  font-weight: 700;
+}
+
+.invoiceTotal dt {
+  color: inherit;
+}
+
+/* Nota de ingreso: totales al pie. */
+.noteTotals {
+  display: grid;
+  gap: var(--space-1);
+  width: min(320px, 100%);
+  margin: var(--space-3) 0 0 auto;
+  font-size: var(--text-sm);
+}
+
+/* Cuarentena */
+.actionsCell {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+
 @media print {
   :global(body *) {
     visibility: hidden;

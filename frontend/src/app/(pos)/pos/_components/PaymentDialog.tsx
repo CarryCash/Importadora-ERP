@@ -11,7 +11,9 @@ import {
   PAYMENT_LABELS,
   posApi,
   type ConfiguredPaymentMethod,
+  type DeliveryInput,
   type PaymentMethod,
+  type PosCustomer,
   type SaleDraft,
   type SalePreview,
   type SaleResult,
@@ -42,6 +44,7 @@ export function PaymentDialog({
   preview,
   draft,
   customerName,
+  customer,
   idempotencyKey,
   onClose,
   onPaid,
@@ -49,6 +52,7 @@ export function PaymentDialog({
   preview: SalePreview;
   draft: SaleDraft;
   customerName: string | null;
+  customer?: PosCustomer | null;
   idempotencyKey: string;
   onClose: () => void;
   onPaid: (result: SaleResult) => void;
@@ -63,6 +67,10 @@ export function PaymentDialog({
   const [received, setReceived] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Entrega a domicilio: la venta pasa a Bodega → Despacho. Se propone la dirección del cliente.
+  const [deliver, setDeliver] = useState(false);
+  const [delivery, setDelivery] = useState<DeliveryInput>({ address: customer?.address ?? '', city: customer?.city ?? '', phone: customer?.phone ?? '', notes: '' });
+  const deliveryMissing = deliver && (delivery.address.trim().length < 5 || !delivery.city.trim());
 
   const amounts = lines.map((line) => parse(line.amount));
   const paid = cents(amounts.reduce((sum, value) => sum + (Number.isFinite(value) ? value : 0), 0));
@@ -76,7 +84,7 @@ export function PaymentDialog({
   const missingReference = lines.some((line) => methodOf(line)?.requires_reference && !line.reference.trim());
   const duplicateCash = lines.filter((line) => line.method === 'cash').length > 1;
   const receivedTooLow = cashIndex >= 0 && (!Number.isFinite(receivedValue) || receivedValue < cashAmount);
-  const canConfirm = !invalidAmount && !duplicateCash && !missingReference && remaining === 0 && !receivedTooLow && !saving;
+  const canConfirm = !invalidAmount && !duplicateCash && !missingReference && remaining === 0 && !receivedTooLow && !deliveryMissing && !saving;
 
   const update = (index: number, patch: Partial<Line>) =>
     setLines((current) => current.map((line, i) => (i === index ? { ...line, ...patch } : line)));
@@ -94,6 +102,9 @@ export function PaymentDialog({
       const result = await posApi.sell(
         {
           ...draft,
+          ...(deliver
+            ? { delivery: { address: delivery.address.trim(), city: delivery.city.trim(), ...(delivery.phone?.trim() ? { phone: delivery.phone.trim() } : {}), ...(delivery.notes?.trim() ? { notes: delivery.notes.trim() } : {}) } }
+            : {}),
           payments: lines.map((line, index) => ({
             method: line.method,
             ...(methodOf(line) ? { payment_method_id: methodOf(line)!.id } : {}),
@@ -257,6 +268,32 @@ export function PaymentDialog({
             <span className={styles.bigAmount}>{formatMoney(change)}</span>
           </div>
         )}
+        <div className={styles.deliveryBox}>
+          <label className={styles.deliveryToggle}>
+            <input type="checkbox" checked={deliver} disabled={!draft.customer_id || saving} onChange={(e) => setDeliver(e.target.checked)} />
+            <span>
+              <strong>Para entregar a domicilio</strong>
+              <small>{draft.customer_id ? 'Bodega la prepara y la despacha con guía de remisión.' : 'Identifica al cliente para poder enviarla.'}</small>
+            </span>
+          </label>
+          {deliver && (
+            <div className={styles.deliveryFields}>
+              <Field label="Dirección de entrega" required>
+                <Input value={delivery.address} onChange={(e) => setDelivery((d) => ({ ...d, address: e.target.value.slice(0, 300) }))} placeholder="Calle principal, número y calle secundaria" />
+              </Field>
+              <Field label="Ciudad" required>
+                <Input value={delivery.city} onChange={(e) => setDelivery((d) => ({ ...d, city: e.target.value.slice(0, 100) }))} />
+              </Field>
+              <Field label="Teléfono de contacto">
+                <Input inputMode="tel" value={delivery.phone ?? ''} onChange={(e) => setDelivery((d) => ({ ...d, phone: e.target.value.slice(0, 20) }))} />
+              </Field>
+              <Field label="Indicaciones">
+                <Input value={delivery.notes ?? ''} onChange={(e) => setDelivery((d) => ({ ...d, notes: e.target.value.slice(0, 300) }))} placeholder="Referencia, horario…" />
+              </Field>
+            </div>
+          )}
+          {deliveryMissing && <p className={styles.error}>Escribe la dirección y la ciudad de entrega.</p>}
+        </div>
         {receivedTooLow && <p className={styles.error}>El efectivo recibido no alcanza para el importe en efectivo.</p>}
         {duplicateCash && <p className={styles.error}>Usa una sola línea de efectivo.</p>}
         {missingReference && <p className={styles.error}>Escribe la referencia de las formas de pago que la exigen.</p>}

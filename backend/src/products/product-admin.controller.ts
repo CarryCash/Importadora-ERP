@@ -85,6 +85,7 @@ export class ProductAdminService {
     const alert = ['no_price', 'iva_invalid', 'no_barcode', 'negative_margin', 'no_tariff'].includes(q?.alert) ? q.alert : '';
     const category = UUID.test(String(q?.category_id ?? '')) ? q.category_id : null;
     const iva = q?.iva_code ? String(q.iva_code) : null;
+    const onlyId = UUID.test(String(q?.id ?? '')) ? q.id : null;
     const base = `
       WITH x AS (
         SELECT p.id, p.name, p.commercial_name, p.sku, p.barcode, p.category_id, COALESCE(c.name, p.category) category_name,
@@ -103,13 +104,14 @@ export class ProductAdminService {
           AND ($3 = 'all' OR ($3 = 'archived' AND p.archived_at IS NOT NULL) OR ($3 = 'active' AND p.archived_at IS NULL AND p.is_active)
                OR ($3 = 'inactive' AND p.archived_at IS NULL AND NOT p.is_active))
           AND ($4::uuid IS NULL OR p.category_id = $4) AND ($5::text IS NULL OR p.iva_code = $5)
+          AND ($8::uuid IS NULL OR p.id = $8)
       )
       SELECT * FROM x WHERE
         ($6 = '' OR ($6 = 'out' AND available <= 0) OR ($6 = 'low' AND available > 0 AND available <= COALESCE(min_stock, 0)))
         AND ($7 = '' OR ($7 = 'no_price' AND sale_price <= 0) OR ($7 = 'iva_invalid' AND (iva_code IS NULL OR NOT iva_active))
              OR ($7 = 'no_barcode' AND COALESCE(barcode, '') = '') OR ($7 = 'no_tariff' AND COALESCE(tariff_code, '') = '')
              OR ($7 = 'negative_margin' AND last_cost IS NOT NULL AND sale_price < last_cost))`;
-    const params = [companyId, search, status, category, iva, stock, alert];
+    const params = [companyId, search, status, category, iva, stock, alert, onlyId];
     const [rows, count, alerts] = await Promise.all([
       this.db.query(`${base} ORDER BY created_at DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`, params),
       this.db.query(`SELECT COUNT(*)::int total FROM (${base}) y`, params),

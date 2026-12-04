@@ -12,10 +12,11 @@ import styles from '../_bodega/bodega.module.css';
 /*
  * Despacho (Bodega, 2026-12-01): ventas con entrega a domicilio o a otra ciudad.
  * Venta → pedido → «Preparar» (recoge por vencimiento más próximo y empaca) → «Despachar»
- * con la guía de remisión del SRI. Las ventas del POS se entregan en el mostrador y no pasan por aquí.
+ * con la guía de remisión del SRI. Del POS llegan las ventas que el cajero marcó «para entregar» (D37),
+ * con la dirección que anotó; las demás se entregan en el mostrador y no pasan por aquí.
  */
 
-interface SaleRow { sale_id: string; sale_number: string; sale_date: string; total_amount: number; customer: string; identification_number: string | null; address: string | null; city: string | null; phone: string | null; lines: number; units: number }
+interface SaleRow { sale_id: string; sale_number: string; sale_date: string; total_amount: number; customer: string; identification_number: string | null; address: string | null; city: string | null; phone: string | null; delivery_required: boolean; delivery_notes: string | null; terminal_code: string | null; lines: number; units: number }
 interface OrderRow { id: string; fulfillment_number: string; status: string; priority: string; recipient_name: string; shipping_address: string | null; shipping_city: string | null; created_at: string; completed_at: string | null; sale_number: string; total_amount: number; identification_number: string | null; units: number; ready_units: number; guides: Array<{ id: string; number: string }> | null }
 
 const STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'warning' | 'success' | 'danger' }> = {
@@ -61,7 +62,7 @@ function SalesTab({ sales, loading, onCreated }: { sales: SaleRow[]; loading: bo
   const [saving, setSaving] = useState(false);
   return (
     <div className={styles.tab}>
-      <p className={styles.note}><Info size={15} aria-hidden="true" /><span>Ventas con cliente registrado que aún no tienen pedido de despacho. Las ventas del POS (mostrador) no aparecen aquí.</span></p>
+      <p className={styles.note}><Info size={15} aria-hidden="true" /><span>Ventas que el cajero marcó «para entregar» en el POS, con la dirección que anotó. Crea el pedido para prepararlas y despacharlas con guía de remisión.</span></p>
       {sales.length === 0 ? <p className={styles.emptyRow}>{loading ? 'Cargando…' : 'No hay ventas pendientes de despacho.'}</p> : (
         <div className={styles.tableWrap}>
           <table className={styles.table}>
@@ -69,9 +70,9 @@ function SalesTab({ sales, loading, onCreated }: { sales: SaleRow[]; loading: bo
             <tbody>
               {sales.map((s) => (
                 <tr key={s.sale_id}>
-                  <td className={styles.mono}>{s.sale_number}<span className={styles.muted}>{formatDate(s.sale_date)}</span></td>
+                  <td className={styles.mono}>{s.sale_number}<span className={styles.muted}>{formatDate(s.sale_date)}{s.terminal_code ? ` · POS ${s.terminal_code}` : ''}</span></td>
                   <td>{s.customer}<span className={styles.muted}>{s.identification_number}</span></td>
-                  <td>{[s.address, s.city].filter(Boolean).join(', ') || <span className={styles.muted}>Sin dirección</span>}</td>
+                  <td>{[s.address, s.city].filter(Boolean).join(', ') || <span className={styles.muted}>Sin dirección</span>}<span className={styles.muted}>{[s.phone, s.delivery_notes].filter(Boolean).join(' · ')}</span></td>
                   <td className={styles.num}>{formatNumber(s.units)}</td>
                   <td className={styles.num}>{formatMoney(s.total_amount)}</td>
                   <td className={styles.num}><Button size="sm" icon={<Plus size={14} />} onClick={() => { setCreating(s); setAddress({ shipping_address: s.address ?? '', shipping_city: s.city ?? '' }); }}>Crear pedido</Button></td>

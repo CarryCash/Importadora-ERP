@@ -6,33 +6,7 @@ import { claimLogisticsRequest, completeLogisticsRequest, decrementInventory } f
 export class TransfersRepository {
   constructor(private readonly db: DatabaseService) {}
 
-  async context(companyId:string) {
-    const [warehouses,locations,inventory]=await Promise.all([
-      this.db.query(`SELECT w.id,w.name,w.code,w.type,w.branch_id,b.name branch_name FROM warehouses w JOIN branches b ON b.id=w.branch_id WHERE w.company_id=$1 AND w.is_active ORDER BY b.name,w.name`,[companyId]),
-      this.db.query(`SELECT l.id,l.warehouse_id,l.code,l.name,l.location_type,l.status,w.name warehouse_name FROM storage_locations l JOIN warehouses w ON w.id=l.warehouse_id WHERE l.company_id=$1 AND l.status='active' ORDER BY w.name,l.code`,[companyId]),
-      this.db.query(`SELECT i.id inventory_id,i.batch_id,i.quantity,i.stock_status,p.id product_id,p.name product_name,p.sku,p.barcode,b.batch_number,b.expiration_date,
-        l.id location_id,l.code location_code,w.id warehouse_id,w.name warehouse_name,bh.name branch_name
-        FROM inventory i JOIN product_batches b ON b.id=i.batch_id JOIN products p ON p.id=b.product_id JOIN storage_locations l ON l.id=i.storage_location_id
-        JOIN warehouses w ON w.id=i.warehouse_id JOIN branches bh ON bh.id=w.branch_id
-        WHERE w.company_id=$1 AND i.stock_status='available' AND i.quantity>0 AND w.is_active AND l.status='active'
-        ORDER BY w.name,l.code,p.name,b.expiration_date NULLS LAST`,[companyId]),
-    ]);
-    return {warehouses:warehouses.rows,locations:locations.rows,inventory:inventory.rows};
-  }
 
-  async list(companyId: string) {
-    return (await this.db.query(`SELECT t.*,fw.name from_warehouse_name,fw.code from_warehouse_code,fb.name from_branch_name,
-      tw.name to_warehouse_name,tw.code to_warehouse_code,tb.name to_branch_name,l.code to_location_code,l.name to_location_name,
-      ru.full_name requested_by_name,au.full_name approved_by_name,su.full_name shipped_by_name,
-      COUNT(DISTINCT ti.id)::int line_count,COALESCE(SUM(ti.requested_quantity),0)::int requested_units,
-      COALESCE(SUM(ti.shipped_quantity),0)::int shipped_units,COALESCE(SUM(ti.received_quantity+ti.damaged_quantity+ti.lost_quantity),0)::int resolved_units
-      FROM inventory_transfers t JOIN warehouses fw ON fw.id=t.from_warehouse_id JOIN branches fb ON fb.id=fw.branch_id
-      JOIN warehouses tw ON tw.id=t.to_warehouse_id JOIN branches tb ON tb.id=tw.branch_id JOIN storage_locations l ON l.id=t.to_location_id
-      LEFT JOIN users ru ON ru.id=t.requested_by LEFT JOIN users au ON au.id=t.approved_by LEFT JOIN users su ON su.id=t.shipped_by
-      LEFT JOIN inventory_transfer_items ti ON ti.transfer_id=t.id WHERE t.company_id=$1
-      GROUP BY t.id,fw.name,fw.code,fb.name,tw.name,tw.code,tb.name,l.code,l.name,ru.full_name,au.full_name,su.full_name
-      ORDER BY t.created_at DESC LIMIT 300`,[companyId])).rows;
-  }
 
   async get(companyId: string,id: string) {
     const header=await this.db.query(`SELECT t.*,fw.name from_warehouse_name,fw.code from_warehouse_code,fb.name from_branch_name,
@@ -237,30 +211,6 @@ export class TransfersRepository {
     finally { client.release(); }
   }
 
-  async cancel(companyId: string,userId: string,id: string,data: any) {
-    const client=await this.db.getPool().connect();
-    try {
-      await client.query('BEGIN');
-      const transfer=await client.query(`SELECT * FROM inventory_transfers WHERE id=$1 AND company_id=$2 AND status IN ('requested','approved') FOR UPDATE`,[id,companyId]);
-      if(!transfer.rowCount) throw new ConflictException('La transferencia ya fue despachada o no se puede cancelar.');
-      const lines=await client.query('SELECT * FROM inventory_transfer_items WHERE transfer_id=$1 ORDER BY id FOR UPDATE',[id]);
-      for(const line of lines.rows) {
-        if(Number(line.shipped_quantity)>0) throw new ConflictException('No se puede cancelar una transferencia que ya salió de origen.');
-        if(transfer.rows[0].status==='approved') {
-          const reserved=await client.query(`SELECT i.*,l.warehouse_id FROM inventory i JOIN storage_locations l ON l.id=i.storage_location_id JOIN warehouses w ON w.id=i.warehouse_id WHERE i.id=$1 AND w.company_id=$2 AND i.stock_status='reserved' FOR UPDATE OF i`,[line.reserved_inventory_id,companyId]);
-          if(!reserved.rowCount||Number(reserved.rows[0].quantity)<Number(line.requested_quantity)) throw new ConflictException('No se pudo verificar la reserva; solicita revisión antes de cancelar.');
-          await decrementInventory(client,reserved.rows[0].id,Number(line.requested_quantity));
-          const available=await this.upsertStock(client,line.batch_id,reserved.rows[0].warehouse_id,line.source_location_id,'available',line.requested_quantity,reserved.rows[0].bin_location);
-          await this.movement(client,companyId,available.id,line.batch_id,line.product_id,reserved.rows[0].warehouse_id,line.source_location_id,line.source_location_id,'status_change',line.requested_quantity,'reserved','available',transfer.rows[0].transfer_number,`Reserva liberada. ${data.reason||''}`.trim(),userId);
-        }
-      }
-      await client.query(`UPDATE inventory_transfers SET status='cancelled',cancelled_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND company_id=$2`,[id,companyId]);
-      await this.event(client,id,'cancelled',transfer.rows[0].status,'cancelled',userId,{reason:data.reason||null});
-      await client.query('COMMIT');
-      return {success:true,status:'cancelled'};
-    } catch(error) { await client.query('ROLLBACK'); throw error; }
-    finally { client.release(); }
-  }
 
   private async upsertStock(client:any,batchId:string,warehouseId:string,locationId:string,status:string,quantity:number,bin:string) {
     const result=await client.query(`INSERT INTO inventory(batch_id,warehouse_id,storage_location_id,stock_status,quantity,bin_location)

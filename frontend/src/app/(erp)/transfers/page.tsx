@@ -218,7 +218,7 @@ function CreateDialog({ warehouses, onClose, onDone }: { warehouses: Warehouse[]
 
 function ReceiveDialog({ transfer, onClose, onDone }: { transfer: TransferRow; onClose: () => void; onDone: () => void }) {
   const { toast } = useFeedback();
-  const detail = useApiQuery<TransferDetail>(`/api/transfers/${transfer.id}`, { staleTime: 0 });
+  const detail = useApiQuery<TransferDetail>(`/api/bodega/transfers/${transfer.id}`, { staleTime: 0 });
   const [values, setValues] = useState<Record<string, { received: string; damaged: string }>>({});
   const [saving, setSaving] = useState(false);
   const items = (detail.data?.items ?? []).filter((i) => Number(i.pending_receive_quantity) > 0);

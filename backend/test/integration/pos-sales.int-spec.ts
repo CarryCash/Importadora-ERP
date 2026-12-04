@@ -209,6 +209,39 @@ describe('POS: ventas (Etapa 2.3)', () => {
     expect(payment.body.message).toMatch(/no admiten pagos posteriores/);
   });
 
+  it('una venta «para entregar» pasa a Despacho con su dirección; tomada por bodega ya no se anula desde la caja (D37)', async () => {
+    const delivery = { address: 'Av. Amazonas N34-12 y Japón', city: 'Quito', phone: '0991234567', notes: 'Portón negro' };
+    const card = [{ method: 'card', amount: 11.5, reference: 'VOUCHER-ENTREGA' }];
+    const anonymous = await sell(cashier.token, { items: [unit(1)], payments: card, delivery });
+    expect(anonymous.status).toBe(400);
+    expect(anonymous.body.message).toMatch(/identifica al cliente/);
+
+    const customer = await api(app, a.token).post('/api/customers', { name: `${MARK} Cliente entrega`, customer_type: 'natural', identification_type: 'cedula' });
+    expect(customer.status).toBe(201);
+    expect((await sell(cashier.token, { items: [unit(1)], payments: card, customer_id: customer.body.id, delivery: { ...delivery, address: 'x' } })).status).toBe(400);
+    const sold = await sell(cashier.token, { items: [unit(1)], payments: card, customer_id: customer.body.id, delivery });
+    expect(sold.status).toBe(201);
+    expect(sold.body.delivery_required).toBe(true);
+
+    const ticket = await api(app, cashier.token).get(`/api/pos/sales/${sold.body.sale_id}`);
+    expect(ticket.body).toMatchObject({ delivery_required: true, delivery_address: delivery.address, delivery_city: 'Quito' });
+
+    const pending = (await api(app, a.token).get('/api/bodega/dispatch/sales')).body as Array<{ sale_id: string; address: string; city: string; phone: string; delivery_notes: string; terminal_code: string }>;
+    expect(pending.find((s) => s.sale_id === sold.body.sale_id)).toMatchObject({ address: delivery.address, city: 'Quito', phone: delivery.phone, delivery_notes: 'Portón negro', terminal_code: MARK });
+    // Una venta de mostrador común no aparece.
+    expect(pending.some((s) => s.sale_id === cashSale)).toBe(false);
+
+    const order = await api(app, a.token).post('/api/bodega/dispatch/orders', { sale_id: sold.body.sale_id });
+    expect(order.status).toBe(201);
+    const saved = await pool.query('SELECT shipping_address, shipping_city, shipping_phone, notes FROM fulfillment_orders WHERE sale_id = $1', [sold.body.sale_id]);
+    expect(saved.rows[0]).toEqual({ shipping_address: delivery.address, shipping_city: 'Quito', shipping_phone: delivery.phone, notes: 'Portón negro' });
+    expect((await api(app, a.token).get('/api/bodega/dispatch/sales')).body.some((s: { sale_id: string }) => s.sale_id === sold.body.sale_id)).toBe(false);
+
+    const voided = await api(app, a.token).post(`/api/pos/sales/${sold.body.sale_id}/void`, { reason: 'El cliente ya no quiere' });
+    expect(voided.status).toBe(409);
+    expect(voided.body.message).toMatch(/Bodega ya está preparando/);
+  });
+
   it('la Z cuadra con la suma de ventas por forma de pago; luego no se anula ni se vende en esa caja', async () => {
     const closed = await api(app, cashier.token).post(`/api/pos/sessions/${session}/close`, { counted_cash: 43 });
     expect(closed.status).toBe(201);

@@ -6,22 +6,6 @@ import { claimLogisticsRequest, completeLogisticsRequest, decrementInventory } f
 export class ReceivingRepository {
   constructor(private readonly db: DatabaseService) {}
 
-  async listPurchaseOrders(companyId: string) {
-    const result = await this.db.query(
-      `SELECT po.*, s.name AS supplier_name,
-         COALESCE(json_agg(json_build_object('id', poi.id, 'product_id', poi.product_id, 'product_name', p.name,
-           'sku', p.sku, 'ordered_quantity', poi.ordered_quantity, 'received_quantity', poi.received_quantity,
-           'unit_cost', poi.unit_cost,'input_quantity',poi.input_quantity,'product_unit_id',poi.product_unit_id,
-           'unit_code_snapshot',poi.unit_code_snapshot,'conversion_factor_snapshot',poi.conversion_factor_snapshot,
-           'input_unit_cost',poi.input_unit_cost,'product_supplier_id',poi.product_supplier_id,
-           'supplier_product_code_snapshot',poi.supplier_product_code_snapshot,'supplier_currency_snapshot',poi.supplier_currency_snapshot,
-           'supplier_quoted_cost_snapshot',poi.supplier_quoted_cost_snapshot)) FILTER (WHERE poi.id IS NOT NULL), '[]'::json) AS items
-       FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id
-       LEFT JOIN purchase_order_items poi ON poi.purchase_order_id = po.id
-       LEFT JOIN products p ON p.id = poi.product_id
-       WHERE po.company_id = $1 GROUP BY po.id, s.name ORDER BY po.created_at DESC`, [companyId]);
-    return result.rows;
-  }
 
   async createPurchaseOrder(companyId: string, userId: string, data: any) {
     const client = await this.db.getPool().connect();
@@ -70,85 +54,7 @@ export class ReceivingRepository {
     } finally { client.release(); }
   }
 
-  async listSources(companyId: string, sourceType: string) {
-    if (sourceType === 'purchase_order') {
-      const result = await this.db.query(
-        `SELECT po.id, po.order_number AS label, po.expected_date, s.name AS supplier_name
-         FROM purchase_orders po JOIN suppliers s ON s.id = po.supplier_id
-         WHERE po.company_id = $1 AND po.status IN ('approved','partial')
-           AND EXISTS (SELECT 1 FROM purchase_order_items i WHERE i.purchase_order_id = po.id AND i.received_quantity < i.ordered_quantity)
-         ORDER BY po.expected_date NULLS LAST, po.created_at`, [companyId]);
-      return result.rows;
-    }
-    if (sourceType === 'import') {
-      const result = await this.db.query(
-        `SELECT i.id, COALESCE(i.bl_number, i.tracking_number, 'Importación') AS label,
-          i.estimated_arrival AS expected_date, s.name AS supplier_name
-         FROM imports i JOIN suppliers s ON s.id = i.supplier_id
-         WHERE i.company_id=$1 AND i.status NOT IN ('CANCELED','WAREHOUSE') AND EXISTS
-           (SELECT 1 FROM import_items ii WHERE ii.import_id = i.id AND ii.received_quantity < ii.expected_quantity)
-         ORDER BY i.estimated_arrival NULLS LAST, i.created_at`, [companyId]);
-      return result.rows;
-    }
-    if (sourceType === 'transfer') {
-      const result = await this.db.query(
-        `SELECT wt.id, wt.transfer_number AS label, wt.target_warehouse_id, wt.created_at AS expected_date,
-          o.name AS origin_name, t.name AS target_name
-         FROM warehouse_transfers wt JOIN warehouses o ON o.id=wt.origin_warehouse_id
-         JOIN warehouses t ON t.id=wt.target_warehouse_id
-         WHERE wt.company_id=$1 AND wt.status IN ('in_transit','partial')
-           AND EXISTS (SELECT 1 FROM warehouse_transfer_items i WHERE i.transfer_id=wt.id AND i.received_quantity < i.quantity)
-         ORDER BY wt.created_at`, [companyId]);
-      return result.rows;
-    }
-    return [];
-  }
 
-  async createTransfer(companyId: string, userId: string, data: any) {
-    const client = await this.db.getPool().connect();
-    try {
-      await client.query('BEGIN');
-      const origin = await client.query('SELECT id FROM warehouses WHERE id=$1 AND company_id=$2 FOR UPDATE', [data.origin_warehouse_id, companyId]);
-      const target = await client.query('SELECT id FROM warehouses WHERE id=$1 AND company_id=$2', [data.target_warehouse_id, companyId]);
-      const transitRes = await client.query("SELECT id FROM warehouses WHERE code='WH-TRANSIT' AND company_id=$1", [companyId]);
-      if (!origin.rowCount || !target.rowCount || !transitRes.rowCount) throw new NotFoundException('Bodega de origen, destino o tránsito no encontrada.');
-      const sequence = await client.query("SELECT nextval('warehouse_transfer_number_seq') AS n");
-      const number = `TR-${new Date().getFullYear()}-${String(sequence.rows[0].n).padStart(6, '0')}`;
-      const transfer = await client.query(
-        `INSERT INTO warehouse_transfers(company_id,transfer_number,origin_warehouse_id,target_warehouse_id,notes,created_by)
-         VALUES($1,$2,$3,$4,$5,$6) RETURNING *`,
-        [companyId, number, data.origin_warehouse_id, data.target_warehouse_id, data.notes || null, userId],
-      );
-      for (const item of data.items) {
-        const source = await client.query(
-          `SELECT i.*, b.product_id, b.unit_cost FROM inventory i JOIN product_batches b ON b.id=i.batch_id
-           JOIN products p ON p.id=b.product_id WHERE i.id=$1 AND i.warehouse_id=$2 AND p.company_id=$3 FOR UPDATE`,
-          [item.inventory_id, data.origin_warehouse_id, companyId],
-        );
-        if (!source.rowCount || source.rows[0].stock_status!=='available' || Number(source.rows[0].quantity) < Number(item.quantity)) throw new ConflictException('Existencia disponible insuficiente para despachar la transferencia.');
-        const stock = source.rows[0];
-        await decrementInventory(client,stock.id,Number(item.quantity));
-        const transitLocation=await client.query("SELECT id,code FROM storage_locations WHERE warehouse_id=$1 AND company_id=$2 AND is_default=true AND status='active' LIMIT 1",[transitRes.rows[0].id,companyId]);
-        if(!transitLocation.rowCount) throw new NotFoundException('La bodega de tránsito no tiene una ubicación predeterminada.');
-        const inTransit = await client.query(
-          `INSERT INTO inventory(batch_id,warehouse_id,storage_location_id,stock_status,quantity,bin_location) VALUES($1,$2,$3,'available',$4,$5)
-           ON CONFLICT (batch_id,warehouse_id,storage_location_id,stock_status) DO UPDATE SET quantity=inventory.quantity+EXCLUDED.quantity,last_updated=CURRENT_TIMESTAMP RETURNING id`,
-          [stock.batch_id, transitRes.rows[0].id, transitLocation.rows[0].id,item.quantity, transitLocation.rows[0].code],
-        );
-        await client.query(
-          `INSERT INTO warehouse_transfer_items(transfer_id,product_id,batch_id,quantity,unit_cost) VALUES($1,$2,$3,$4,$5)`,
-          [transfer.rows[0].id, stock.product_id, stock.batch_id, item.quantity, stock.unit_cost || 0],
-        );
-        for (const [inventoryId, delta, note] of [[stock.id, -Number(item.quantity), `Salida transferencia ${number}`], [inTransit.rows[0].id, Number(item.quantity), `Ingreso a tránsito ${number}`]] as [string, number, string][]) {
-          await client.query(`INSERT INTO stock_movements(inventory_id,batch_id,movement_type,quantity_change,reference_id,notes,created_by)
-            VALUES($1,$2,'adjustment',$3,$4,$5,$6)`, [inventoryId, stock.batch_id, delta, transfer.rows[0].id, note, userId]);
-        }
-      }
-      await client.query('COMMIT');
-      return transfer.rows[0];
-    } catch (error) { await client.query('ROLLBACK'); throw error; }
-    finally { client.release(); }
-  }
 
   async createReceipt(companyId: string, userId: string, data: any, idempotencyKey?:string) {
     const client = await this.db.getPool().connect();
@@ -219,13 +125,6 @@ export class ReceivingRepository {
     finally { client.release(); }
   }
 
-  async listReceipts(companyId: string) {
-    const result = await this.db.query(`SELECT r.*,s.name AS supplier_name,w.name AS target_warehouse_name,
-      (SELECT COUNT(*) FROM goods_receipt_items i WHERE i.receipt_id=r.id) AS line_count
-      FROM goods_receipts r LEFT JOIN suppliers s ON s.id=r.supplier_id JOIN warehouses w ON w.id=r.target_warehouse_id
-      WHERE r.company_id=$1 ORDER BY r.created_at DESC LIMIT 100`, [companyId]);
-    return result.rows;
-  }
 
   async getReceipt(companyId: string, id: string) {
     const header = await this.db.query(`SELECT r.*,s.name AS supplier_name,w.name AS target_warehouse_name,
@@ -240,16 +139,6 @@ export class ReceivingRepository {
     return { ...header.rows[0], items: items.rows, evidence: evidence.rows };
   }
 
-  async updateReceiptDetails(companyId: string, id: string, data: any) {
-    const client=await this.db.getPool().connect();
-    try{await client.query('BEGIN');const lock=await client.query("SELECT id FROM goods_receipts WHERE id=$1 AND company_id=$2 AND status IN ('in_progress','inspection','ready') FOR UPDATE",[id,companyId]);if(!lock.rowCount)throw new NotFoundException('Recepción no encontrada, cerrada o cancelada.');
-    await client.query(`UPDATE goods_receipts SET carrier_name=$1,vehicle_plate=$2,arrived_at=$3,unloaded_at=$4,
-      notes=$5,status=CASE WHEN $6 THEN 'inspection' ELSE status END,updated_at=CURRENT_TIMESTAMP
-      WHERE id=$7 AND company_id=$8`, [data.carrier_name||null,data.vehicle_plate||null,data.arrived_at||null,
-      data.unloaded_at||null,data.notes||null,data.status==='inspection',id,companyId]);await client.query('COMMIT');
-    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
-    return this.getReceipt(companyId,id);
-  }
 
   async updateReceiptItem(companyId: string, receiptId: string, itemId: string, data: any) {
     const client=await this.db.getPool().connect();
@@ -266,16 +155,6 @@ export class ReceivingRepository {
     return this.getReceipt(companyId,receiptId);
   }
 
-  async addEvidence(companyId: string, receiptId: string, userId: string, data: any) {
-    const client=await this.db.getPool().connect();let evidence:any;
-    try{await client.query('BEGIN');const open=await client.query("SELECT id FROM goods_receipts WHERE id=$1 AND company_id=$2 AND status IN ('in_progress','inspection','ready') FOR UPDATE",[receiptId,companyId]);if(!open.rowCount)throw new NotFoundException('Recepción no encontrada, cerrada o cancelada.');
-    const result = await client.query(`INSERT INTO goods_receipt_evidence(receipt_id,file_name,mime_type,data_url,description,uploaded_by)
-      SELECT r.id,$1,$2,$3,$4,$5 FROM goods_receipts r WHERE r.id=$6 AND r.company_id=$7 RETURNING id,file_name,mime_type,description,created_at`,
-      [data.file_name,data.mime_type,data.data_url,data.description||null,userId,receiptId,companyId]);
-    if (!result.rowCount) throw new NotFoundException('Recepción no encontrada.');
-    evidence=result.rows[0];await client.query('COMMIT');return evidence;
-    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
-  }
 
   async closeReceipt(companyId: string, receiptId: string, userId: string,idempotencyKey?:string) {
     const client = await this.db.getPool().connect();
