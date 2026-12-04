@@ -49,6 +49,8 @@ export interface SupplierRow {
   imports: number;
   fob_total: number;
   last_import: string | null;
+  purchases: number;
+  last_purchase: string | null;
   has_bank: boolean;
 }
 
@@ -64,7 +66,8 @@ export interface SupplierDetail {
   supplier: SupplierRow & { shipping_port: string | null; website: string | null; created_at: string; bank: { bank_name: string; account_holder: string; account_last_four: string | null; account_type: string | null; currency: string; country_code: string | null } | null };
   products: Array<{ id: string; product_id: string; name: string; sku: string | null; supplier_product_code: string | null; quoted_unit_cost: number | null; currency: string | null; lead_time_days: number | null; is_preferred: boolean }>;
   imports: Array<{ id: string; import_date: string | null; bl_number: string | null; status: string | null; incoterm: string | null; fob_value: number; total_cost: number | null }>;
-  totals: { imports: number; fob_total: number; landed_total: number; last_import: string | null; purchase_orders: number };
+  purchases: Array<{ id: string; receipt_number: string; invoice_number: string; invoice_date: string | null; authorization: string | null; status: string; warehouse: string | null; subtotal: number; damaged: number }>;
+  totals: { imports: number; fob_total: number; landed_total: number; last_import: string | null; purchase_orders: number; purchases: number; purchases_total: number; last_purchase: string | null };
 }
 
 export const TAXPAYER: Record<string, string> = {

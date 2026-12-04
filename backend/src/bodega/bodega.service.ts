@@ -185,8 +185,9 @@ export class BodegaService {
 
   async receiveNational(companyId: string, userId: string, body: any) {
     if (!UUID.test(String(body?.supplier_id ?? ''))) throw new BadRequestException('Elige el proveedor.');
-    const supplier = (await this.db.query(`SELECT id, name, supplier_type FROM suppliers WHERE id = $1 AND company_id = $2`, [body.supplier_id, companyId])).rows[0];
+    const supplier = (await this.db.query(`SELECT id, name, supplier_type, supplier_status FROM suppliers WHERE id = $1 AND company_id = $2`, [body.supplier_id, companyId])).rows[0];
     if (!supplier) throw new NotFoundException('Proveedor no encontrado.');
+    if (supplier.supplier_status !== 'active') throw new BadRequestException(`${supplier.name} está ${supplier.supplier_status === 'archived' ? 'archivado' : 'suspendido'}: reactívalo en Proveedores para recibirle una compra.`);
     const invoice = String(body?.invoice_number ?? '').trim();
     if (!/^\d{3}-\d{3}-\d{9}$/.test(invoice)) throw new BadRequestException('El número de factura tiene el formato 001-001-000000123.');
     const auth = String(body?.authorization ?? '').replace(/\s/g, '');

@@ -20,6 +20,7 @@ interface Supplier {
   name: string;
   supplier_type?: string;
   country?: string;
+  incoterm_default?: string | null;
 }
 
 interface Product {
@@ -57,7 +58,8 @@ const newLine = (): Line => ({
 export default function NewImportPage() {
   const router = useRouter();
   const { toast } = useFeedback();
-  const suppliersQuery = useApiQuery<unknown>('/api/suppliers');
+  // Solo proveedores del exterior activos: los suspendidos o archivados no reciben importaciones nuevas.
+  const suppliersQuery = useApiQuery<unknown>('/api/supplier-admin/suppliers?type=international&status=active&pageSize=100');
   const productsQuery = useApiQuery<unknown>('/api/products');
   const suppliers = listOf<Supplier>(suppliersQuery.data);
   const products = listOf<Product>(productsQuery.data);
@@ -198,7 +200,11 @@ export default function NewImportPage() {
                 value={header.supplier_id}
                 onChange={(e) => {
                   const supplier = suppliers.find((s) => s.id === e.target.value);
-                  set({ supplier_id: e.target.value, country: header.country || supplier?.country || '' });
+                  set({
+                    supplier_id: e.target.value,
+                    country: header.country || supplier?.country || '',
+                    ...(supplier?.incoterm_default && INCOTERMS.some((i) => i.code === supplier.incoterm_default) ? { incoterm: supplier.incoterm_default } : {}),
+                  });
                 }}
               >
                 <option value="">Elige…</option>

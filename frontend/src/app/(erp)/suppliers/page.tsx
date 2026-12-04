@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { AlertTriangle, Globe2, Plus } from 'lucide-react';
 import { Badge, Button, DataTable, Field, Input, PageHeader, Pagination, Select, type Column } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
@@ -25,6 +26,16 @@ const ALERTS = [
 ] as const;
 
 export default function SuppliersPage() {
+  return (
+    <Suspense fallback={null}>
+      <SuppliersView />
+    </Suspense>
+  );
+}
+
+function SuppliersView() {
+  // Desde el buscador de arriba: /suppliers?open=<id> abre la ficha.
+  const openParam = useSearchParams().get('open');
   const { user } = useAuth();
   const canWrite = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r))) || Boolean(user?.permissions?.includes('suppliers.write'));
   const [search, setSearch] = useState('');
@@ -34,7 +45,7 @@ export default function SuppliersPage() {
   const [alert, setAlert] = useState('');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(openParam && /^[0-9a-f-]{36}$/i.test(openParam) ? openParam : null);
   const [form, setForm] = useState<{ type: SupplierType; detail: SupplierDetail | null } | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -90,9 +101,14 @@ export default function SuppliersPage() {
     { key: 'products', header: 'Productos', align: 'right', render: (s) => formatNumber(s.products) },
     {
       key: 'imports',
-      header: 'Importaciones',
+      header: 'Compras',
       align: 'right',
-      render: (s) => (s.imports ? <>{formatNumber(s.imports)}<span className={styles.muted}>FOB {formatMoney(s.fob_total)}{s.last_import ? ` · ${formatDate(s.last_import)}` : ''}</span></> : '—'),
+      render: (s) =>
+        s.supplier_type === 'national' ? (
+          s.purchases ? <>{formatNumber(s.purchases)} {s.purchases === 1 ? 'factura' : 'facturas'}<span className={styles.muted}>{s.last_purchase ? `Última ${formatDate(s.last_purchase)}` : ''}</span></> : '—'
+        ) : s.imports ? (
+          <>{formatNumber(s.imports)} {s.imports === 1 ? 'importación' : 'importaciones'}<span className={styles.muted}>FOB {formatMoney(s.fob_total)}{s.last_import ? ` · ${formatDate(s.last_import)}` : ''}</span></>
+        ) : '—',
     },
     {
       key: 'status',

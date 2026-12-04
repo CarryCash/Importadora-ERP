@@ -69,6 +69,8 @@ export class SupplierAdminService {
                 (SELECT COUNT(*)::int FROM imports i WHERE i.supplier_id = s.id AND i.company_id = s.company_id) imports,
                 (SELECT COALESCE(SUM(i.fob_value), 0) FROM imports i WHERE i.supplier_id = s.id AND i.company_id = s.company_id AND upper(COALESCE(i.status, '')) <> 'CANCELED') fob_total,
                 (SELECT MAX(i.import_date) FROM imports i WHERE i.supplier_id = s.id AND i.company_id = s.company_id) last_import,
+                (SELECT COUNT(*)::int FROM goods_receipts g WHERE g.supplier_id = s.id AND g.company_id = s.company_id AND g.supplier_invoice_number IS NOT NULL AND g.status <> 'cancelled') purchases,
+                (SELECT MAX(g.supplier_invoice_date) FROM goods_receipts g WHERE g.supplier_id = s.id AND g.company_id = s.company_id AND g.supplier_invoice_number IS NOT NULL AND g.status <> 'cancelled') last_purchase,
                 EXISTS (SELECT 1 FROM supplier_bank_accounts b WHERE b.supplier_id = s.id AND b.company_id = s.company_id AND b.is_active) has_bank
          ${filtered} ORDER BY (s.supplier_status = 'active') DESC, lower(s.name) LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
         params,
@@ -101,7 +103,7 @@ export class SupplierAdminService {
     )).rows[0];
     if (!supplier) throw new NotFoundException('Proveedor no encontrado.');
     const p = [id, companyId];
-    const [products, imports, totals, orders] = await Promise.all([
+    const [products, imports, totals, orders, purchases] = await Promise.all([
       this.db.query(
         `SELECT ps.id, p.id product_id, p.name, p.sku, ps.supplier_product_code, ps.quoted_unit_cost, ps.currency, ps.lead_time_days, ps.is_preferred
          FROM product_suppliers ps JOIN products p ON p.id = ps.product_id
@@ -114,13 +116,29 @@ export class SupplierAdminService {
         `SELECT COUNT(*)::int imports, COALESCE(SUM(fob_value), 0) fob_total, COALESCE(SUM(total_cost), 0) landed_total, MAX(import_date) last_import
          FROM imports WHERE supplier_id = $1 AND company_id = $2 AND upper(COALESCE(status, '')) <> 'CANCELED'`, p),
       this.db.query(`SELECT COUNT(*)::int n FROM purchase_orders WHERE supplier_id = $1 AND company_id = $2`, p).catch(() => ({ rows: [{ n: 0 }] })),
+      // Compras nacionales: facturas del proveedor recibidas en Bodega → Recepción (monto sin IVA = cantidad facturada × costo).
+      this.db.query(
+        `SELECT g.id, g.receipt_number, g.supplier_invoice_number invoice_number, g.supplier_invoice_date invoice_date, g.supplier_invoice_authorization authorization,
+                g.status, w.name warehouse,
+                COALESCE((SELECT SUM(gi.expected_quantity * COALESCE(gi.unit_cost, 0)) FROM goods_receipt_items gi WHERE gi.receipt_id = g.id), 0) subtotal,
+                COALESCE((SELECT SUM(gi.damaged_quantity) FROM goods_receipt_items gi WHERE gi.receipt_id = g.id), 0) damaged
+         FROM goods_receipts g LEFT JOIN warehouses w ON w.id = g.target_warehouse_id
+         WHERE g.supplier_id = $1 AND g.company_id = $2 AND g.supplier_invoice_number IS NOT NULL
+         ORDER BY g.supplier_invoice_date DESC NULLS LAST, g.created_at DESC LIMIT 100`, p),
     ]);
+    const bought = purchases.rows.filter((r) => r.status !== 'cancelled');
     const t = totals.rows[0];
     return {
       supplier,
       products: products.rows.map((r) => ({ ...r, quoted_unit_cost: num(r.quoted_unit_cost) })),
       imports: imports.rows.map((r) => ({ ...r, fob_value: Number(r.fob_value ?? 0), total_cost: num(r.total_cost) })),
-      totals: { imports: t.imports, fob_total: Number(t.fob_total), landed_total: Number(t.landed_total), last_import: t.last_import, purchase_orders: orders.rows[0].n },
+      purchases: purchases.rows.map((r) => ({ ...r, subtotal: Number(r.subtotal), damaged: Number(r.damaged) })),
+      totals: {
+        imports: t.imports, fob_total: Number(t.fob_total), landed_total: Number(t.landed_total), last_import: t.last_import, purchase_orders: orders.rows[0].n,
+        purchases: bought.length,
+        purchases_total: Math.round(bought.reduce((a, r) => a + Number(r.subtotal), 0) * 100) / 100,
+        last_purchase: bought[0]?.invoice_date ?? null,
+      },
     };
   }
 

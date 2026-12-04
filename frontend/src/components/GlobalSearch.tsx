@@ -186,12 +186,12 @@ export default function GlobalSearch() {
           match: (x: any) => `${x.name} ${x.business_name} ${x.identification_number} ${x.phone}`,
         },
         {
-          endpoint: '/api/suppliers',
+          endpoint: `/api/supplier-admin/suppliers?pageSize=100&search=${encodeURIComponent(term)}`,
           kind: 'Proveedor',
           label: (x: any) => x.name,
-          detail: (x: any) => x.country || x.city || 'Abastecimiento',
-          href: () => '/suppliers',
-          match: (x: any) => `${x.name} ${x.country} ${x.city} ${x.brand}`,
+          detail: (x: any) => (x.supplier_type === 'national' ? `RUC ${x.tax_id ?? '—'}` : x.country || 'Del exterior'),
+          href: (x: any) => `/suppliers?open=${x.id}`,
+          match: (x: any) => `${x.name} ${x.legal_name} ${x.trade_name} ${x.tax_id} ${x.country}`,
         },
         {
           endpoint: '/api/sales',
@@ -216,8 +216,8 @@ export default function GlobalSearch() {
           try {
             const response = await fetch(source.endpoint, { headers, signal: controller.signal });
             if (!response.ok) return [];
-            const data = await response.json();
-            if (!Array.isArray(data)) return [];
+            const json = await response.json();
+            const data: any[] = Array.isArray(json) ? json : Array.isArray(json?.items) ? json.items : [];
             const lower = term.toLocaleLowerCase('es');
             return data
               .filter((item) => source.match(item).toLocaleLowerCase('es').includes(lower))

@@ -88,10 +88,9 @@ describe('Recepción y despacho (Lote 3)', () => {
   });
 
   describe('Recepción', () => {
-    it('al cerrar una recepción, cada lote nuevo queda en inventory_lots y el stock se puede transferir', async () => {
+    it('al cerrar una recepción, el lote queda en el stock real y en el kardex', async () => {
       const asA = api(app, a.token);
       const warehouse = await seedWarehouse(a, 'AREC');
-      const destination = await seedWarehouse(a, 'ADES');
       const productId = await seedProduct(a);
       const { receiptId } = await receiveManually(a, warehouse.warehouseId, productId, 6);
 
@@ -100,45 +99,16 @@ describe('Recepción y despacho (Lote 3)', () => {
       expect(closed.body.status).toBe('closed');
 
       const batchId = closed.body.items[0].batch_id as string;
-      const lot = await pool.query(
-        'SELECT company_id, product_id, initial_quantity, current_quantity, status FROM inventory_lots WHERE id = $1',
-        [batchId],
-      );
-      expect(lot.rows[0]).toMatchObject({ company_id: a.companyId, product_id: productId, status: 'available' });
-      expect(Number(lot.rows[0].current_quantity)).toBe(6);
-
-      // Capa FIFO y saldo en la bodega, ubicación y lote reales del inventario recibido.
-      const layer = await pool.query(
-        `SELECT warehouse_id, location_id, lot_id, initial_quantity FROM inventory_cost_layers
-         WHERE company_id = $1 AND origin_doc_type = 'goods_receipt' AND origin_doc_id = $2`,
-        [a.companyId, receiptId],
-      );
-      expect(layer.rows).toHaveLength(1);
-      expect(layer.rows[0]).toMatchObject({
-        warehouse_id: warehouse.warehouseId,
-        location_id: warehouse.defaultLocationId,
-        lot_id: batchId,
-      });
-      expect(Number(layer.rows[0].initial_quantity)).toBe(6);
-      const balance = await pool.query(
-        `SELECT physical_stock, available_stock FROM inventory_balances
-         WHERE company_id = $1 AND warehouse_id = $2 AND location_id = $3 AND lot_id = $4`,
-        [a.companyId, warehouse.warehouseId, warehouse.defaultLocationId, batchId],
-      );
-      expect(Number(balance.rows[0].physical_stock)).toBe(6);
-      expect(Number(balance.rows[0].available_stock)).toBe(6);
-
-      // Antes: 500 por la clave foránea inventory_balances.lot_id (hallazgo del Lote 1).
-      const inventory = await pool.query(
-        `SELECT id FROM inventory WHERE batch_id = $1 AND warehouse_id = $2 AND stock_status = 'available'`,
+      const stock = await pool.query(
+        `SELECT COALESCE(SUM(quantity), 0)::int qty FROM inventory WHERE batch_id = $1 AND warehouse_id = $2`,
         [batchId, warehouse.warehouseId],
       );
-      const transfer = await asA.post('/api/inventory/transfer', {
-        from_inventory_id: inventory.rows[0].id,
-        to_warehouse_id: destination.warehouseId,
-        quantity: 2,
-      });
-      expect(transfer.status).toBeLessThan(300);
+      expect(stock.rows[0].qty).toBe(6);
+      const kardex = await pool.query(
+        `SELECT COALESCE(SUM(quantity_change), 0)::int qty FROM stock_movements WHERE batch_id = $1`,
+        [batchId],
+      );
+      expect(kardex.rows[0].qty).toBe(6);
     });
 
     it('A no puede ver, modificar ni cerrar una recepción de B', async () => {

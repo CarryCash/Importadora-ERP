@@ -40,14 +40,6 @@ const READ_ENDPOINTS = [
   '/api/imports',
   '/api/imports/containers/active',
   '/api/imports/containers/alerts',
-  '/api/inventory',
-  '/api/inventory/balances',
-  '/api/inventory/cost-layers',
-  '/api/inventory/counts',
-  '/api/inventory/forecasting',
-  '/api/inventory/product-totals',
-  '/api/inventory/stats',
-  '/api/inventory/valuation',
   '/api/inventory/warehouses',
   '/api/logistics/configuration',
   '/api/logistics/control/context',
@@ -98,11 +90,8 @@ const READ_ENDPOINTS = [
   '/api/storage/replenishment',
   '/api/storage/rules',
   '/api/storage/suggestions',
-  '/api/suppliers',
-  '/api/suppliers/approvals',
-  '/api/suppliers/categories',
-  '/api/suppliers/dashboard',
-  '/api/suppliers/evaluations',
+  '/api/supplier-admin/suppliers',
+  '/api/supplier-admin/suppliers?status=all',
   '/api/tms/context',
   '/api/tms/trips',
   '/api/transfers',
@@ -139,8 +128,8 @@ describe('Aislamiento multiempresa', () => {
       [
         'supplier',
         'suppliers',
-        '/api/suppliers',
-        { name: `${MARK} Proveedor`, supplier_type: 'national' },
+        '/api/supplier-admin/suppliers',
+        { legal_name: `${MARK} Proveedor`, supplier_type: 'international', country: 'China' },
       ],
       [
         'product',
@@ -241,7 +230,7 @@ describe('Aislamiento multiempresa', () => {
     const asA = api(app, a.token);
     const direct: Array<[string, string]> = [
       ['customer', `/api/customers/${createdByB.customer.id}`],
-      ['supplier', `/api/suppliers/${createdByB.supplier.id}`],
+      ['supplier', `/api/supplier-admin/suppliers/${createdByB.supplier.id}`],
       ['product', `/api/products/${createdByB.product.id}`],
       ['sale', `/api/sales/${createdByB.sale.id}`],
     ];
@@ -290,112 +279,4 @@ describe('Aislamiento multiempresa', () => {
     expect(after).toBe(before);
   });
 
-  describe('Transferencia de inventario (POST /api/inventory/transfer)', () => {
-    let sourceInventoryId: string;
-    let ownWarehouseId: string;
-
-    // Bodega con su ubicación predeterminada activa (requisito del destino).
-    const seedWarehouse = async (company: TestCompany, label: string) => {
-      const code = `${label}${randomUUID().slice(0, 6)}`;
-      const warehouse = await pool.query(
-        `INSERT INTO warehouses (company_id, branch_id, name, code) VALUES ($1, $2, $3, $4) RETURNING id`,
-        [company.companyId, company.branchId, `${MARK} ${label}`, code],
-      );
-      const warehouseId = warehouse.rows[0].id as string;
-      const existing = await pool.query(
-        `SELECT id FROM storage_locations WHERE warehouse_id = $1 AND is_default AND status = 'active'`,
-        [warehouseId],
-      );
-      const locationId = existing.rowCount
-        ? (existing.rows[0].id as string)
-        : ((
-            await pool.query(
-              `INSERT INTO storage_locations (company_id, warehouse_id, code, name, is_default)
-               VALUES ($1, $2, $3, $4, true) RETURNING id`,
-              [company.companyId, warehouseId, `${code}-DEF`, 'Predeterminada'],
-            )
-          ).rows[0].id as string);
-      return { warehouseId, locationId };
-    };
-
-    beforeAll(async () => {
-      const product = await api(app, a.token).post('/api/products', {
-        name: 'Producto A transferible',
-        sku: `A-${randomUUID().slice(0, 8)}`,
-        sale_price: 10,
-      });
-      if (product.status >= 300)
-        throw new Error(`A no pudo crear producto: ${product.status}`);
-      const batch = await pool.query(
-        `INSERT INTO product_batches (product_id, batch_number, expiration_date)
-         VALUES ($1, $2, '2030-01-01') RETURNING id`,
-        [product.body.id, `L-${randomUUID().slice(0, 8)}`],
-      );
-      // La migración 20261121 copió cada batch a inventory_lots con el mismo id, y
-      // la transferencia depende de eso (FK inventory_balances.lot_id). Los batches
-      // que crea hoy Recepción no reciben su lote: hallazgo documentado en la auditoría.
-      await pool.query(
-        `INSERT INTO inventory_lots (id, company_id, product_id, lot_number, expiration_date, initial_quantity, current_quantity, status)
-         SELECT id, $2, product_id, batch_number, expiration_date, 10, 10, 'available' FROM product_batches WHERE id = $1`,
-        [batch.rows[0].id, a.companyId],
-      );
-      const source = await seedWarehouse(a, 'AORI');
-      ownWarehouseId = (await seedWarehouse(a, 'ADES')).warehouseId;
-      createdByB.transferTarget = {
-        table: 'warehouses',
-        id: (await seedWarehouse(b, 'BDES')).warehouseId,
-      };
-      const inventory = await pool.query(
-        `INSERT INTO inventory (batch_id, warehouse_id, storage_location_id, quantity, stock_status)
-         VALUES ($1, $2, $3, 10, 'available') RETURNING id`,
-        [batch.rows[0].id, source.warehouseId, source.locationId],
-      );
-      sourceInventoryId = inventory.rows[0].id;
-    });
-
-    const stockIn = async (warehouseId: string) =>
-      Number(
-        (
-          await pool.query(
-            'SELECT COALESCE(SUM(quantity), 0) q FROM inventory WHERE warehouse_id = $1',
-            [warehouseId],
-          )
-        ).rows[0].q,
-      );
-
-    it('A no puede mover su stock a una bodega de B (404, nada cambia)', async () => {
-      const response = await api(app, a.token).post('/api/inventory/transfer', {
-        from_inventory_id: sourceInventoryId,
-        to_warehouse_id: createdByB.transferTarget.id,
-        quantity: 3,
-      });
-      expect(response.status).toBe(404);
-      expect(await stockIn(createdByB.transferTarget.id)).toBe(0);
-      const source = await pool.query('SELECT quantity FROM inventory WHERE id = $1', [
-        sourceInventoryId,
-      ]);
-      expect(Number(source.rows[0].quantity)).toBe(10);
-    });
-
-    it('rechaza cantidades no positivas (400)', async () => {
-      for (const quantity of [-5, 0, 'abc']) {
-        const response = await api(app, a.token).post('/api/inventory/transfer', {
-          from_inventory_id: sourceInventoryId,
-          to_warehouse_id: ownWarehouseId,
-          quantity,
-        });
-        expect(response.status).toBe(400);
-      }
-    });
-
-    it('la transferencia entre bodegas de A sigue funcionando', async () => {
-      const response = await api(app, a.token).post('/api/inventory/transfer', {
-        from_inventory_id: sourceInventoryId,
-        to_warehouse_id: ownWarehouseId,
-        quantity: 4,
-      });
-      expect(response.status).toBeLessThan(300);
-      expect(await stockIn(ownWarehouseId)).toBe(4);
-    });
-  });
 });

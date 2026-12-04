@@ -10,12 +10,13 @@ import { formatDate, formatMoney, formatNumber } from '@/lib/format';
 import { STATUS, TAXPAYER, retentionNote, type SupplierDetail } from './suppliers';
 import styles from './suppliers.module.css';
 
-/** Ficha del proveedor: datos tributarios, contacto, banco, productos que suministra e importaciones. */
+/** Ficha del proveedor: datos tributarios, contacto, banco, productos que suministra, compras nacionales e importaciones. */
 export function SupplierSheet({ id, canWrite, onEdit, onClose, onChanged }: { id: string; canWrite: boolean; onEdit: (d: SupplierDetail) => void; onClose: () => void; onChanged: () => void }) {
   const { toast, confirm } = useFeedback();
   const q = useApiQuery<SupplierDetail>(`/api/supplier-admin/suppliers/${id}`, { staleTime: 0 });
   const [pPage, setPPage] = useState(1);
   const [iPage, setIPage] = useState(1);
+  const [cPage, setCPage] = useState(1);
   const d = q.data;
   const s = d?.supplier;
   const national = s?.supplier_type === 'national';
@@ -82,13 +83,22 @@ export function SupplierSheet({ id, canWrite, onEdit, onClose, onChanged }: { id
             {!national && s.incoterm_default && <Badge tone="info">{s.incoterm_default}{s.shipping_port ? ` ${s.shipping_port}` : ''}</Badge>}
           </div>
 
-          <div className={styles.kpis}>
-            <div><span>Importaciones</span><strong>{formatNumber(d.totals.imports)}</strong></div>
-            <div><span>Total FOB</span><strong>{formatMoney(d.totals.fob_total)}</strong></div>
-            <div><span>Costo nacionalizado</span><strong>{formatMoney(d.totals.landed_total)}</strong></div>
-            <div><span>Productos que suministra</span><strong>{formatNumber(d.products.length)}</strong></div>
-            <div><span>Última importación</span><strong>{d.totals.last_import ? formatDate(d.totals.last_import) : '—'}</strong></div>
-          </div>
+          {national ? (
+            <div className={styles.kpis}>
+              <div><span>Facturas de compra</span><strong>{formatNumber(d.totals.purchases)}</strong></div>
+              <div><span>Total comprado (sin IVA)</span><strong>{formatMoney(d.totals.purchases_total)}</strong></div>
+              <div><span>Productos que suministra</span><strong>{formatNumber(d.products.length)}</strong></div>
+              <div><span>Última compra</span><strong>{d.totals.last_purchase ? formatDate(d.totals.last_purchase) : '—'}</strong></div>
+            </div>
+          ) : (
+            <div className={styles.kpis}>
+              <div><span>Importaciones</span><strong>{formatNumber(d.totals.imports)}</strong></div>
+              <div><span>Total FOB</span><strong>{formatMoney(d.totals.fob_total)}</strong></div>
+              <div><span>Costo nacionalizado</span><strong>{formatMoney(d.totals.landed_total)}</strong></div>
+              <div><span>Productos que suministra</span><strong>{formatNumber(d.products.length)}</strong></div>
+              <div><span>Última importación</span><strong>{d.totals.last_import ? formatDate(d.totals.last_import) : '—'}</strong></div>
+            </div>
+          )}
 
           <div className={styles.columns}>
             <section className={styles.card}>
@@ -143,6 +153,38 @@ export function SupplierSheet({ id, canWrite, onEdit, onClose, onChanged }: { id
             )}
           </section>
 
+          {(national || d.purchases.length > 0) && (
+            <section className={styles.card}>
+              <h3>Compras nacionales</h3>
+              {d.purchases.length === 0 ? (
+                <p className={styles.hint}>Sin compras registradas. Las facturas de este proveedor se registran al recibir la mercadería en <Link href="/receiving">Bodega → Recepción</Link>.</p>
+              ) : (
+                <>
+                  <table className={styles.table}>
+                    <thead><tr><th>Fecha</th><th>Factura</th><th>Recepción</th><th>Bodega</th><th>Estado</th><th className={styles.num}>Subtotal sin IVA</th></tr></thead>
+                    <tbody>
+                      {paginate(d.purchases, cPage, 8).map((c) => (
+                        <tr key={c.id}>
+                          <td>{c.invoice_date ? formatDate(c.invoice_date) : '—'}</td>
+                          <td className={styles.mono}>{c.invoice_number}{c.authorization && <span className={styles.muted}>Aut. {c.authorization.length > 12 ? `…${c.authorization.slice(-10)}` : c.authorization}</span>}</td>
+                          <td className={styles.mono}>{c.receipt_number}</td>
+                          <td>{c.warehouse ?? '—'}</td>
+                          <td>
+                            {c.status === 'cancelled' ? <Badge tone="neutral">Anulada</Badge> : c.status === 'closed' ? <Badge tone="success">Recibida</Badge> : <Badge tone="warning">Abierta</Badge>}
+                            {c.damaged > 0 && <span className={styles.muted}>{formatNumber(c.damaged)} dañados</span>}
+                          </td>
+                          <td className={styles.num}>{c.status === 'cancelled' ? <s>{formatMoney(c.subtotal)}</s> : formatMoney(c.subtotal)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                  <Pagination page={cPage} pageSize={8} total={d.purchases.length} onPage={setCPage} noun="facturas" />
+                </>
+              )}
+            </section>
+          )}
+
+          {(!national || d.imports.length > 0) && (
           <section className={styles.card}>
             <h3>Importaciones</h3>
             {d.imports.length === 0 ? (
@@ -168,6 +210,7 @@ export function SupplierSheet({ id, canWrite, onEdit, onClose, onChanged }: { id
               </>
             )}
           </section>
+          )}
         </div>
       )}
     </Dialog>

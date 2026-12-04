@@ -235,25 +235,57 @@ export class InventoryAdminService {
     };
   }
 
+  /**
+   * Inventario valorizado a costo. Sin `date` (o con la fecha de hoy) es el stock actual.
+   * Con `date` (AAAA-MM-DD, hora de Ecuador) se reconstruye el stock al cierre de ese día: existencias
+   * de cada lote hoy menos los movimientos de kardex posteriores. Los traslados entre bodegas o
+   * ubicaciones no cambian el total del lote, así que el total, las categorías y los productos son
+   * exactos; el desglose por bodega solo se da para hoy.
+   */
   async valuation(companyId: string, q: any) {
     const { size, offset, p } = page(q, 25);
-    const base = `FROM inventory i JOIN product_batches b ON b.id = i.batch_id JOIN warehouses w ON w.id = i.warehouse_id JOIN products pr ON pr.id = b.product_id
-                  LEFT JOIN product_categories c ON c.id = pr.category_id WHERE w.company_id = $1 AND i.quantity > 0`;
+    const today = (await this.db.query(`SELECT (now() AT TIME ZONE 'America/Guayaquil')::date::text d`)).rows[0].d as string;
+    const raw = String(q?.date ?? '').trim();
+    if (raw && (!/^\d{4}-\d{2}-\d{2}$/.test(raw) || Number.isNaN(Date.parse(`${raw}T00:00:00Z`)) || new Date(`${raw}T00:00:00Z`).toISOString().slice(0, 10) !== raw)) {
+      throw new BadRequestException('Fecha de corte inválida (usa AAAA-MM-DD).');
+    }
+    if (raw && raw > today) throw new BadRequestException('La fecha de corte no puede ser futura.');
+    const cutoff = raw && raw < today ? raw : null;
+    const params: unknown[] = cutoff ? [companyId, cutoff] : [companyId];
+
+    // Una fila por lote con sus unidades a la fecha (x.units) y su costo (x.unit_cost).
+    const lots = cutoff
+      ? `WITH cur AS (
+           SELECT b.id batch_id, b.product_id, b.unit_cost, SUM(i.quantity)::int qty
+           FROM product_batches b JOIN inventory i ON i.batch_id = b.id JOIN warehouses w ON w.id = i.warehouse_id
+           WHERE w.company_id = $1 GROUP BY b.id),
+         later AS (
+           SELECT sm.batch_id, SUM(sm.quantity_change)::int chg FROM stock_movements sm JOIN cur ON cur.batch_id = sm.batch_id
+           WHERE (sm.created_at AT TIME ZONE 'UTC' AT TIME ZONE 'America/Guayaquil')::date > $2::date GROUP BY sm.batch_id),
+         x AS (SELECT cur.batch_id, cur.product_id, cur.unit_cost, cur.qty - COALESCE(later.chg, 0) units FROM cur LEFT JOIN later USING (batch_id))`
+      : `WITH x AS (
+           SELECT b.id batch_id, b.product_id, b.unit_cost, i.quantity units, i.warehouse_id
+           FROM inventory i JOIN product_batches b ON b.id = i.batch_id JOIN warehouses w ON w.id = i.warehouse_id
+           WHERE w.company_id = $1)`;
+    const base = `FROM x JOIN products pr ON pr.id = x.product_id LEFT JOIN product_categories c ON c.id = pr.category_id WHERE x.units > 0`;
+    const val = `SUM(x.units * COALESCE(x.unit_cost, 0))::numeric`;
+    const noCost = `COUNT(DISTINCT x.batch_id) FILTER (WHERE x.unit_cost IS NULL OR x.unit_cost = 0)::int`;
     const [byWarehouse, byCategory, products, count, totals] = await Promise.all([
-      this.db.query(`SELECT w.id, w.name, w.operating_type, SUM(i.quantity)::int units, SUM(i.quantity * COALESCE(b.unit_cost, 0))::numeric value, COUNT(DISTINCT pr.id)::int products ${base} GROUP BY w.id ORDER BY value DESC`, [companyId]),
-      this.db.query(`SELECT COALESCE(c.name, 'Sin categoría') name, SUM(i.quantity)::int units, SUM(i.quantity * COALESCE(b.unit_cost, 0))::numeric value, COUNT(DISTINCT pr.id)::int products ${base} GROUP BY 1 ORDER BY value DESC`, [companyId]),
+      cutoff ? Promise.resolve({ rows: [] as any[] }) : this.db.query(
+        `${lots} SELECT w.id, w.name, w.operating_type, SUM(x.units)::int units, ${val} value, COUNT(DISTINCT pr.id)::int products
+         ${base.replace('WHERE', 'JOIN warehouses w ON w.id = x.warehouse_id WHERE')} GROUP BY w.id ORDER BY value DESC`, params),
+      this.db.query(`${lots} SELECT COALESCE(c.name, 'Sin categoría') name, SUM(x.units)::int units, ${val} value, COUNT(DISTINCT pr.id)::int products ${base} GROUP BY 1 ORDER BY value DESC`, params),
       this.db.query(
-        `SELECT pr.id, pr.name, pr.sku, COALESCE(c.name, 'Sin categoría') category, SUM(i.quantity)::int units, SUM(i.quantity * COALESCE(b.unit_cost, 0))::numeric value,
-                COUNT(DISTINCT b.id)::int lots, COUNT(*) FILTER (WHERE b.unit_cost IS NULL OR b.unit_cost = 0)::int without_cost
-         ${base} GROUP BY pr.id, c.name ORDER BY value DESC, pr.name LIMIT ${size} OFFSET ${offset}`,
-        [companyId],
-      ),
-      this.db.query(`SELECT COUNT(DISTINCT pr.id)::int n ${base}`, [companyId]),
-      this.db.query(`SELECT COALESCE(SUM(i.quantity), 0)::int units, COALESCE(SUM(i.quantity * COALESCE(b.unit_cost, 0)), 0)::numeric value,
-                            COUNT(*) FILTER (WHERE b.unit_cost IS NULL OR b.unit_cost = 0)::int lots_without_cost ${base}`, [companyId]),
+        `${lots} SELECT pr.id, pr.name, pr.sku, COALESCE(c.name, 'Sin categoría') category, SUM(x.units)::int units, ${val} value,
+                COUNT(DISTINCT x.batch_id)::int lots, ${noCost} without_cost
+         ${base} GROUP BY pr.id, c.name ORDER BY value DESC, pr.name LIMIT ${size} OFFSET ${offset}`, params),
+      this.db.query(`${lots} SELECT COUNT(DISTINCT pr.id)::int n ${base}`, params),
+      this.db.query(`${lots} SELECT COALESCE(SUM(x.units), 0)::int units, COALESCE(${val}, 0) value, ${noCost} lots_without_cost ${base}`, params),
     ]);
     const num = (rows: any[]) => rows.map((r) => ({ ...r, value: r2(Number(r.value)) }));
     return {
+      date: cutoff ?? today,
+      is_today: !cutoff,
       totals: { ...totals.rows[0], value: r2(Number(totals.rows[0].value)) },
       by_warehouse: num(byWarehouse.rows),
       by_category: num(byCategory.rows),

@@ -110,7 +110,7 @@ export class ImportsRepository {
       } = importData;
 
       const toDate = (v: any) => (v && String(v).trim() !== '' ? v : null);
-      const supplier=await client.query('SELECT id FROM suppliers WHERE id=$1 AND company_id=$2',[supplier_id,companyId]);if(!supplier.rowCount)throw new BadRequestException('El proveedor no pertenece a esta empresa.');
+      const supplier=await client.query('SELECT id,name,supplier_status FROM suppliers WHERE id=$1 AND company_id=$2',[supplier_id,companyId]);if(!supplier.rowCount)throw new BadRequestException('El proveedor no pertenece a esta empresa.');if(supplier.rows[0].supplier_status!=='active')throw new BadRequestException(`${supplier.rows[0].name} está ${supplier.rows[0].supplier_status==='archived'?'archivado':'suspendido'}: reactívalo en Proveedores para registrarle una importación.`);
       if (!Array.isArray(items) || !items.length) throw new BadRequestException('Agrega al menos un producto a la importación.');
 
       // Liquidación: costo por línea prorrateado por valor FOB; el IVA queda como crédito tributario.

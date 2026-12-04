@@ -127,54 +127,44 @@ export class ReportsService {
   }
 
   // ─── 2. REPORTE DE INVENTARIO Y VALORACIÓN FIFO ─────────────────────────────
+  // Mismo modelo que Inventario: existencias reales (inventory) valoradas al costo de cada lote.
   async getInventoryFifoValuationReport(companyId: string) {
+    const lots = `FROM inventory i JOIN product_batches pb ON pb.id = i.batch_id JOIN warehouses w ON w.id = i.warehouse_id
+                  WHERE w.company_id = $1 AND i.quantity > 0`;
+    const sellable = `(i.stock_status = 'available' AND COALESCE(w.operating_type, '') NOT IN ('transito', 'cuarentena', 'danada', 'devoluciones'))`;
     const [summaryRes, warehouseRes, productsRes] = await Promise.all([
       this.db.query(
-        `SELECT 
-           COALESCE(SUM(cl.remaining_quantity * cl.functional_unit_cost), 0)::numeric(15,2) AS total_valuation,
-           COALESCE(SUM(b.physical_stock), 0)::numeric AS total_physical_units,
-           COALESCE(SUM(b.available_stock), 0)::numeric AS total_available_units,
-           COALESCE(SUM(b.reserved_stock), 0)::numeric AS total_reserved_units,
-           COALESCE(SUM(b.blocked_stock), 0)::numeric AS total_blocked_units,
-           COUNT(cl.id) FILTER (WHERE cl.status = 'active')::int AS total_active_layers
-         FROM products p
-         LEFT JOIN inventory_balances b ON b.product_id = p.id
-         LEFT JOIN inventory_cost_layers cl ON cl.product_id = p.id AND cl.status = 'active'
-         WHERE p.company_id = $1`,
+        `SELECT COALESCE(SUM(i.quantity * COALESCE(pb.unit_cost, 0)), 0)::numeric(15,2) AS total_valuation,
+                COALESCE(SUM(i.quantity), 0)::numeric AS total_physical_units,
+                COALESCE(SUM(i.quantity) FILTER (WHERE ${sellable}), 0)::numeric AS total_available_units,
+                COALESCE(SUM(i.quantity) FILTER (WHERE i.stock_status = 'reserved'), 0)::numeric AS total_reserved_units,
+                COALESCE(SUM(i.quantity) FILTER (WHERE NOT ${sellable} AND i.stock_status <> 'reserved'), 0)::numeric AS total_blocked_units,
+                COUNT(DISTINCT pb.id)::int AS total_active_layers
+         ${lots}`,
         [companyId],
       ),
       this.db.query(
-        `SELECT 
-           w.id AS warehouse_id, w.name AS warehouse_name, w.operating_type,
-           COALESCE(SUM(b.physical_stock), 0)::numeric AS physical_units,
-           COALESCE(SUM(b.available_stock), 0)::numeric AS available_units,
-           COALESCE(SUM(cl.remaining_quantity * cl.functional_unit_cost), 0)::numeric(15,2) AS warehouse_valuation
+        `SELECT w.id AS warehouse_id, w.name AS warehouse_name, w.operating_type,
+                COALESCE(SUM(i.quantity), 0)::numeric AS physical_units,
+                COALESCE(SUM(i.quantity) FILTER (WHERE ${sellable}), 0)::numeric AS available_units,
+                COALESCE(SUM(i.quantity * COALESCE(pb.unit_cost, 0)), 0)::numeric(15,2) AS warehouse_valuation
          FROM warehouses w
-         LEFT JOIN inventory_balances b ON b.warehouse_id = w.id
-         LEFT JOIN inventory_cost_layers cl ON cl.warehouse_id = w.id AND cl.status = 'active'
+         LEFT JOIN inventory i ON i.warehouse_id = w.id AND i.quantity > 0
+         LEFT JOIN product_batches pb ON pb.id = i.batch_id
          WHERE w.company_id = $1 AND w.is_active = true
          GROUP BY w.id, w.name, w.operating_type
          ORDER BY warehouse_valuation DESC`,
         [companyId],
       ),
       this.db.query(
-        `SELECT 
-           p.id AS product_id, p.name AS product_name, p.sku,
-           COALESCE(SUM(b.physical_stock), 0)::numeric AS physical_stock,
-           COALESCE(SUM(b.available_stock), 0)::numeric AS available_stock,
-           COALESCE(SUM(cl.remaining_quantity * cl.functional_unit_cost), 0)::numeric(15,2) AS total_valuation,
-           CASE 
-             WHEN SUM(cl.remaining_quantity) > 0 
-             THEN (SUM(cl.remaining_quantity * cl.functional_unit_cost) / SUM(cl.remaining_quantity))::numeric(15,4)
-             ELSE 0 
-           END AS average_fifo_unit_cost,
-           COUNT(cl.id) FILTER (WHERE cl.status = 'active')::int AS active_layers_count
-         FROM products p
-         LEFT JOIN inventory_balances b ON b.product_id = p.id
-         LEFT JOIN inventory_cost_layers cl ON cl.product_id = p.id AND cl.status = 'active'
-         WHERE p.company_id = $1
+        `SELECT p.id AS product_id, p.name AS product_name, p.sku,
+                SUM(i.quantity)::numeric AS physical_stock,
+                COALESCE(SUM(i.quantity) FILTER (WHERE ${sellable}), 0)::numeric AS available_stock,
+                SUM(i.quantity * COALESCE(pb.unit_cost, 0))::numeric(15,2) AS total_valuation,
+                (SUM(i.quantity * COALESCE(pb.unit_cost, 0)) / SUM(i.quantity))::numeric(15,4) AS average_fifo_unit_cost,
+                COUNT(DISTINCT pb.id)::int AS active_layers_count
+         ${lots.replace('JOIN warehouses w', 'JOIN products p ON p.id = pb.product_id JOIN warehouses w')}
          GROUP BY p.id, p.name, p.sku
-         HAVING COALESCE(SUM(b.physical_stock), 0) > 0 OR COALESCE(SUM(cl.remaining_quantity), 0) > 0
          ORDER BY total_valuation DESC`,
         [companyId],
       ),
@@ -196,12 +186,7 @@ export class ReportsService {
              s.id AS sale_id,
              s.subtotal,
              COALESCE(s.cogs_total, 
-               (SELECT SUM(icc.quantity_consumed * icc.unit_cost_applied)
-                FROM inventory_movements im
-                JOIN inventory_movement_lines iml ON iml.movement_id = im.id
-                JOIN inventory_cost_consumptions icc ON icc.movement_line_id = iml.id
-                WHERE im.reference_doc_id = s.id AND im.reference_doc_type = 'sale'
-               ), 0
+               (SELECT SUM(si.quantity * COALESCE(pb.unit_cost, 0)) FROM sales_items si JOIN product_batches pb ON pb.id = si.batch_id WHERE si.sale_id = s.id), 0
              ) AS cogs
            FROM sales s
            WHERE s.company_id = $1 AND s.status != 'cancelled'
@@ -224,24 +209,14 @@ export class ReportsService {
            c.name AS customer_name,
            s.subtotal, s.discount, s.total_amount,
            COALESCE(s.cogs_total, 
-             (SELECT SUM(icc.quantity_consumed * icc.unit_cost_applied)
-              FROM inventory_movements im
-              JOIN inventory_movement_lines iml ON iml.movement_id = im.id
-              JOIN inventory_cost_consumptions icc ON icc.movement_line_id = iml.id
-              WHERE im.reference_doc_id = s.id AND im.reference_doc_type = 'sale'
-             ), 0
+             (SELECT SUM(si.quantity * COALESCE(pb.unit_cost, 0)) FROM sales_items si JOIN product_batches pb ON pb.id = si.batch_id WHERE si.sale_id = s.id), 0
            )::numeric(15,2) AS cogs,
            (s.subtotal - COALESCE(s.cogs_total, 
-             (SELECT SUM(icc.quantity_consumed * icc.unit_cost_applied)
-              FROM inventory_movements im
-              JOIN inventory_movement_lines iml ON iml.movement_id = im.id
-              JOIN inventory_cost_consumptions icc ON icc.movement_line_id = iml.id
-              WHERE im.reference_doc_id = s.id AND im.reference_doc_type = 'sale'
-             ), 0
+             (SELECT SUM(si.quantity * COALESCE(pb.unit_cost, 0)) FROM sales_items si JOIN product_batches pb ON pb.id = si.batch_id WHERE si.sale_id = s.id), 0
            ))::numeric(15,2) AS gross_margin,
            CASE 
              WHEN s.subtotal > 0 
-             THEN (((s.subtotal - COALESCE(s.cogs_total, 0)) / s.subtotal) * 100)::numeric(8,2)
+             THEN (((s.subtotal - COALESCE(s.cogs_total, (SELECT SUM(si.quantity * COALESCE(pb.unit_cost, 0)) FROM sales_items si JOIN product_batches pb ON pb.id = si.batch_id WHERE si.sale_id = s.id), 0)) / s.subtotal) * 100)::numeric(8,2)
              ELSE 0 
            END AS margin_percent,
            COALESCE(cc.name, 'Comercial') AS cost_center_name
