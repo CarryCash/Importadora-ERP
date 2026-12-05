@@ -1,886 +1,563 @@
 'use client';
 
-import React, { useEffect, useState, useMemo } from 'react';
-import {
-  TrendingUp,
-  TrendingDown,
-  DollarSign,
-  PieChart,
-  Plus,
-  Calendar,
-  Tag,
-  FileText,
-  AlertCircle,
-  CheckCircle,
-  RefreshCw,
-  ArrowUpRight,
-  ArrowDownRight,
-  Landmark,
-  Wallet,
-} from 'lucide-react';
+import { useRef, useState } from 'react';
+import Link from 'next/link';
+import { Ban, Banknote, Plus, Save } from 'lucide-react';
+import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Select, Tabs, useFeedback } from '@/components/ui';
+import { useAuth } from '@/components/AuthProvider';
+import { api, ApiError, toQuery } from '@/lib/api/client';
+import { useApiQuery } from '@/lib/api/query';
+import { formatDate, formatMoney, formatNumber } from '@/lib/format';
+import type { SupplierList } from '../suppliers/_lib/suppliers';
+import styles from '../_bodega/bodega.module.css';
 
-const API = '/api';
+/*
+ * Finanzas, etapa 1 (D44): Resumen del período, Por pagar (deudas con proveedores que se crean solas
+ * desde compras, importaciones y gastos) y Gastos del negocio. Por cobrar llega en la etapa 2,
+ * encendible por empresa según el tipo de negocio (producto para distribuidoras, importadoras y
+ * negocios pequeños).
+ */
 
-interface FinanceSummary {
-  revenue: number;
-  cogs: number;
+interface Summary {
+  period: { from: string; to: string };
+  sales: { count: number; gross: number; returns: number; net: number; total_with_tax: number };
+  cost_of_sales: number;
+  gross_margin: number;
+  margin_percent: number;
   expenses: number;
-  netProfit: number;
-  debtors: number;
-  creditors: number;
+  expenses_by_category: Array<{ category: string; label: string; total: number }>;
+  net_profit: number;
+  iva: { sales: number; purchases: number; balance: number; detail: { purchases: number; imports: number; import_costs: number; expenses: number } };
+  payables: { open: number; overdue: number; next_7_days: number; documents: number };
+  paid_in_period: number;
 }
+interface PayableRow { id: string; source_type: string; source_label: string; document_number: string | null; document_date: string; due_date: string; description: string | null; total: number; paid_amount: number; balance: number; status: string; supplier: string | null; days_overdue: number }
+interface PayablesList { items: PayableRow[]; total: number; aging: { current: number; d30: number; d60: number; d60plus: number; total: number }; by_supplier: Array<{ supplier: string; supplier_id: string | null; balance: number; overdue: number }>; methods: Record<string, string> }
+interface PayableDetail extends PayableRow { subtotal: number; tax: number; reference: string | null; import_id: string | null; source_id: string; void_reason: string | null; payments: Array<{ id: string; payment_date: string; amount: number; method: string; reference: string | null; notes: string | null; voided_at: string | null; void_reason: string | null; created_by: string | null }>; methods: Record<string, string> }
+interface ExpenseRow { id: string; date: string; category: string; category_label: string; description: string; amount: number; iva_amount: number; invoice_number: string | null; supplier: string | null; cost_center: string | null; voided_at: string | null; void_reason: string | null; payable_id: string | null; payable_status: string | null; balance: number | null }
+interface ExpensesList { items: ExpenseRow[]; totals: { amount: number; iva: number }; categories: Record<string, string>; methods: Record<string, string> }
+interface CostCenter { id: string; code: string; name: string; description: string | null; budget_amount: number; is_active: boolean; month_spent: number }
 
-interface Expense {
-  id: string;
-  description: string;
-  amount: number;
-  category: string;
-  date: string;
-}
+const STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'warning' | 'success' | 'danger' }> = {
+  open: { label: 'Por pagar', tone: 'warning' },
+  partial: { label: 'Abonada', tone: 'info' },
+  paid: { label: 'Pagada', tone: 'success' },
+  void: { label: 'Anulada', tone: 'neutral' },
+};
+const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
+const todayEc = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guayaquil' });
+const monthStart = () => `${todayEc().slice(0, 8)}01`;
+type TabId = 'summary' | 'payables' | 'expenses';
 
 export default function FinancePage() {
-  const [summary, setSummary] = useState<FinanceSummary | null>(null);
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [showModal, setShowModal] = useState(false);
+  const { user } = useAuth();
+  const canWrite = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r))) || Boolean(user?.permissions?.includes('finance.write'));
+  const [tab, setTab] = useState<TabId>('summary');
+  const [from, setFrom] = useState(monthStart());
+  const [to, setTo] = useState(todayEc());
+  return (
+    <main className={`dashboard-content ${styles.page}`}>
+      <PageHeader eyebrow="Finanzas" title="Finanzas" description="Cómo va el negocio en el período, lo que debes a proveedores y los gastos." />
+      <Tabs value={tab} onChange={(t) => setTab(t as TabId)} label="Finanzas" items={[{ id: 'summary', label: 'Resumen' }, { id: 'payables', label: 'Por pagar' }, { id: 'expenses', label: 'Gastos' }]}>
+        {(tab === 'summary' || tab === 'expenses') && (
+          <div className={styles.filters}>
+            <Field label="Desde"><Input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
+            <Field label="Hasta"><Input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
+            <Button size="sm" variant="ghost" onClick={() => { setFrom(monthStart()); setTo(todayEc()); }}>Este mes</Button>
+          </div>
+        )}
+        {tab === 'summary' && <SummaryTab from={from} to={to} goPayables={() => setTab('payables')} />}
+        {tab === 'payables' && <PayablesTab canWrite={canWrite} />}
+        {tab === 'expenses' && <ExpensesTab from={from} to={to} canWrite={canWrite} />}
+      </Tabs>
+    </main>
+  );
+}
+
+// ─── Resumen ────────────────────────────────────────────────────────────────
+
+function SummaryTab({ from, to, goPayables }: { from: string; to: string; goPayables: () => void }) {
+  const q = useApiQuery<Summary>(`/api/finance/summary${toQuery({ from, to })}`, { staleTime: 0 });
+  const d = q.data;
+  if (!d) return <p className={styles.muted}>{q.error ? q.error.message : 'Calculando…'}</p>;
+  const row = (label: string, value: number, opts: { strong?: boolean; minus?: boolean; hint?: string } = {}) => (
+    <div className={opts.strong ? styles.invoiceTotal : undefined}><dt>{label}{opts.hint && <small className={styles.muted}> · {opts.hint}</small>}</dt><dd>{opts.minus && value ? '−' : ''}{formatMoney(Math.abs(value))}</dd></div>
+  );
+  return (
+    <div className={styles.tab}>
+      <div className={styles.kpis}>
+        <div className={`${styles.kpi} ${styles.kpiStatic}`}><span>Ventas sin IVA</span><strong>{formatMoney(d.sales.net)}</strong><small>{formatNumber(d.sales.count)} ventas</small></div>
+        <div className={`${styles.kpi} ${styles.kpiStatic} ${d.gross_margin >= 0 ? styles.tone_success : styles.tone_danger}`}><span>Margen</span><strong>{formatMoney(d.gross_margin)}</strong><small>{formatNumber(d.margin_percent)} % de las ventas</small></div>
+        <div className={`${styles.kpi} ${styles.kpiStatic}`}><span>Gastos</span><strong>{formatMoney(d.expenses)}</strong></div>
+        <div className={`${styles.kpi} ${styles.kpiStatic} ${d.net_profit >= 0 ? styles.tone_success : styles.tone_danger}`}><span>Utilidad</span><strong>{formatMoney(d.net_profit)}</strong><small>margen − gastos</small></div>
+        <button type="button" className={`${styles.kpi} ${d.payables.overdue > 0 ? styles.tone_danger : styles.tone_neutral}`} onClick={goPayables}><span>Por pagar</span><strong>{formatMoney(d.payables.open)}</strong><small>{d.payables.overdue > 0 ? `${formatMoney(d.payables.overdue)} vencido` : `${formatMoney(d.payables.next_7_days)} vence en 7 días`}</small></button>
+      </div>
+      <div className={styles.columns2}>
+        <section className={styles.card}>
+          <h3>Resultado del período</h3>
+          <p className={styles.muted}>{formatDate(d.period.from)} al {formatDate(d.period.to)}</p>
+          <dl className={styles.noteTotals} style={{ width: '100%' }}>
+            {row('Ventas sin IVA', d.sales.gross)}
+            {d.sales.returns > 0 && row('Devoluciones', d.sales.returns, { minus: true })}
+            {row('Ventas netas', d.sales.net, { strong: true })}
+            {row('Costo de lo vendido', d.cost_of_sales, { minus: true, hint: 'al costo de cada lote' })}
+            {row('Margen bruto', d.gross_margin, { strong: true })}
+            {row('Gastos del negocio', d.expenses, { minus: true })}
+            {row('Utilidad', d.net_profit, { strong: true })}
+          </dl>
+          {d.expenses_by_category.length > 0 && (
+            <ul className={styles.panelList}>
+              {d.expenses_by_category.map((c) => <li key={c.category}><span>{c.label}</span><strong>{formatMoney(c.total)}</strong></li>)}
+            </ul>
+          )}
+        </section>
+        <section className={styles.card}>
+          <h3>IVA del período</h3>
+          <dl className={styles.noteTotals} style={{ width: '100%' }}>
+            {row('IVA cobrado en ventas', d.iva.sales)}
+            {row('IVA pagado en compras nacionales', d.iva.detail.purchases, { minus: true })}
+            {row('IVA pagado en importaciones', d.iva.detail.imports, { minus: true, hint: 'en la aduana' })}
+            {row('IVA de gastos de importación', d.iva.detail.import_costs, { minus: true })}
+            {row('IVA de gastos del negocio', d.iva.detail.expenses, { minus: true })}
+            {row(d.iva.balance >= 0 ? 'IVA por pagar (estimado)' : 'Crédito tributario a favor', d.iva.balance, { strong: true })}
+          </dl>
+          <p className={styles.muted}>Referencial para la declaración mensual: no reemplaza la revisión de tu contador (retenciones, crédito de meses anteriores, proporcionalidad).</p>
+          <h3>Pagos del período</h3>
+          <p>{formatMoney(d.paid_in_period)} pagados a proveedores y gastos.</p>
+        </section>
+      </div>
+    </div>
+  );
+}
+
+// ─── Por pagar ──────────────────────────────────────────────────────────────
+
+function PayablesTab({ canWrite }: { canWrite: boolean }) {
+  const [view, setView] = useState('open');
+  const [source, setSource] = useState('');
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [open, setOpen] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const data = useApiQuery<PayablesList>(`/api/finance/payables${toQuery({ view, source, search: query, page, pageSize: 25 })}`, { staleTime: 0 });
+  const a = data.data?.aging;
+  const rows = data.data?.items ?? [];
+  return (
+    <div className={styles.tab}>
+      <div className={styles.kpis}>
+        <button type="button" className={`${styles.kpi} ${styles.tone_neutral}`} onClick={() => { setView('open'); setPage(1); }}><span>Por vencer</span><strong>{formatMoney(a?.current ?? 0)}</strong></button>
+        <button type="button" className={`${styles.kpi} ${styles.tone_warning}`} onClick={() => { setView('overdue'); setPage(1); }}><span>Vencido 1–30 días</span><strong>{formatMoney(a?.d30 ?? 0)}</strong></button>
+        <button type="button" className={`${styles.kpi} ${styles.tone_danger}`} onClick={() => { setView('overdue'); setPage(1); }}><span>Vencido 31–60</span><strong>{formatMoney(a?.d60 ?? 0)}</strong></button>
+        <button type="button" className={`${styles.kpi} ${styles.tone_danger}`} onClick={() => { setView('overdue'); setPage(1); }}><span>Vencido más de 60</span><strong>{formatMoney(a?.d60plus ?? 0)}</strong></button>
+        <div className={`${styles.kpi} ${styles.kpiStatic}`}><span>Total por pagar</span><strong>{formatMoney(a?.total ?? 0)}</strong></div>
+      </div>
+      <div className={styles.filters}>
+        <Field label="Buscar">
+          <Input value={search} placeholder="Proveedor, factura o detalle" onChange={(e) => { const v = e.target.value; setSearch(v); if (timer.current) clearTimeout(timer.current); timer.current = setTimeout(() => { setQuery(v.trim()); setPage(1); }, 300); }} />
+        </Field>
+        <Field label="Mostrar">
+          <Select value={view} onChange={(e) => { setView(e.target.value); setPage(1); }}>
+            <option value="open">Pendientes</option>
+            <option value="overdue">Vencidas</option>
+            <option value="paid">Pagadas</option>
+            <option value="void">Anuladas</option>
+            <option value="all">Todas</option>
+          </Select>
+        </Field>
+        <Field label="Origen">
+          <Select value={source} onChange={(e) => { setSource(e.target.value); setPage(1); }}>
+            <option value="">Todos</option>
+            <option value="purchase">Compras nacionales</option>
+            <option value="import">Importaciones</option>
+            <option value="import_cost">Gastos de importación</option>
+            <option value="expense">Gastos del negocio</option>
+          </Select>
+        </Field>
+      </div>
+      <div className={styles.tableWrap}>
+        <table className={styles.table}>
+          <thead><tr><th>Proveedor</th><th>Documento</th><th>Vence</th><th>Estado</th><th className={styles.num}>Total</th><th className={styles.num}>Saldo</th><th /></tr></thead>
+          <tbody>
+            {rows.map((r) => {
+              const st = STATUS[r.status] ?? STATUS.open;
+              const overdue = ['open', 'partial'].includes(r.status) && r.days_overdue > 0;
+              return (
+                <tr key={r.id}>
+                  <td><strong>{r.supplier ?? 'Sin proveedor'}</strong><span className={styles.muted}>{r.source_label}{r.description ? ` · ${r.description}` : ''}</span></td>
+                  <td className={styles.mono}>{r.document_number ?? '—'}<span className={styles.muted}>{formatDate(r.document_date)}</span></td>
+                  <td>{formatDate(r.due_date)}{overdue && <span className={`${styles.muted} ${styles.bad}`}>vencida hace {r.days_overdue} días</span>}</td>
+                  <td><Badge tone={st.tone}>{st.label}</Badge></td>
+                  <td className={styles.num}>{formatMoney(r.total)}</td>
+                  <td className={styles.num}><strong>{formatMoney(r.balance)}</strong></td>
+                  <td className={styles.num}><Button size="sm" variant={['open', 'partial'].includes(r.status) && canWrite ? 'primary' : 'ghost'} icon={<Banknote size={14} />} onClick={() => setOpen(r.id)}>{['open', 'partial'].includes(r.status) && canWrite ? 'Pagar' : 'Ver'}</Button></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {!data.loading && !rows.length && <p className={styles.emptyRow}>{data.error ? data.error.message : 'No hay deudas con estos filtros.'}</p>}
+      </div>
+      <Pagination page={page} pageSize={25} total={data.data?.total ?? 0} noun="deudas" onPage={setPage} />
+      {(data.data?.by_supplier ?? []).length > 0 && (
+        <section className={styles.card}>
+          <h3>A quién se le debe más</h3>
+          <ul className={styles.panelList}>
+            {data.data!.by_supplier.map((s) => (
+              <li key={`${s.supplier_id}-${s.supplier}`}><span>{s.supplier}{s.overdue > 0 && <span className={`${styles.muted} ${styles.bad}`}> · {formatMoney(s.overdue)} vencido</span>}</span><strong>{formatMoney(s.balance)}</strong></li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {open && <PayableDialog id={open} canWrite={canWrite} onClose={() => setOpen(null)} onChanged={() => void data.refresh()} />}
+    </div>
+  );
+}
+
+function PayableDialog({ id, canWrite, onClose, onChanged }: { id: string; canWrite: boolean; onClose: () => void; onChanged: () => void }) {
+  const { toast } = useFeedback();
+  const q = useApiQuery<PayableDetail>(`/api/finance/payables/${id}`, { staleTime: 0 });
+  const d = q.data;
+  const [form, setForm] = useState({ amount: '', payment_date: todayEc(), method: 'transfer', reference: '', notes: '' });
+  const [voiding, setVoiding] = useState<string | null>(null);
+  const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
+  const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
+  const canPay = canWrite && d && ['open', 'partial'].includes(d.status);
+  const amount = Number(form.amount.replace(',', '.'));
 
-  const [formData, setFormData] = useState({
-    description: '',
-    amount: '',
-    category: 'Operativo',
-    date: new Date().toISOString().split('T')[0],
-  });
-
-  const fetchData = async () => {
-    setLoading(true);
-    try {
-      const token = localStorage.getItem('token');
-      const [summaryRes, expensesRes] = await Promise.all([
-        fetch(`${API}/finance/summary`, { headers: { Authorization: `Bearer ${token}` } }),
-        fetch(`${API}/finance/expenses`, { headers: { Authorization: `Bearer ${token}` } }),
-      ]);
-
-      if (summaryRes.ok) setSummary(await summaryRes.json());
-      if (expensesRes.ok) setExpenses(await expensesRes.json());
-    } catch (err) {
-      console.error('Error fetching finance data:', err);
-    }
-    setLoading(false);
-  };
-
-  useEffect(() => {
-    fetchData();
-  }, []);
-
-  const handleSaveExpense = async (e: React.FormEvent) => {
-    e.preventDefault();
+  async function pay() {
     setSaving(true);
     try {
-      const res = await fetch(`${API}/finance/expenses`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${localStorage.getItem('token')}`,
-        },
-        body: JSON.stringify({
-          ...formData,
-          amount: parseFloat(formData.amount),
-        }),
-      });
-      if (res.ok) {
-        setShowModal(false);
-        setFormData({
-          description: '',
-          amount: '',
-          category: 'Operativo',
-          date: new Date().toISOString().split('T')[0],
-        });
-        fetchData();
-      }
+      await api.post(`/api/finance/payables/${id}/payments`, { ...form, amount: form.amount.replace(',', '.') });
+      toast('Pago registrado.', 'success');
+      setForm((c) => ({ ...c, amount: '', reference: '', notes: '' }));
+      void q.refresh();
+      onChanged();
     } catch (err) {
-      console.error('Error saving expense:', err);
+      toast(message(err, 'No se pudo registrar el pago.'), 'error');
+    } finally {
+      setSaving(false);
     }
-    setSaving(false);
-  };
-
-  if (loading && !summary) {
-    return (
-      <div className="loading-screen">
-        <RefreshCw size={40} className="spin" />
-        <span>Cargando estados financieros...</span>
-      </div>
-    );
   }
 
-  const profitMargin = summary ? (summary.netProfit / summary.revenue) * 100 : 0;
+  async function voidPayment() {
+    if (!voiding) return;
+    setSaving(true);
+    try {
+      await api.post(`/api/finance/payments/${voiding}/void`, { reason: reason.trim() });
+      toast('Pago anulado: el saldo volvió a la deuda.', 'success');
+      setVoiding(null);
+      setReason('');
+      void q.refresh();
+      onChanged();
+    } catch (err) {
+      toast(message(err, 'No se pudo anular el pago.'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
 
   return (
-    <div className="finance-layout">
-
-      <main className="finance-main">
-        <header className="page-header">
-          <div className="header-info">
-            <h1>Gestión Financiera y Utilidades</h1>
-            <p>Control de ingresos, costos operativos y flujo de caja real.</p>
+    <Dialog
+      open
+      size="wide"
+      onClose={onClose}
+      dismissible={!saving}
+      title={d ? `${d.supplier ?? 'Deuda'} · ${d.document_number ?? d.source_label}` : 'Deuda'}
+      description={d ? `${d.source_label}${d.reference ? ` · ${d.reference}` : ''} · emitida ${formatDate(d.document_date)} · vence ${formatDate(d.due_date)}` : undefined}
+      footer={<Button variant="secondary" onClick={onClose}>Cerrar</Button>}
+    >
+      {!d ? <p className={styles.muted}>{q.error ? q.error.message : 'Cargando…'}</p> : (
+        <div className={styles.tab}>
+          <div className={styles.kpis}>
+            <div className={`${styles.kpi} ${styles.kpiStatic}`}><span>Total</span><strong>{formatMoney(d.total)}</strong><small>{d.tax > 0 ? `incluye IVA ${formatMoney(d.tax)}` : 'sin IVA'}</small></div>
+            <div className={`${styles.kpi} ${styles.kpiStatic}`}><span>Pagado</span><strong>{formatMoney(d.paid_amount)}</strong></div>
+            <div className={`${styles.kpi} ${styles.kpiStatic} ${d.balance > 0 ? styles.tone_warning : styles.tone_success}`}><span>Saldo</span><strong>{formatMoney(d.balance)}</strong></div>
           </div>
-          <div className="header-actions">
-            <button className="btn-primary" onClick={() => setShowModal(true)}>
-              <Plus size={18} /> Registrar Gasto
-            </button>
-          </div>
-        </header>
-
-        {/* ─── Top Cards (Summary) ─── */}
-        <div className="summary-grid">
-          <div className="card summary-card income">
-            <div className="card-icon">
-              <TrendingUp size={24} />
-            </div>
-            <div className="card-data">
-              <span className="label">Ingresos Totales (Ventas)</span>
-              <span className="value">${summary?.revenue.toLocaleString()}</span>
-            </div>
-            <div className="card-badge positive">
-              <ArrowUpRight size={14} /> Facturación Bruta
-            </div>
-          </div>
-
-          <div className="card summary-card costs">
-            <div className="card-icon">
-              <TrendingDown size={24} />
-            </div>
-            <div className="card-data">
-              <span className="label">Costo de Ventas (COGS)</span>
-              <span className="value">-${summary?.cogs.toLocaleString()}</span>
-            </div>
-            <div className="card-badge warning">Costo de Mercancía</div>
-          </div>
-
-          <div className="card summary-card expenses">
-            <div className="card-icon">
-              <Wallet size={24} />
-            </div>
-            <div className="card-data">
-              <span className="label">Gastos Operativos</span>
-              <span className="value">-${summary?.expenses.toLocaleString()}</span>
-            </div>
-            <div className="card-badge danger">Egresos Administrativos</div>
-          </div>
-
-          <div className="card summary-card profit highlight">
-            <div className="card-icon">
-              <DollarSign size={24} />
-            </div>
-            <div className="card-data">
-              <span className="label">Utilidad Neta Real</span>
-              <span className="value">${summary?.netProfit.toLocaleString()}</span>
-            </div>
-            <div className={`profit-indicator ${profitMargin > 15 ? 'good' : 'warning'}`}>
-              Margen: {profitMargin.toFixed(1)}%
-            </div>
-          </div>
-        </div>
-
-        <div className="finance-grid">
-          {/* ─── Debt Management ─── */}
-          <div className="left-column">
-            <div className="card table-card-premium">
-              <div className="card-header-premium">
-                <h3>Balance de Cartera y Proveedores</h3>
-                <p className="card-desc">Cuentas por cobrar vs Cuentas por pagar</p>
-              </div>
-              <div className="debt-comparison">
-                <div className="debt-item receivable">
-                  <div className="d-info">
-                    <span className="d-label">Cuentas por Cobrar</span>
-                    <span className="d-value">${summary?.debtors.toLocaleString()}</span>
+          {d.description && <p className={styles.muted}>{d.description}{d.import_id && <> · <Link href={`/imports/${d.import_id}`}>Ver importación</Link></>}</p>}
+          {d.status === 'void' && <p className={styles.warnBox}>Anulada: {d.void_reason}</p>}
+          {canPay && (
+            <section className={styles.card}>
+              <h3>Registrar pago o abono</h3>
+              <div className={styles.grid3}>
+                <Field label="Monto" required hint={`Saldo ${formatMoney(d.balance)}`}>
+                  <div className={styles.rowActions}>
+                    <Input inputMode="decimal" value={form.amount} onChange={(e) => set({ amount: e.target.value })} />
+                    <Button size="sm" variant="ghost" onClick={() => set({ amount: d.balance.toFixed(2) })}>Todo</Button>
                   </div>
-                  <div className="d-bar-bg">
-                    <div className="d-bar-fill" style={{ width: '100%' }}></div>
-                  </div>
-                </div>
-                <div className="debt-item payable">
-                  <div className="d-info">
-                    <span className="d-label">Cuentas por Pagar</span>
-                    <span className="d-value">${summary?.creditors.toLocaleString()}</span>
-                  </div>
-                  <div className="d-bar-bg">
-                    <div
-                      className="d-bar-fill"
-                      style={{ width: `${(summary?.creditors! / summary?.debtors!) * 100}%` }}
-                    ></div>
-                  </div>
-                </div>
+                </Field>
+                <Field label="Fecha"><Input type="date" value={form.payment_date} max={todayEc()} onChange={(e) => set({ payment_date: e.target.value })} /></Field>
+                <Field label="Forma de pago">
+                  <Select value={form.method} onChange={(e) => set({ method: e.target.value })}>
+                    {Object.entries(d.methods).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                  </Select>
+                </Field>
+                <Field label={form.method === 'cheque' ? 'N.º de cheque' : 'Comprobante / referencia'} required={['transfer', 'cheque'].includes(form.method)}>
+                  <Input value={form.reference} onChange={(e) => set({ reference: e.target.value })} />
+                </Field>
+                <Field label="Nota"><Input value={form.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
               </div>
-            </div>
-
-            {/* ─── Expenses List ─── */}
-            <div className="card table-card-premium" style={{ marginTop: '24px' }}>
-              <div className="card-header-premium">
-                <h3>Registro de Gastos Recientes</h3>
-                <button className="btn-simple">Ver Todo</button>
+              <div className={styles.rowActions}>
+                <Button icon={<Banknote size={16} />} loading={saving} disabled={!(amount > 0) || amount > d.balance + 0.005 || (['transfer', 'cheque'].includes(form.method) && !form.reference.trim())} onClick={() => void pay()}>Registrar pago</Button>
               </div>
-              <div className="table-responsive">
-                <table className="premium-table">
-                  <thead>
-                    <tr>
-                      <th>Descripción</th>
-                      <th>Categoría</th>
-                      <th>Fecha</th>
-                      <th>Monto</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {expenses.length === 0 && (
-                      <tr>
-                        <td colSpan={4} className="empty-cell">
-                          No hay gastos registrados.
-                        </td>
-                      </tr>
-                    )}
-                    {expenses.map((e) => (
-                      <tr key={e.id}>
-                        <td className="font-medium">{e.description}</td>
-                        <td>
-                          <span className="category-pill">{e.category}</span>
-                        </td>
-                        <td>{new Date(e.date).toLocaleDateString()}</td>
-                        <td className="text-danger font-bold">
-                          -${parseFloat(e.amount as any).toLocaleString()}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+            </section>
+          )}
+          <h3>Pagos</h3>
+          {!d.payments.length ? <p className={styles.muted}>Todavía no hay pagos.</p> : (
+            <table className={styles.table}>
+              <thead><tr><th>Fecha</th><th>Forma</th><th>Referencia</th><th className={styles.num}>Monto</th><th /></tr></thead>
+              <tbody>
+                {d.payments.map((p) => (
+                  <tr key={p.id} style={p.voided_at ? { opacity: 0.55 } : undefined}>
+                    <td>{formatDate(p.payment_date)}<span className={styles.muted}>{p.created_by ?? ''}</span></td>
+                    <td>{d.methods[p.method] ?? p.method}</td>
+                    <td className={styles.mono}>{p.reference ?? '—'}{p.voided_at && <span className={styles.muted}>Anulado: {p.void_reason}</span>}</td>
+                    <td className={styles.num}>{p.voided_at ? <s>{formatMoney(p.amount)}</s> : formatMoney(p.amount)}</td>
+                    <td className={styles.num}>{canWrite && !p.voided_at && <Button size="sm" variant="ghost" icon={<Ban size={14} />} onClick={() => { setVoiding(p.id); setReason(''); }}>Anular</Button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          {voiding && (
+            <section className={styles.card}>
+              <h3>Anular pago</h3>
+              <Field label="Motivo" required><Input value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Registrado dos veces, monto equivocado…" /></Field>
+              <div className={styles.rowActions}>
+                <Button variant="secondary" onClick={() => setVoiding(null)} disabled={saving}>Volver</Button>
+                <Button variant="danger" loading={saving} disabled={reason.trim().length < 5} onClick={() => void voidPayment()}>Anular pago</Button>
               </div>
-            </div>
-          </div>
-
-          <div className="right-column">
-            {/* Quick Tips / Strategy */}
-            <div className="card strategy-card">
-              <div className="strategy-header">
-                <PieChart size={24} />
-                <h3>Análisis de Salud Financiera</h3>
-              </div>
-              <div className="strategy-body">
-                <p>
-                  Tu margen de utilidad actual es del <strong>{profitMargin.toFixed(1)}%</strong>.
-                </p>
-                <div className="strategy-alert">
-                  <AlertCircle size={18} />
-                  <span>
-                    Recuerda que el COGS es una estimación basada en el costo unitario de los lotes
-                    vendidos.
-                  </span>
-                </div>
-                <div className="kpi-mini">
-                  <div className="k-item">
-                    <span>Ratio Cobro/Pago</span>
-                    <strong>{(summary?.debtors! / summary?.creditors!).toFixed(2)}x</strong>
-                  </div>
-                  <div className="k-item">
-                    <span>Gastos vs Ingresos</span>
-                    <strong>{((summary?.expenses! / summary?.revenue!) * 100).toFixed(1)}%</strong>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Ledger Placeholder / Graphic */}
-            <div className="card ledger-card">
-              <h3>Distribución de Egresos</h3>
-              <div className="chart-placeholder">
-                <div className="donut-sim">
-                  <div className="donut-text">
-                    <span>Egresos</span>
-                    <strong>${(summary?.cogs! + summary?.expenses!).toLocaleString()}</strong>
-                  </div>
-                </div>
-                <ul className="chart-legend">
-                  <li>
-                    <span className="dot cogs"></span> COGS (
-                    {((summary?.cogs! / (summary?.cogs! + summary?.expenses!)) * 100).toFixed(0)}%)
-                  </li>
-                  <li>
-                    <span className="dot exp"></span> Gastos (
-                    {((summary?.expenses! / (summary?.cogs! + summary?.expenses!)) * 100).toFixed(
-                      0,
-                    )}
-                    %)
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-      </main>
-
-      {/* ─── Modal Registrar Gasto ─── */}
-      {showModal && (
-        <div
-          className="modal-overlay"
-          onClick={(e) => e.target === e.currentTarget && setShowModal(false)}
-        >
-          <div className="modal-panel">
-            <div className="modal-header">
-              <h2>
-                <Plus size={20} /> Registrar Gasto Operativo
-              </h2>
-              <button className="close-btn" onClick={() => setShowModal(false)}>
-                &times;
-              </button>
-            </div>
-            <form onSubmit={handleSaveExpense}>
-              <div className="modal-body">
-                <div className="form-group">
-                  <label>Descripción del Gasto</label>
-                  <input
-                    required
-                    placeholder="Ej. Pago de Alquiler Bodega, Publicidad FB, etc."
-                    value={formData.description}
-                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  />
-                </div>
-                <div className="form-row">
-                  <div className="form-group">
-                    <label>Monto ($)</label>
-                    <input
-                      type="number"
-                      required
-                      step="0.01"
-                      placeholder="0.00"
-                      value={formData.amount}
-                      onChange={(e) => setFormData({ ...formData, amount: e.target.value })}
-                    />
-                  </div>
-                  <div className="form-group">
-                    <label>Categoría</label>
-                    <select
-                      value={formData.category}
-                      onChange={(e) => setFormData({ ...formData, category: e.target.value })}
-                    >
-                      <option value="Operativo">Operativo</option>
-                      <option value="Marketing">Marketing / Publicidad</option>
-                      <option value="Logística">Logística / Transporte</option>
-                      <option value="Personal">Personal / Salarios</option>
-                      <option value="Servicios">Servicios Básicos</option>
-                      <option value="Otros">Otros</option>
-                    </select>
-                  </div>
-                </div>
-                <div className="form-group">
-                  <label>Fecha</label>
-                  <input
-                    type="date"
-                    required
-                    value={formData.date}
-                    onChange={(e) => setFormData({ ...formData, date: e.target.value })}
-                  />
-                </div>
-              </div>
-              <div className="modal-footer">
-                <button type="button" className="btn-secondary" onClick={() => setShowModal(false)}>
-                  Cancelar
-                </button>
-                <button type="submit" className="btn-confirm" disabled={saving}>
-                  {saving ? 'Procesando...' : 'Guardar Gasto'}
-                </button>
-              </div>
-            </form>
-          </div>
+            </section>
+          )}
         </div>
       )}
+    </Dialog>
+  );
+}
 
-      <style jsx>{`
-        .finance-layout {
-          min-height: 100vh;
-          background: var(--background);
-          font-family: var(--font-inter), sans-serif;
-        }
-        .finance-main {
-          max-width: 1400px;
-          margin: 0 auto;
-          padding: 32px 40px;
-        }
+// ─── Gastos ─────────────────────────────────────────────────────────────────
 
-        .page-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-end;
-          margin-bottom: 32px;
-        }
-        .header-info h1 {
-          font-size: 1.875rem;
-          font-weight: 800;
-          color: var(--foreground);
-          margin: 0;
-        }
-        .header-info p {
-          color: var(--muted-foreground);
-          font-size: 1rem;
-          margin-top: 4px;
-        }
+function ExpensesTab({ from, to, canWrite }: { from: string; to: string; canWrite: boolean }) {
+  const { toast } = useFeedback();
+  const [category, setCategory] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [voiding, setVoiding] = useState<ExpenseRow | null>(null);
+  const [reason, setReason] = useState('');
+  const [costCenters, setCostCenters] = useState(false);
+  const data = useApiQuery<ExpensesList>(`/api/finance/expenses${toQuery({ from, to, category })}`, { staleTime: 0 });
+  const rows = data.data?.items ?? [];
 
-        .btn-primary {
-          background: #064035;
-          color: white;
-          border: none;
-          padding: 12px 24px;
-          border-radius: 12px;
-          font-weight: 700;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          cursor: pointer;
-          transition: 0.2s;
-        }
-        .btn-primary:hover {
-          opacity: 0.9;
-          transform: translateY(-1px);
-        }
+  async function voidExpense() {
+    if (!voiding) return;
+    try {
+      await api.post(`/api/finance/expenses/${voiding.id}/void`, { reason: reason.trim() });
+      toast('Gasto anulado.', 'success');
+      setVoiding(null);
+      void data.refresh();
+    } catch (err) {
+      toast(message(err, 'No se pudo anular el gasto.'), 'error');
+    }
+  }
 
-        .summary-grid {
-          display: grid;
-          grid-template-columns: repeat(4, 1fr);
-          gap: 24px;
-          margin-bottom: 32px;
-        }
-        .summary-card {
-          background: var(--card);
-          padding: 24px;
-          border-radius: 20px;
-          border: 1px solid var(--border);
-          position: relative;
-          overflow: hidden;
-          display: flex;
-          flex-direction: column;
-          gap: 12px;
-        }
-        .summary-card.highlight {
-          background: var(--action-color, var(--primary));
-          color: var(--primary-foreground);
-          border: none;
-        }
-        .summary-card.highlight .label {
-          color: rgba(255, 255, 255, 0.7);
-        }
-        .summary-card.highlight .value {
-          color: var(--primary-foreground);
-        }
-
-        .card-icon {
-          width: 48px;
-          height: 48px;
-          border-radius: 14px;
-          background: var(--secondary);
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          color: var(--muted-foreground);
-        }
-        .summary-card.highlight .card-icon {
-          background: color-mix(in srgb, var(--primary-foreground) 14%, transparent);
-          color: var(--primary-foreground);
-        }
-
-        .card-data .label {
-          font-size: 0.8rem;
-          font-weight: 600;
-          color: var(--muted-foreground);
-        }
-        .card-data .value {
-          font-size: 1.5rem;
-          font-weight: 800;
-          color: var(--foreground);
-          display: block;
-          margin-top: 4px;
-        }
-
-        .card-badge {
-          font-size: 0.7rem;
-          font-weight: 700;
-          padding: 4px 10px;
-          border-radius: 20px;
-          width: fit-content;
-          display: flex;
-          align-items: center;
-          gap: 4px;
-        }
-        .card-badge.positive {
-          background: color-mix(in srgb, var(--action-color, var(--primary)) 12%, var(--card));
-          color: var(--action-color, var(--primary));
-        }
-        .card-badge.warning {
-          background: #fffbeb;
-          color: #b45309;
-        }
-        .card-badge.danger {
-          background: #fef2f2;
-          color: #991b1b;
-        }
-
-        .profit-indicator {
-          font-size: 0.8rem;
-          font-weight: 700;
-          padding: 4px 12px;
-          border-radius: 20px;
-          width: fit-content;
-        }
-        .profit-indicator.good {
-          background: var(--action-color, var(--primary));
-          color: var(--primary-foreground);
-        }
-
-        .finance-grid {
-          display: grid;
-          grid-template-columns: 1fr 400px;
-          gap: 32px;
-        }
-
-        .card {
-          background: var(--card);
-          border-radius: 20px;
-          border: 1px solid var(--border);
-        }
-        .table-card-premium {
-          overflow: hidden;
-        }
-        .card-header-premium {
-          padding: 24px;
-          border-bottom: 1px solid var(--border);
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-        }
-        .card-header-premium h3 {
-          font-size: 1.1rem;
-          font-weight: 800;
-          color: var(--foreground);
-          margin: 0;
-        }
-        .card-desc {
-          font-size: 0.85rem;
-          color: var(--muted-foreground);
-          margin-top: 2px;
-        }
-
-        .debt-comparison {
-          padding: 32px;
-          display: flex;
-          flex-direction: column;
-          gap: 24px;
-        }
-        .debt-item {
-          display: flex;
-          flex-direction: column;
-          gap: 10px;
-        }
-        .d-info {
-          display: flex;
-          justify-content: space-between;
-          align-items: flex-end;
-        }
-        .d-label {
-          font-size: 0.9rem;
-          font-weight: 600;
-          color: var(--muted-foreground);
-        }
-        .d-value {
-          font-size: 1.25rem;
-          font-weight: 800;
-          color: var(--foreground);
-        }
-        .d-bar-bg {
-          height: 8px;
-          background: var(--secondary);
-          border-radius: 4px;
-          overflow: hidden;
-        }
-        .d-bar-fill {
-          height: 100%;
-          border-radius: 4px;
-        }
-        .receivable .d-bar-fill {
-          background: #3b82f6;
-        }
-        .payable .d-bar-fill {
-          background: #ef4444;
-        }
-
-        .premium-table {
-          width: 100%;
-          border-collapse: collapse;
-        }
-        .premium-table th {
-          background: var(--background);
-          padding: 14px 24px;
-          text-align: left;
-          font-size: 0.75rem;
-          text-transform: uppercase;
-          color: var(--muted-foreground);
-          letter-spacing: 0.05em;
-        }
-        .premium-table td {
-          padding: 16px 24px;
-          border-bottom: 1px solid var(--border);
-          font-size: 0.9rem;
-        }
-        .category-pill {
-          background: var(--secondary);
-          color: var(--muted-foreground);
-          padding: 3px 8px;
-          border-radius: 6px;
-          font-size: 0.7rem;
-          font-weight: 700;
-        }
-        .text-danger {
-          color: #ef4444;
-        }
-        .font-bold {
-          font-weight: 800;
-        }
-
-        .strategy-card {
-          padding: 24px;
-          background: var(--secondary);
-          color: var(--foreground);
-          border: 1px solid var(--border);
-        }
-        .strategy-header {
-          display: flex;
-          align-items: center;
-          gap: 12px;
-          margin-bottom: 20px;
-        }
-        .strategy-header h3 {
-          font-size: 1.1rem;
-          font-weight: 800;
-          margin: 0;
-        }
-        .strategy-body p {
-          font-size: 0.95rem;
-          line-height: 1.6;
-          opacity: 0.9;
-        }
-        .strategy-alert {
-          background: var(--card);
-          padding: 16px;
-          border-radius: 12px;
-          display: flex;
-          gap: 12px;
-          font-size: 0.85rem;
-          margin-top: 20px;
-        }
-        .kpi-mini {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 16px;
-          margin-top: 24px;
-        }
-        .k-item {
-          background: var(--card);
-          padding: 12px;
-          border-radius: 10px;
-          display: flex;
-          flex-direction: column;
-        }
-        .k-item span {
-          font-size: 0.7rem;
-          color: var(--muted-foreground);
-        }
-        .k-item strong {
-          font-size: 1.1rem;
-        }
-
-        .ledger-card {
-          padding: 24px;
-          margin-top: 24px;
-        }
-        .ledger-card h3 {
-          font-size: 1rem;
-          font-weight: 800;
-          margin-bottom: 24px;
-        }
-        .chart-placeholder {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          gap: 24px;
-        }
-        .donut-sim {
-          width: 160px;
-          height: 160px;
-          border-radius: 50%;
-          border: 20px solid var(--secondary);
-          position: relative;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          border-left-color: var(--action-color, var(--primary));
-          border-top-color: var(--action-color, var(--primary));
-        }
-        .donut-text {
-          text-align: center;
-        }
-        .donut-text span {
-          font-size: 0.7rem;
-          color: var(--muted-foreground);
-          display: block;
-        }
-        .donut-text strong {
-          font-size: 1rem;
-          color: var(--foreground);
-        }
-        .chart-legend {
-          list-style: none;
-          padding: 0;
-          display: flex;
-          gap: 20px;
-        }
-        .chart-legend li {
-          font-size: 0.8rem;
-          font-weight: 600;
-          display: flex;
-          align-items: center;
-          gap: 6px;
-        }
-        .dot {
-          width: 10px;
-          height: 10px;
-          border-radius: 50%;
-        }
-        .dot.cogs {
-          background: var(--action-color, var(--primary));
-        }
-        .dot.exp {
-          background: var(--border);
-        }
-
-        .loading-screen {
-          display: flex;
-          flex-direction: column;
-          align-items: center;
-          justify-content: center;
-          height: 100vh;
-          gap: 16px;
-          color: var(--action-color, var(--primary));
-          font-weight: 700;
-        }
-        .spin {
-          animation: spin 1s linear infinite;
-        }
-        @keyframes spin {
-          from {
-            transform: rotate(0deg);
-          }
-          to {
-            transform: rotate(360deg);
-          }
-        }
-
-        .modal-overlay {
-          position: fixed;
-          inset: 0;
-          background: rgba(15, 23, 42, 0.6);
-          z-index: 2000;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-          backdrop-filter: blur(4px);
-        }
-        .modal-panel {
-          background: var(--card);
-          border-radius: 20px;
-          width: 100%;
-          max-width: 500px;
-          overflow: hidden;
-          box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1);
-        }
-        .modal-header {
-          padding: 20px 24px;
-          border-bottom: 1px solid var(--border);
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-        }
-        .modal-header h2 {
-          font-size: 1.1rem;
-          font-weight: 800;
-          margin: 0;
-        }
-        .close-btn {
-          background: none;
-          border: none;
-          font-size: 1.5rem;
-          color: #94a3b8;
-          cursor: pointer;
-        }
-        .modal-body {
-          padding: 24px;
-          display: flex;
-          flex-direction: column;
-          gap: 20px;
-        }
-        .form-row {
-          display: grid;
-          grid-template-columns: 1fr 1fr;
-          gap: 16px;
-        }
-        .form-group {
-          display: flex;
-          flex-direction: column;
-          gap: 8px;
-        }
-        .form-group label {
-          font-size: 0.8rem;
-          font-weight: 700;
-          color: var(--muted-foreground);
-        }
-        .form-group input,
-        .form-group select {
-          padding: 12px;
-          border: 1px solid var(--border);
-          border-radius: 10px;
-          font-size: 0.95rem;
-          outline: none;
-        }
-        .modal-footer {
-          padding: 20px 24px;
-          background: var(--background);
-          border-top: 1px solid var(--secondary);
-          display: flex;
-          justify-content: flex-end;
-          gap: 12px;
-        }
-        .btn-secondary {
-          background: var(--card);
-          border: 1px solid var(--border);
-          padding: 10px 20px;
-          border-radius: 10px;
-          font-weight: 600;
-          cursor: pointer;
-        }
-        .btn-confirm {
-          background: #064035;
-          color: white;
-          border: none;
-          padding: 10px 24px;
-          border-radius: 10px;
-          font-weight: 700;
-          cursor: pointer;
-        }
-
-        @media (max-width: 1200px) {
-          .summary-grid {
-            grid-template-columns: repeat(2, 1fr);
-          }
-          .finance-grid {
-            grid-template-columns: 1fr;
-          }
-        }
-      `}</style>
+  return (
+    <div className={styles.tab}>
+      <div className={styles.filters}>
+        <Field label="Categoría">
+          <Select value={category} onChange={(e) => setCategory(e.target.value)}>
+            <option value="">Todas</option>
+            {Object.entries(data.data?.categories ?? {}).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </Select>
+        </Field>
+        <span className={styles.muted}>Total {formatMoney(data.data?.totals.amount ?? 0)} + IVA {formatMoney(data.data?.totals.iva ?? 0)}</span>
+        <Button variant="ghost" onClick={() => setCostCenters(true)}>Centros de costo</Button>
+        {canWrite && <Button icon={<Plus size={16} />} onClick={() => setCreating(true)}>Registrar gasto</Button>}
+      </div>
+      <div className={styles.tableWrap}>
+        <table className={styles.table}>
+          <thead><tr><th>Fecha</th><th>Gasto</th><th>Proveedor / factura</th><th>Pago</th><th className={styles.num}>Sin IVA</th><th className={styles.num}>IVA</th><th /></tr></thead>
+          <tbody>
+            {rows.map((e) => (
+              <tr key={e.id} style={e.voided_at ? { opacity: 0.55 } : undefined}>
+                <td>{formatDate(e.date)}</td>
+                <td><strong>{e.description}</strong><span className={styles.muted}>{e.category_label}{e.cost_center ? ` · ${e.cost_center}` : ''}</span></td>
+                <td>{e.supplier ?? '—'}<span className={styles.muted}>{e.invoice_number ?? ''}</span></td>
+                <td>
+                  {e.voided_at ? <Badge tone="neutral">Anulado</Badge> : e.payable_status === 'paid' ? <Badge tone="success">Pagado</Badge> : <Badge tone="warning">Debe {formatMoney(e.balance ?? 0)}</Badge>}
+                </td>
+                <td className={styles.num}>{formatMoney(e.amount)}</td>
+                <td className={styles.num}>{formatMoney(e.iva_amount)}</td>
+                <td className={styles.num}>{canWrite && !e.voided_at && <Button size="sm" variant="ghost" icon={<Ban size={14} />} onClick={() => { setVoiding(e); setReason(''); }}>Anular</Button>}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {!data.loading && !rows.length && <p className={styles.emptyRow}>{data.error ? data.error.message : 'No hay gastos en este período.'}</p>}
+      </div>
+      {creating && <ExpenseDialog categories={data.data?.categories ?? {}} methods={data.data?.methods ?? {}} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); void data.refresh(); }} />}
+      {costCenters && <CostCentersDialog canWrite={canWrite} onClose={() => setCostCenters(false)} />}
+      {voiding && (
+        <Dialog
+          open
+          onClose={() => setVoiding(null)}
+          title={`Anular gasto: ${voiding.description}`}
+          description="Si ya tiene pagos, primero anula los pagos en Por pagar."
+          footer={<><Button variant="secondary" onClick={() => setVoiding(null)}>Volver</Button><Button variant="danger" disabled={reason.trim().length < 5} onClick={() => void voidExpense()}>Anular</Button></>}
+        >
+          <Field label="Motivo" required><Input value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        </Dialog>
+      )}
     </div>
+  );
+}
+
+function ExpenseDialog({ categories, methods, onClose, onSaved }: { categories: Record<string, string>; methods: Record<string, string>; onClose: () => void; onSaved: () => void }) {
+  const { toast } = useFeedback();
+  const suppliers = useApiQuery<SupplierList>('/api/supplier-admin/suppliers?type=national&status=current&pageSize=100');
+  const centers = useApiQuery<CostCenter[]>('/api/finance/cost-centers');
+  const [form, setForm] = useState({
+    date: todayEc(), category: 'rent', description: '', supplier_id: '', supplier_name: '', invoice_number: '', amount: '', iva_rate: '15',
+    cost_center_id: '', paid_now: true, payment_method: 'transfer', payment_reference: '', due_date: '',
+  });
+  const [saving, setSaving] = useState(false);
+  const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
+  const base = Number(form.amount.replace(',', '.')) || 0;
+  const iva = Math.round(base * Number(form.iva_rate)) / 100;
+  const formatInvoice = (v: string) => {
+    const digits = v.replace(/\D/g, '').slice(0, 15);
+    return [digits.slice(0, 3), digits.slice(3, 6), digits.slice(6)].filter(Boolean).join('-');
+  };
+  const valid = form.description.trim().length >= 3 && base > 0 && (!form.paid_now || !['transfer', 'cheque'].includes(form.payment_method) || form.payment_reference.trim());
+
+  async function save() {
+    setSaving(true);
+    try {
+      await api.post('/api/finance/expenses', {
+        ...form,
+        amount: form.amount.replace(',', '.'),
+        iva_rate: Number(form.iva_rate),
+        supplier_id: form.supplier_id || null,
+        supplier_name: form.supplier_id ? null : form.supplier_name,
+        cost_center_id: form.cost_center_id || null,
+        due_date: form.paid_now ? null : form.due_date || null,
+      });
+      toast(form.paid_now ? 'Gasto registrado y pagado.' : 'Gasto registrado: queda en Por pagar.', 'success');
+      onSaved();
+    } catch (err) {
+      toast(message(err, 'No se pudo registrar el gasto.'), 'error');
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      size="wide"
+      onClose={onClose}
+      dismissible={!saving}
+      title="Registrar gasto"
+      description="Gastos del negocio (no mercadería): arriendo, servicios, sueldos, honorarios… El IVA de la factura es crédito tributario."
+      footer={<><Button variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button><Button icon={<Save size={16} />} loading={saving} disabled={!valid} onClick={() => void save()}>Registrar ({formatMoney(base + iva)})</Button></>}
+    >
+      <div className={styles.grid3}>
+        <Field label="Fecha"><Input type="date" value={form.date} max={todayEc()} onChange={(e) => set({ date: e.target.value })} /></Field>
+        <Field label="Categoría">
+          <Select value={form.category} onChange={(e) => set({ category: e.target.value })}>
+            {Object.entries(categories).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+          </Select>
+        </Field>
+        <Field label="Detalle" required><Input value={form.description} onChange={(e) => set({ description: e.target.value })} placeholder="Arriendo de diciembre" /></Field>
+        <Field label="Proveedor" hint="Si no está registrado, escribe el nombre.">
+          <Select value={form.supplier_id} onChange={(e) => set({ supplier_id: e.target.value })}>
+            <option value="">— Otro —</option>
+            {(suppliers.data?.items ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select>
+        </Field>
+        {!form.supplier_id && <Field label="Nombre del proveedor"><Input value={form.supplier_name} onChange={(e) => set({ supplier_name: e.target.value })} /></Field>}
+        <Field label="N.º de factura"><Input value={form.invoice_number} placeholder="001-001-000000123" onChange={(e) => set({ invoice_number: formatInvoice(e.target.value) })} /></Field>
+        <Field label="Monto sin IVA" required><Input inputMode="decimal" value={form.amount} onChange={(e) => set({ amount: e.target.value })} /></Field>
+        <Field label="IVA">
+          <Select value={form.iva_rate} onChange={(e) => set({ iva_rate: e.target.value })}>
+            <option value="15">15 %</option><option value="5">5 %</option><option value="0">0 % / no objeto</option>
+          </Select>
+        </Field>
+        <Field label="Centro de costo">
+          <Select value={form.cost_center_id} onChange={(e) => set({ cost_center_id: e.target.value })}>
+            <option value="">—</option>
+            {(centers.data ?? []).filter((c) => c.is_active).map((c) => <option key={c.id} value={c.id}>{c.code} · {c.name}</option>)}
+          </Select>
+        </Field>
+      </div>
+      <label className={styles.checkItem}>
+        <input type="checkbox" checked={form.paid_now} onChange={(e) => set({ paid_now: e.target.checked })} />
+        <span><strong>Se pagó en el momento</strong><small>Si no, queda en Por pagar hasta su vencimiento.</small></span>
+      </label>
+      <div className={styles.grid3}>
+        {form.paid_now ? (
+          <>
+            <Field label="Forma de pago">
+              <Select value={form.payment_method} onChange={(e) => set({ payment_method: e.target.value })}>
+                {Object.entries(methods).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </Select>
+            </Field>
+            <Field label={form.payment_method === 'cheque' ? 'N.º de cheque' : 'Comprobante / referencia'} required={['transfer', 'cheque'].includes(form.payment_method)}>
+              <Input value={form.payment_reference} onChange={(e) => set({ payment_reference: e.target.value })} />
+            </Field>
+          </>
+        ) : (
+          <Field label="Vence el" hint="Vacío: según los días de crédito del proveedor."><Input type="date" value={form.due_date} min={form.date} onChange={(e) => set({ due_date: e.target.value })} /></Field>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+function CostCentersDialog({ canWrite, onClose }: { canWrite: boolean; onClose: () => void }) {
+  const { toast } = useFeedback();
+  const q = useApiQuery<CostCenter[]>('/api/finance/cost-centers', { staleTime: 0 });
+  const [form, setForm] = useState({ code: '', name: '', budget_amount: '' });
+  async function add() {
+    try {
+      await api.post('/api/finance/cost-centers', { ...form, budget_amount: Number(form.budget_amount.replace(',', '.')) || 0 });
+      toast('Centro de costo creado.', 'success');
+      setForm({ code: '', name: '', budget_amount: '' });
+      void q.refresh();
+    } catch (err) {
+      toast(message(err, 'No se pudo crear.'), 'error');
+    }
+  }
+  async function toggle(c: CostCenter) {
+    try {
+      await api.patch(`/api/finance/cost-centers/${c.id}`, { name: c.name, description: c.description, budget_amount: c.budget_amount, is_active: !c.is_active });
+      void q.refresh();
+    } catch (err) {
+      toast(message(err, 'No se pudo cambiar.'), 'error');
+    }
+  }
+  return (
+    <Dialog open size="wide" onClose={onClose} title="Centros de costo" description="Para saber en qué área se gasta. El presupuesto es mensual." footer={<Button variant="secondary" onClick={onClose}>Cerrar</Button>}>
+      <table className={styles.table}>
+        <thead><tr><th>Código</th><th>Nombre</th><th className={styles.num}>Gastado este mes</th><th className={styles.num}>Presupuesto</th><th /></tr></thead>
+        <tbody>
+          {(q.data ?? []).map((c) => (
+            <tr key={c.id} style={c.is_active ? undefined : { opacity: 0.55 }}>
+              <td className={styles.mono}>{c.code}</td>
+              <td>{c.name}</td>
+              <td className={styles.num}>{formatMoney(c.month_spent)}{c.budget_amount > 0 && c.month_spent > c.budget_amount && <span className={`${styles.muted} ${styles.bad}`}>sobre el presupuesto</span>}</td>
+              <td className={styles.num}>{c.budget_amount ? formatMoney(c.budget_amount) : '—'}</td>
+              <td className={styles.num}>{canWrite && <Button size="sm" variant="ghost" onClick={() => void toggle(c)}>{c.is_active ? 'Desactivar' : 'Activar'}</Button>}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {canWrite && (
+        <div className={styles.filters}>
+          <Field label="Código"><Input value={form.code} placeholder="CC-VEN" onChange={(e) => setForm({ ...form, code: e.target.value.toUpperCase() })} /></Field>
+          <Field label="Nombre"><Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
+          <Field label="Presupuesto mensual"><Input inputMode="decimal" value={form.budget_amount} onChange={(e) => setForm({ ...form, budget_amount: e.target.value })} /></Field>
+          <Button icon={<Plus size={16} />} disabled={form.code.trim().length < 2 || form.name.trim().length < 3} onClick={() => void add()}>Agregar</Button>
+        </div>
+      )}
+    </Dialog>
   );
 }

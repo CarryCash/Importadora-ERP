@@ -5,6 +5,7 @@ import { DispatchRepository } from '../dispatch/dispatch.repository';
 import { TransfersRepository } from '../transfers/transfers.repository';
 import { StorageRepository } from '../storage/storage.repository';
 import { validEcuadorIdentification } from '../customers/customers.service';
+import { addDays, supplierCreditDays, upsertPayable } from '../finance/payables';
 
 /*
  * Bodega reducida y enfocada en Ecuador (2026-12-01, aprobado por el propietario).
@@ -392,6 +393,21 @@ export class BodegaService {
       [invoice, date, auth || null, full.id, companyId, subtotalTaxed, subtotalZero, tax, total, declared],
     );
     await this.fillAndClose(companyId, userId, full, merged, false);
+    // Cuenta por pagar de la factura (D44): vence según los días de crédito del proveedor.
+    await upsertPayable(this.db, {
+      companyId,
+      supplierId: supplier.id,
+      sourceType: 'purchase',
+      sourceId: full.id,
+      documentNumber: invoice,
+      documentDate: date,
+      dueDate: addDays(date, await supplierCreditDays(this.db, supplier.id)),
+      description: `Compra nacional ${full.receipt_number}`,
+      subtotal: subtotalTaxed + subtotalZero,
+      tax,
+      total,
+      userId,
+    });
     return { id: full.id, receipt_number: full.receipt_number, purchase_order: po.order_number, totals: { subtotal_taxed: subtotalTaxed, subtotal_zero: subtotalZero, tax, total, declared } };
   }
 

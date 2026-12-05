@@ -63,6 +63,16 @@ describe('Usuarios y permisos', () => {
     expect((await api(app, a.token).get('/api/security/approval-workflows')).status).toBe(404);
   });
 
+  it('guardar la configuración no cambia el nombre comercial de la empresa (D43)', async () => {
+    const before = (await pool.query('SELECT trade_name FROM companies WHERE id = $1', [a.companyId])).rows[0].trade_name;
+    const saved = await api(app, a.token).patch('/api/company/settings', { companyName: 'Importadora ERP', logoDataUrl: '', brandColor: '#064035', actionColor: '#17365D', enabledModules: ['dashboard', 'logistics', 'imports'] });
+    expect(saved.status).toBe(200);
+    expect(saved.body.companyName).toBe(before);
+    expect(saved.body.enabledModules).toEqual(['dashboard', 'logistics', 'imports']);
+    expect((await pool.query('SELECT trade_name FROM companies WHERE id = $1', [a.companyId])).rows[0].trade_name).toBe(before);
+    expect((await api(app, a.token).patch('/api/company/settings', { enabledModules: ['tms'] })).status).toBe(400);
+  });
+
   it('otra empresa no ve ni edita usuarios de A', async () => {
     const u = await createUserWithRole(app, pool, a, 'cajero');
     expect((await api(app, b.token).put(`/api/users/${u.userId}`, { full_name: `Intruso ${randomUUID().slice(0, 4)}` })).status).toBe(400);

@@ -3,6 +3,7 @@ import { Permissions } from '../auth/permissions.decorator';
 import { DatabaseService } from '../database/database.service';
 import { ALLOCATION_BASES, allocate, basisWeights, type AllocationBasis } from './import-liquidation';
 import { ImportsRepository } from './imports.repository';
+import { upsertPayable, voidPayable } from '../finance/payables';
 
 /*
  * Importaciones rehechas (D40, 2026-12-05, aprobado por el propietario).
@@ -339,6 +340,11 @@ export class ImportAdminService {
         `UPDATE imports SET status = 'CANCELED', cancelled_at = now(), cancelled_by = $3, cancel_reason = $4, status_changed_at = now(), updated_at = now() WHERE id = $1 AND company_id = $2`,
         [id, companyId, userId, reason],
       );
+      // La deuda con el proveedor se anula; si ya hay pagos (anticipo), no se anula la importación.
+      await voidPayable(client, 'import', id, `Importación anulada: ${reason}`);
+      for (const c of (await client.query('SELECT id FROM import_costs WHERE import_id = $1', [id])).rows) {
+        await voidPayable(client, 'import_cost', c.id, `Importación anulada: ${reason}`);
+      }
       await this.event(client, companyId, userId, id, { type: 'cancelled', title: 'Importación anulada', description: reason, incident: true });
       await client.query(
         `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'import.cancel', 'imports', $3, 200, $4::jsonb)`,
@@ -446,6 +452,21 @@ export class ImportAdminService {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
         [companyId, id, concept, description, supplierId, supplierName, invoice, invoiceDate, amount2, ivaRate, iva, basis, afterReceipt, userId],
       )).rows[0].id;
+      // Cuenta por pagar de la factura del gasto (D44).
+      await upsertPayable(client, {
+        companyId,
+        supplierId,
+        supplierName,
+        sourceType: 'import_cost',
+        sourceId: costId,
+        documentNumber: invoice,
+        documentDate: invoiceDate || new Date().toISOString().slice(0, 10),
+        description: `${COST_CONCEPTS[concept]}${head.bl_number ? ` · BL ${head.bl_number}` : ''}`,
+        subtotal: amount2,
+        tax: iva,
+        total: r2(amount2 + iva),
+        userId,
+      });
       if (afterReceipt) {
         const shares = allocate(amount2, weights);
         let soldShare = 0;
@@ -490,6 +511,7 @@ export class ImportAdminService {
       try {
         await this.imports.updateLiquidation(companyId, id, {});
       } catch (error) {
+        await this.db.query(`DELETE FROM payables WHERE source_type = 'import_cost' AND source_id = $1 AND paid_amount = 0`, [costId]);
         await this.db.query('DELETE FROM import_costs WHERE id = $1', [costId]);
         throw error;
       }
@@ -504,7 +526,20 @@ export class ImportAdminService {
     if (cost.after_receipt) throw new ConflictException('Ese gasto ya ajustó el costo de mercadería recibida: no se quita. Registra uno por la diferencia.');
     const received = (await this.db.query('SELECT COALESCE(SUM(received_quantity), 0)::int n FROM import_items WHERE import_id = $1', [id])).rows[0].n;
     if (received > 0) throw new ConflictException('Ya se recibió mercadería: la liquidación quedó fija y ese gasto no se puede quitar.');
-    await this.db.query('DELETE FROM import_costs WHERE id = $1', [costId]);
+    {
+      const c = await this.db.getPool().connect();
+      try {
+        await c.query('BEGIN');
+        await voidPayable(c, 'import_cost', costId, 'Gasto quitado de la importación');
+        await c.query('DELETE FROM import_costs WHERE id = $1', [costId]);
+        await c.query('COMMIT');
+      } catch (error) {
+        await c.query('ROLLBACK');
+        throw error;
+      } finally {
+        c.release();
+      }
+    }
     await this.imports.updateLiquidation(companyId, id, {});
     const client = await this.db.getPool().connect();
     try {

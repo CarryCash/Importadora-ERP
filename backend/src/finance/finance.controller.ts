@@ -1,62 +1,42 @@
-import { Controller, Get, Post, Body, UseGuards, Req } from '@nestjs/common';
-import { FinanceService } from './finance.service';
-import { AuthGuard } from '../auth/auth.guard';
-import { RolesGuard } from '../auth/roles.guard';
-import { Roles } from '../auth/roles.decorator';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Permissions } from '../auth/permissions.decorator';
+import { FinanceService } from './finance.service';
 
+/** Finanzas (D44): acceso por los permisos del rol (finance.read / finance.write), no por roles fijos. */
 @Controller('api/finance')
-@UseGuards(AuthGuard, RolesGuard)
-@Roles('admin','erp_admin','gerente_financiero','contador')
 export class FinanceController {
-  constructor(private readonly financeService: FinanceService) {}
+  constructor(private readonly service: FinanceService) {}
 
-  private branchScope(user:any){return user.roles?.some((role:string)=>['admin','erp_admin','gerente_financiero','contador'].includes(role))?null:user.branch_id||null;}
+  @Get('summary') @Permissions('finance.read')
+  summary(@Req() req: any, @Query() q: unknown) { return this.service.summary(req.user.company_id, q); }
 
-  @Get('summary')
-  @Permissions('finance.read')
-  async getSummary(@Req() req: any) {
-    return this.financeService.getFinancialSummary(req.user.company_id,this.branchScope(req.user));
-  }
+  @Get('payables') @Permissions('finance.read')
+  payables(@Req() req: any, @Query() q: unknown) { return this.service.payables(req.user.company_id, q); }
 
-  @Get('expenses')
-  @Permissions('finance.read')
-  async getExpenses(@Req() req: any) {
-    return this.financeService.getExpenses(req.user.company_id,this.branchScope(req.user));
-  }
+  @Get('payables/:id') @Permissions('finance.read')
+  payable(@Req() req: any, @Param('id', ParseUUIDPipe) id: string) { return this.service.payable(req.user.company_id, id); }
 
-  @Post('expenses')
-  @Permissions('finance.write')
-  async createExpense(@Body() data: any, @Req() req: any) {
-    return this.financeService.createExpense({
-      ...data,
-      user_id: req.user.sub,
-      company_id: req.user.company_id,
-      branch_id: req.user.branch_id
-    });
-  }
+  @Post('payables/:id/payments') @Permissions('finance.write')
+  pay(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.pay(req.user.company_id, req.user.sub, id, body); }
 
-  @Get('cost-centers')
-  @Permissions('finance.read')
-  async getCostCenters(@Req() req: any) {
-    return this.financeService.listCostCenters(req.user.company_id);
-  }
+  @Post('payments/:id/void') @Permissions('finance.write')
+  voidPayment(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.voidPayment(req.user.company_id, req.user.sub, id, body); }
 
-  @Post('cost-centers')
-  @Permissions('finance.write')
-  async createCostCenter(@Body() data: any, @Req() req: any) {
-    return this.financeService.createCostCenter(req.user.company_id, data);
-  }
+  @Get('expenses') @Permissions('finance.read')
+  expenses(@Req() req: any, @Query() q: unknown) { return this.service.expenses(req.user.company_id, q); }
 
-  @Get('supplier-payments')
-  @Permissions('finance.read')
-  async getSupplierPayments(@Req() req: any) {
-    return this.financeService.listSupplierPayments(req.user.company_id);
-  }
+  @Post('expenses') @Permissions('finance.write')
+  createExpense(@Req() req: any, @Body() body: unknown) { return this.service.createExpense(req.user.company_id, req.user.sub, body); }
 
-  @Post('supplier-payments')
-  @Permissions('finance.write')
-  async createSupplierPayment(@Body() data: any, @Req() req: any) {
-    return this.financeService.recordSupplierPayment(req.user.company_id, req.user.sub, data);
-  }
+  @Post('expenses/:id/void') @Permissions('finance.write')
+  voidExpense(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.voidExpense(req.user.company_id, req.user.sub, id, body); }
+
+  @Get('cost-centers') @Permissions('finance.read')
+  costCenters(@Req() req: any) { return this.service.costCenters(req.user.company_id); }
+
+  @Post('cost-centers') @Permissions('finance.write')
+  createCostCenter(@Req() req: any, @Body() body: unknown) { return this.service.saveCostCenter(req.user.company_id, null, body); }
+
+  @Patch('cost-centers/:id') @Permissions('finance.write')
+  updateCostCenter(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.saveCostCenter(req.user.company_id, id, body); }
 }

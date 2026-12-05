@@ -22,21 +22,19 @@ export class CompanyRepository {
     return result.rows[0] || null;
   }
 
-  async updateSettings(companyId: string, actorId: string, companyName: string, settings: Record<string, unknown>) {
+  async updateSettings(companyId: string, actorId: string, settings: Record<string, unknown>) {
     const result = await this.db.query(
       `WITH updated_company AS (
-         UPDATE companies SET trade_name = $2, updated_at = CURRENT_TIMESTAMP
-         WHERE id = $1 AND is_active = true
-         RETURNING id
+         SELECT id FROM companies WHERE id = $1 AND is_active = true
        )
        INSERT INTO company_settings (company_id, settings, updated_by, updated_at)
-       SELECT id, $3::jsonb, $4, CURRENT_TIMESTAMP FROM updated_company
+       SELECT id, $2::jsonb, $3, CURRENT_TIMESTAMP FROM updated_company
        ON CONFLICT (company_id) DO UPDATE SET
          settings = company_settings.settings || EXCLUDED.settings,
          updated_by = EXCLUDED.updated_by,
          updated_at = CURRENT_TIMESTAMP
        RETURNING company_id`,
-      [companyId, companyName, JSON.stringify(settings), actorId],
+      [companyId, JSON.stringify(settings), actorId],
     );
     if (!result.rowCount) return null;
     return this.getSettings(companyId);

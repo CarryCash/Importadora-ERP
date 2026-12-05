@@ -40,7 +40,7 @@ const READ_ENDPOINTS = [
   '/api/finance/cost-centers',
   '/api/finance/expenses',
   '/api/finance/summary',
-  '/api/finance/supplier-payments',
+  '/api/finance/payables',
   '/api/imports',
   '/api/import-admin/imports',
   '/api/import-admin/imports?view=all',
@@ -116,7 +116,8 @@ describe('Aislamiento multiempresa', () => {
         {
           description: `${MARK} Gasto`,
           amount: 5,
-          category: 'otros',
+          category: 'other',
+          paid_now: false,
           date: '2026-11-20',
         },
       ],

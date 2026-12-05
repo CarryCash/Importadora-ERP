@@ -850,6 +850,35 @@ a.kpi {
   cursor: pointer;
 }
 
+/* Configuración: logo y colores (D43). */
+.logoPreview {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  color: #fff;
+  font-weight: 700;
+  font-size: 1.4rem;
+}
+
+.logoPreview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #fff;
+}
+
+.colorDot {
+  width: 24px;
+  height: 24px;
+  border: 2px solid var(--surface-raised);
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px var(--line);
+  cursor: pointer;
+}
+
 /* Panel de Bodega (D39). */
 .columns2 {
   display: grid;

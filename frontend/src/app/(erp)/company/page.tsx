@@ -7,6 +7,7 @@ import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { validateEcuadorianID } from '@/lib/ecuador-id-validator';
 import { ecuadorData } from '@/lib/ecuador-data';
+import { useTheme } from '@/components/ThemeProvider';
 import styles from './company.module.css';
 
 /*
@@ -85,6 +86,7 @@ function ProfileTab() {
 
 function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: () => void }) {
   const { toast } = useFeedback();
+  const { updatePreferences } = useTheme();
   const [form, setForm] = useState({
     ...initial,
     special_taxpayer_resolution: initial.special_taxpayer_resolution ?? '',
@@ -107,6 +109,8 @@ function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: () => vo
         special_taxpayer_resolution: form.special_taxpayer ? form.special_taxpayer_resolution : null,
       });
       toast('Datos de la empresa guardados.', 'success');
+      // El nombre comercial es el que se ve en el menú (D43): se actualiza sin recargar.
+      if (form.trade_name.trim()) updatePreferences({ companyName: form.trade_name.trim() });
       onSaved();
     } catch (error) {
       toast(message(error, 'No se pudieron guardar los datos.'), 'error');

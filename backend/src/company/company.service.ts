@@ -1,9 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { CompanyRepository } from './company.repository';
 
+/**
+ * Módulos que la empresa puede mostrar u ocultar en el menú (D43). Se aceptan también los que
+ * siempre se ven o ya se retiraron, para no rechazar listas guardadas antes.
+ */
 const allowedModules = new Set([
-  'dashboard', 'logistics', 'products', 'inventory', 'sales', 'imports',
-  'customers', 'suppliers', 'finance', 'users',
+  'dashboard', 'customers', 'products', 'inventory', 'logistics', 'suppliers', 'imports', 'finance',
+  'treasury', 'accounting', 'hr', 'purchasing', 'sri', 'users', 'sales',
 ]);
 
 @Injectable()
@@ -16,12 +20,11 @@ export class CompanyService {
     return settings;
   }
 
+  /**
+   * Apariencia y módulos visibles. El nombre que se muestra es el nombre comercial de Empresa (D43):
+   * aquí ya no se edita (antes «Restablecer» lo cambiaba a «Importadora ERP»).
+   */
   async updateSettings(companyId: string, actorId: string, input: Record<string, unknown>) {
-    const companyName = typeof input.companyName === 'string' ? input.companyName.trim() : '';
-    if (!companyName || companyName.length > 120) {
-      throw new BadRequestException('El nombre de la empresa es obligatorio y debe tener hasta 120 caracteres.');
-    }
-
     const brandColor = typeof input.brandColor === 'string' ? input.brandColor : '#064035';
     if (!/^#[0-9a-fA-F]{6}$/.test(brandColor)) {
       throw new BadRequestException('El color de marca debe ser un color hexadecimal válido.');
@@ -44,7 +47,7 @@ export class CompanyService {
     }
     const enabledModules = [...new Set(['dashboard', ...requestedModules])];
 
-    const updated = await this.repository.updateSettings(companyId, actorId, companyName, {
+    const updated = await this.repository.updateSettings(companyId, actorId, {
       logoDataUrl,
       brandColor,
       actionColor,

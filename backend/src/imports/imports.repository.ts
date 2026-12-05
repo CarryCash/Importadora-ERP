@@ -1,5 +1,6 @@
 import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
+import { upsertPayable } from '../finance/payables';
 import { liquidate, LiquidationInput, LiquidationParams } from './import-liquidation';
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
@@ -144,6 +145,21 @@ export class ImportsRepository {
         );
       }
 
+      // Cuenta por pagar al proveedor del exterior por el valor de su factura (D44).
+      await upsertPayable(client, {
+        companyId,
+        supplierId: supplier_id,
+        sourceType: 'import',
+        sourceId: newImport.id,
+        documentNumber: String(supplier_invoice_number || '').trim() || null,
+        documentDate: toDate(import_date) || new Date().toISOString().slice(0, 10),
+        description: `Factura del proveedor del exterior${bl_number ? ` · BL ${bl_number}` : ''}`,
+        subtotal: totals.fob,
+        tax: 0,
+        total: totals.fob,
+        userId,
+      });
+
       await client.query('COMMIT');
       return newImport;
     } catch (error) {
@@ -217,6 +233,14 @@ export class ImportsRepository {
          params.isd_rate, merged.isd_applies !== false, totals.isd, params.import_iva_rate, Number(merged.local_costs) || 0,
          String(data?.customs_declaration_number || '').trim() || null, merged.incoterm || null, basis, totals.specific_duty, totals.safeguard, totals.ice],
       );
+      // Si la factura del proveedor cambió de valor, su deuda también (D44).
+      await client.query(
+        `UPDATE payables SET subtotal = $2, total = $2, status = CASE WHEN paid_amount >= $2::numeric - 0.005 THEN 'paid' WHEN paid_amount > 0 THEN 'partial' ELSE 'open' END, updated_at = now()
+         WHERE source_type = 'import' AND source_id = $1 AND status <> 'void'`,
+        [id, totals.fob],
+      );
+      const overpaid = (await client.query(`SELECT paid_amount FROM payables WHERE source_type = 'import' AND source_id = $1 AND paid_amount > total + 0.005`, [id])).rows[0];
+      if (overpaid) throw new BadRequestException(`Al proveedor ya se le pagaron ${Number(overpaid.paid_amount).toFixed(2)}: la factura no puede valer menos.`);
       for (const [index, row] of items.rows.entries()) {
         const line = lines[index];
         await client.query(

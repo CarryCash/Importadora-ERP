@@ -7,13 +7,12 @@ type Theme = 'light' | 'dark';
 
 export const defaultSidebarModules = [
   'dashboard',
-  'logistics',
+  'customers',
   'products',
   'inventory',
-  'sales',
-  'imports',
-  'customers',
+  'logistics',
   'suppliers',
+  'imports',
   'finance',
   'users',
 ];
