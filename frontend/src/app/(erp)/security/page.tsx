@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import {
   Activity,
   Building2,
-  ClipboardCheck,
   KeyRound,
   MailPlus,
   Monitor,
@@ -20,7 +19,6 @@ type Tab =
   | 'overview'
   | 'departments'
   | 'branches'
-  | 'approvals'
   | 'sessions'
   | 'attempts'
   | 'audit'
@@ -31,7 +29,6 @@ const tabs: { id: Tab; label: string; icon: any }[] = [
   { id: 'overview', label: 'Panel general', icon: ShieldCheck },
   { id: 'departments', label: 'Departamentos y cargos', icon: Building2 },
   { id: 'branches', label: 'Sucursales y accesos', icon: Users },
-  { id: 'approvals', label: 'Aprobaciones', icon: ClipboardCheck },
   { id: 'sessions', label: 'Sesiones', icon: Monitor },
   { id: 'attempts', label: 'Intentos de acceso', icon: KeyRound },
   { id: 'audit', label: 'Auditoría', icon: Activity },
@@ -60,8 +57,6 @@ export default function SecurityPage() {
     [sessions, setSessions] = useState<AnyRow[]>([]),
     [attempts, setAttempts] = useState<AnyRow[]>([]),
     [audit, setAudit] = useState<AnyRow[]>([]),
-    [workflows, setWorkflows] = useState<AnyRow[]>([]),
-    [requests, setRequests] = useState<AnyRow[]>([]),
     [invitations, setInvitations] = useState<AnyRow[]>([]),
     [policy, setPolicy] = useState(initialPolicy);
   const [departmentForm, setDepartmentForm] = useState({
@@ -69,21 +64,6 @@ export default function SecurityPage() {
       description: '',
     }),
     [position, setPosition] = useState({ department_id: '', name: '' }),
-    [workflowForm, setWorkflowForm] = useState({
-      name: '',
-      module: 'imports',
-      operation: 'settlement',
-      amount_threshold: 0,
-      approver_role: 'gerente_general',
-      require_distinct_actor: true,
-    }),
-    [requestForm, setRequestForm] = useState({
-      workflow_id: '',
-      record_type: '',
-      record_id: '',
-      amount: 0,
-      reason: '',
-    }),
     [inviteForm, setInviteForm] = useState({ email: '', role_key: 'user' }),
     [inviteLink, setInviteLink] = useState('');
   const canAdmin = Boolean(
@@ -127,8 +107,6 @@ export default function SecurityPage() {
         fetchJson('/security/sessions'),
         fetchJson('/security/login-attempts?limit=200'),
         fetchJson('/security/audit?limit=100'),
-        fetchJson('/security/approval-workflows'),
-        fetchJson('/security/approval-requests'),
         fetchJson('/security/invitations'),
         fetchJson('/security/policy'),
       ]);
@@ -143,10 +121,8 @@ export default function SecurityPage() {
       put(4, setSessions);
       put(5, setAttempts);
       put(6, setAudit);
-      put(7, setWorkflows);
-      put(8, setRequests);
-      put(9, setInvitations);
-      put(10, (value) => setPolicy({ ...initialPolicy, ...value }));
+      put(7, setInvitations);
+      put(8, (value) => setPolicy({ ...initialPolicy, ...value }));
       const failed = pairs.find((item) => item.status === 'rejected');
       if (failed?.status === 'rejected')
         setError(
@@ -191,28 +167,6 @@ export default function SecurityPage() {
       });
       setPosition({ ...position, name: '' });
     });
-  const createWorkflow = () =>
-    run(async () => {
-      await fetchJson('/security/approval-workflows', {
-        method: 'POST',
-        body: JSON.stringify(workflowForm),
-      });
-      setWorkflowForm({ ...workflowForm, name: '' });
-    });
-  const createApprovalRequest = () =>
-    run(async () => {
-      await fetchJson('/security/approval-requests', {
-        method: 'POST',
-        body: JSON.stringify(requestForm),
-      });
-      setRequestForm({
-        ...requestForm,
-        record_type: '',
-        record_id: '',
-        amount: 0,
-        reason: '',
-      });
-    });
   const createInvitation = () =>
     run(async () => {
       const result = await fetchJson('/security/invitations', {
@@ -224,18 +178,7 @@ export default function SecurityPage() {
       await navigator.clipboard?.writeText(link);
       setInviteForm({ ...inviteForm, email: '' });
     });
-  const decision = (request: AnyRow, value: 'approved' | 'rejected' | 'returned') => {
-    const note = window.prompt('Escribe la justificación de la decisión:');
-    if (!note?.trim()) return;
-    void run(async () => {
-      await fetchJson(`/security/approval-requests/${request.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ decision: value, decision_note: note }),
-      });
-    });
-  };
   if (isLoading || !canAdmin) return <div className="security-wait">Cargando seguridad…</div>;
-  const pending = requests.filter((r) => r.status === 'pending').length;
   return (
     <div className="dashboard-layout">
       <main className="security-main">
@@ -261,7 +204,6 @@ export default function SecurityPage() {
               >
                 <Icon size={16} />
                 {item.label}
-                {item.id === 'approvals' && pending > 0 && <b>{pending}</b>}
               </button>
             );
           })}
@@ -283,7 +225,6 @@ export default function SecurityPage() {
               />
               <Metric icon={<ShieldCheck />} label="Roles configurados" value={roles.length} />
               <Metric icon={<Monitor />} label="Sesiones activas" value={sessions.length} />
-              <Metric icon={<ClipboardCheck />} label="Aprobaciones pendientes" value={pending} />
             </div>
             <div className="security-overview-grid">
               <section className="security-panel">
@@ -444,154 +385,6 @@ export default function SecurityPage() {
               </table>
             </div>
           </section>
-        )}
-        {!loading && tab === 'approvals' && (
-          <>
-            <div className="security-columns">
-              <section className="security-panel">
-                <h2>Nuevo flujo</h2>
-                <div className="security-form vertical">
-                  <input
-                    placeholder="Nombre del flujo"
-                    value={workflowForm.name}
-                    onChange={(e) => setWorkflowForm({ ...workflowForm, name: e.target.value })}
-                  />
-                  <div className="security-form-pair">
-                    <select
-                      value={workflowForm.module}
-                      onChange={(e) =>
-                        setWorkflowForm({
-                          ...workflowForm,
-                          module: e.target.value,
-                        })
-                      }
-                    >
-                      {['imports', 'sales', 'inventory', 'finance', 'purchases'].map((x) => (
-                        <option key={x} value={x}>
-                          {x}
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      placeholder="Operación"
-                      value={workflowForm.operation}
-                      onChange={(e) =>
-                        setWorkflowForm({
-                          ...workflowForm,
-                          operation: e.target.value,
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="security-form-pair">
-                    <input
-                      type="number"
-                      min="0"
-                      placeholder="Umbral USD"
-                      value={workflowForm.amount_threshold}
-                      onChange={(e) =>
-                        setWorkflowForm({
-                          ...workflowForm,
-                          amount_threshold: Number(e.target.value),
-                        })
-                      }
-                    />
-                    <select
-                      value={workflowForm.approver_role}
-                      onChange={(e) =>
-                        setWorkflowForm({
-                          ...workflowForm,
-                          approver_role: e.target.value,
-                        })
-                      }
-                    >
-                      {roles.map((role) => (
-                        <option key={role.role_key} value={role.role_key}>
-                          {role.display_name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <label className="security-checkbox">
-                    <input
-                      type="checkbox"
-                      checked={workflowForm.require_distinct_actor}
-                      onChange={(e) =>
-                        setWorkflowForm({
-                          ...workflowForm,
-                          require_distinct_actor: e.target.checked,
-                        })
-                      }
-                    />
-                    Exigir que solicitante y aprobador sean personas distintas
-                  </label>
-                  <button onClick={() => void createWorkflow()} disabled={!workflowForm.name}>
-                    <Plus size={16} />
-                    Guardar flujo
-                  </button>
-                </div>
-              </section>
-              <section className="security-panel">
-                <h2>Flujos configurados</h2>
-                {workflows.map((w) => (
-                  <div className="security-list-row" key={w.id}>
-                    <div>
-                      <strong>{w.name}</strong>
-                      <small>
-                        {w.module}.{w.operation} · desde $
-                        {Number(w.amount_threshold).toLocaleString()} · aprueba{' '}
-                        {w.approver_role_name}
-                      </small>
-                    </div>
-                  </div>
-                ))}
-                {!workflows.length && <Empty />}
-              </section>
-            </div>
-            <section className="security-panel">
-              <h2>Solicitudes</h2>
-              <div className="security-table-wrap">
-                <table>
-                  <thead>
-                    <tr>
-                      <th>Documento</th>
-                      <th>Flujo</th>
-                      <th>Solicitante</th>
-                      <th>Importe</th>
-                      <th>Estado</th>
-                      <th>Decisión</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {requests.map((r) => (
-                      <tr key={r.id}>
-                        <td>
-                          {r.record_type} · {r.record_id}
-                          <small className="table-sub">{r.reason}</small>
-                        </td>
-                        <td>{r.workflow_name}</td>
-                        <td>{r.requester_name || '—'}</td>
-                        <td>${Number(r.amount).toLocaleString()}</td>
-                        <td>{r.status}</td>
-                        <td>
-                          {r.status === 'pending' && (
-                            <div className="security-row-actions">
-                              <button onClick={() => decision(r, 'approved')}>Aprobar</button>
-                              <button onClick={() => decision(r, 'returned')}>Devolver</button>
-                              <button className="danger" onClick={() => decision(r, 'rejected')}>
-                                Rechazar
-                              </button>
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              {!requests.length && <Empty />}
-            </section>
-          </>
         )}
         {!loading && tab === 'sessions' && (
           <section className="security-panel">

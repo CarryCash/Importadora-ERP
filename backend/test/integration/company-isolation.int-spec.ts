@@ -60,8 +60,6 @@ const READ_ENDPOINTS = [
   '/api/sales/quotes',
   '/api/sales/returns',
   '/api/sales/summary',
-  '/api/security/approval-requests',
-  '/api/security/approval-workflows',
   '/api/security/audit',
   '/api/security/branches',
   '/api/security/departments',

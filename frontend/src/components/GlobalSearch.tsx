@@ -100,35 +100,20 @@ export default function GlobalSearch() {
       if (retiredRoute(item.href)) return false; // pantallas retiradas del menú
       const path = item.href;
       if (path === '/profile') return true;
-      if (path === '/settings' || path === '/users') return user?.role === 'admin';
+      if (path === '/settings') return user?.role === 'admin' || Boolean(user?.permissions?.includes('settings.manage'));
+      if (path === '/users') return user?.role === 'admin' || Boolean(user?.permissions?.includes('users.read'));
       if (path === '/cash-registers') return user?.role === 'admin' || Boolean(user?.permissions?.includes('pos.reports'));
-      const isLogisticsSection =
-        path.startsWith('/logistics') ||
-        path === '/receiving' ||
-        path === '/storage' ||
-        path === '/dispatch' ||
-        path === '/transfers' ||
-        path === '/tms';
-      const logisticsPermission =
-        path === '/storage'
-          ? 'storage.read'
-          : path === '/receiving'
-            ? 'receiving.read'
-            : path === '/dispatch'
-              ? 'dispatch.read'
-              : path === '/transfers'
-                ? 'transfers.read'
-                : path === '/tms'
-                  ? 'tms.read'
-                  : path === '/logistics/returns'
-                    ? 'returns.read'
-                    : path === '/logistics/inventory-traceability'
-                      ? 'logistics_inventory.read'
-                      : path === '/logistics/quality'
-                        ? 'logistics_quality.read'
-                        : path === '/logistics/costs'
-                          ? 'logistics_costs.read'
-                          : 'logistics.read';
+      // Pantallas de Bodega e Importaciones: cada una con su permiso de consulta (D42).
+      const sectionPermission: Record<string, string> = {
+        '/bodega': 'inventory.read',
+        '/receiving': 'receiving.read',
+        '/dispatch': 'dispatch.read',
+        '/transfers': 'transfers.read',
+        '/quarantine': 'inventory.read',
+        '/warehouses': 'inventory.read',
+      };
+      const logisticsPermission = sectionPermission[path];
+      const isLogisticsSection = Boolean(logisticsPermission);
       const allowedByRole =
         user?.role === 'admin' ||
         (isLogisticsSection && Boolean(user?.permissions?.includes(logisticsPermission))) ||

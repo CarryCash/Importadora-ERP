@@ -6,6 +6,8 @@ import { KpiCard, PageHeader, Skeleton } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatMoney, formatNumber } from '@/lib/format';
+import { useTheme } from '@/components/ThemeProvider';
+import { MODULES, canAccessModule, isModuleEnabled } from '@/modules/registry';
 import styles from './dashboard.module.css';
 
 /*
@@ -59,7 +61,10 @@ const daysUntil = (iso: string, today: string) => Math.round((new Date(`${iso}T1
 
 export default function DashboardPage() {
   const { user } = useAuth();
-  const data = useApiQuery<Overview>('/api/dashboard/overview', { staleTime: 60_000 });
+  const { preferences } = useTheme();
+  // Sin permiso de Inicio (cajero, bodeguero…): se muestran sus pantallas en lugar de un error (D42).
+  const canSee = user?.role === 'admin' || !user?.permissions || user.permissions.includes('dashboard.read');
+  const data = useApiQuery<Overview>(canSee ? '/api/dashboard/overview' : null, { staleTime: 60_000 });
   const d = data.data;
 
   const hour = new Date().getHours();
@@ -70,10 +75,21 @@ export default function DashboardPage() {
       <PageHeader
         eyebrow={d ? formatDate(d.today) : undefined}
         title={`${greeting}${user?.full_name ? `, ${user.full_name.split(' ')[0]}` : ''}`}
-        description="Así va el negocio hoy."
+        description={canSee ? 'Así va el negocio hoy.' : 'Entra a lo que necesitas desde aquí o desde el menú.'}
       />
 
-      {data.loading && <Skeleton height={420} />}
+      {!canSee && (
+        <section className={styles.card}>
+          <h2>Tus pantallas</h2>
+          <ul className={styles.list}>
+            {MODULES.filter((m) => m.id !== 'dashboard' && m.status === 'available' && canAccessModule(m, user) && isModuleEnabled(m, preferences.enabledModules)).map((m) => (
+              <li key={m.id}><Link href={m.path}>{m.name}</Link></li>
+            ))}
+            <li><Link href="/profile">Mi perfil</Link></li>
+          </ul>
+        </section>
+      )}
+      {canSee && data.loading && <Skeleton height={420} />}
       {data.error && <p className={styles.error}>{data.error.message}</p>}
       {d && (
         <>

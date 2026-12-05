@@ -29,9 +29,4 @@ export class SecurityController {
   @Get('invitations') @Permissions('users.invite') invitations(@Req() r:AuthRequest){return this.service.invitations(r.user!.company_id);}
   @Post('invitations') @Permissions('users.invite') createInvitation(@Req() r:AuthRequest,@Body() b:any){return this.service.createInvitation(r.user!.company_id,r.user!.sub,b);}
   @Delete('invitations/:id') @Permissions('users.invite') revokeInvitation(@Req() r:AuthRequest,@Param('id') id:string){return this.service.revokeInvitation(r.user!.company_id,id);}
-  @Get('approval-workflows') @Permissions('approvals.read') workflows(@Req() r:AuthRequest){return this.service.workflows(r.user!.company_id);}
-  @Post('approval-workflows') @Permissions('approvals.manage') createWorkflow(@Req() r:AuthRequest,@Body() b:any){return this.service.createWorkflow(r.user!.company_id,b);}
-  @Get('approval-requests') @Permissions('approvals.read') requests(@Req() r:AuthRequest){return this.service.requests(r.user!.company_id);}
-  @Post('approval-requests') @Permissions('approvals.read') createRequest(@Req() r:AuthRequest,@Body() b:any){return this.service.createRequest(r.user!.company_id,r.user!.sub,b);}
-  @Patch('approval-requests/:id') @Permissions('approvals.review') decideRequest(@Req() r:AuthRequest,@Param('id') id:string,@Body() b:any){return this.service.decideRequest(r.user!.company_id,r.user!.sub,id,b);}
 }

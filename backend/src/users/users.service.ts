@@ -110,9 +110,16 @@ export class UsersService {
     }
   }
 
-  async update(companyId: string, id: string, userDto: any) {
+  async update(companyId: string, id: string, userDto: any, actorId?: string) {
     const current=await this.repository.findById(id,companyId);
     if(!current)throw new BadRequestException('No se encontró el usuario dentro de esta empresa.');
+    // Nadie se desactiva a sí mismo, y siempre queda al menos un administrador activo.
+    if(userDto.is_active===false&&actorId&&actorId===id)throw new BadRequestException('No puedes desactivar tu propio usuario.');
+    const adminRoles=['admin','erp_admin'];
+    const wasAdmin=(current.role_keys??[current.role]).some((r:string)=>adminRoles.includes(r));
+    const nextRoles:string[]|undefined=Array.isArray(userDto.role_keys)?[...(userDto.role?[String(userDto.role)]:[]),...userDto.role_keys.map(String)]:(userDto.role?[String(userDto.role)]:undefined);
+    const losesAdmin=wasAdmin&&((userDto.is_active===false)||(nextRoles!==undefined&&!nextRoles.some((r)=>adminRoles.includes(r))));
+    if(losesAdmin&&await this.repository.otherActiveAdmins(companyId,id)===0)throw new BadRequestException('Es el único administrador activo: asigna el rol de administrador a otra persona antes.');
     if(userDto.password!==undefined&&userDto.password!==''&&String(userDto.password).length<Number((await this.repository.getSecurityPolicy(companyId))?.min_password_length||10))throw new BadRequestException('La contraseña no cumple la política de longitud mínima.');
     const primaryRole=String(userDto.role??current.role??'');
     const requestedRoles=userDto.role_keys??current.role_keys;
@@ -133,7 +140,7 @@ export class UsersService {
     if (!updated) throw new BadRequestException('No se encontró el usuario dentro de esta empresa.');
     await this.repository.syncMembershipAccess(companyId, id, userDto.role, userDto.is_active);
     if(roles)await this.repository.syncUserRoles(companyId,id,roles,primaryRole);
-    if(userDto.password)await this.repository.revokeUserSessions(companyId,id);
+    if(userDto.password||userDto.is_active===false)await this.repository.revokeUserSessions(companyId,id);
     return updated;
   }
 }

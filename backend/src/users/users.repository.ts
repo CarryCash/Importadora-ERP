@@ -11,9 +11,9 @@ export class UsersRepository {
              u.phone,u.department_id,d.name department_name,u.position_id,p.name position_name,
              ARRAY(SELECT ur.role_key FROM company_user_roles ur WHERE ur.company_id=m.company_id AND ur.user_id=u.id ORDER BY ur.is_primary DESC) role_keys,
              ARRAY(SELECT bm.branch_id FROM branch_memberships bm JOIN branches br ON br.id=bm.branch_id WHERE bm.user_id=u.id AND br.company_id=m.company_id) branch_ids,
-             w.name as warehouse_name
+             u.assigned_warehouse_id, w.name as warehouse_name
       FROM users u
-      JOIN company_memberships m ON m.user_id = u.id AND m.company_id = $1 AND m.is_active = true
+      JOIN company_memberships m ON m.user_id = u.id AND m.company_id = $1
       LEFT JOIN company_departments d ON d.id=u.department_id AND d.company_id=m.company_id
       LEFT JOIN company_positions p ON p.id=u.position_id AND p.company_id=m.company_id
       LEFT JOIN warehouses w ON u.assigned_warehouse_id = w.id AND w.company_id=m.company_id
@@ -124,7 +124,7 @@ export class UsersRepository {
        COALESCE((SELECT m.is_active FROM company_memberships m WHERE m.user_id=u.id AND m.company_id=$2),u.is_active) AS is_active,
        ARRAY(SELECT ur.role_key FROM company_user_roles ur WHERE ur.user_id=u.id AND ur.company_id=$2 ORDER BY ur.is_primary DESC) role_keys
        FROM users u WHERE u.id = $1
-       AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM company_memberships m WHERE m.user_id = u.id AND m.company_id = $2 AND m.is_active = true))`,
+       AND ($2::uuid IS NULL OR EXISTS (SELECT 1 FROM company_memberships m WHERE m.user_id = u.id AND m.company_id = $2))`,
       [id, companyId || null],
     );
     return res.rows[0];
@@ -173,7 +173,7 @@ export class UsersRepository {
       `WITH updated AS (
          UPDATE users SET full_name=$1,email=$2,assigned_warehouse_id=$3,avatar_url=$4,phone=$5,department_id=$6,position_id=$7,
            password_hash=COALESCE($8,password_hash),updated_at=CURRENT_TIMESTAMP
-         WHERE id=$9 AND EXISTS(SELECT 1 FROM company_memberships m WHERE m.user_id=users.id AND m.company_id=$10 AND m.is_active=true)
+         WHERE id=$9 AND EXISTS(SELECT 1 FROM company_memberships m WHERE m.user_id=users.id AND m.company_id=$10)
          RETURNING id,username,email,full_name
        )
        SELECT u.id,u.username,u.email,u.full_name,m.role,m.is_active FROM updated u
@@ -200,6 +200,16 @@ export class UsersRepository {
 
   async syncUserRoles(companyId:string,userId:string,roles:string[],primaryRole:string){
     const client=await this.db.getPool().connect();try{await client.query('BEGIN');await client.query('DELETE FROM company_user_roles WHERE company_id=$1 AND user_id=$2',[companyId,userId]);for(const role of [...new Set(roles)])await client.query('INSERT INTO company_user_roles(company_id,user_id,role_key,is_primary) VALUES($1,$2,$3,$4)',[companyId,userId,role,role===primaryRole]);await client.query('COMMIT');}catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
+  }
+
+  /** Usuarios activos con rol de administrador (admin o erp_admin), sin contar a uno. */
+  async otherActiveAdmins(companyId: string, exceptUserId: string) {
+    const r = await this.db.query(
+      `SELECT COUNT(DISTINCT m.user_id)::int n FROM company_memberships m JOIN company_user_roles ur ON ur.user_id = m.user_id AND ur.company_id = m.company_id
+       WHERE m.company_id = $1 AND m.is_active AND m.user_id <> $2 AND ur.role_key IN ('admin', 'erp_admin')`,
+      [companyId, exceptUserId],
+    );
+    return r.rows[0].n as number;
   }
 
   async revokeUserSessions(companyId:string,userId:string){await this.db.query('UPDATE user_sessions SET revoked_at=NOW() WHERE company_id=$1 AND user_id=$2 AND revoked_at IS NULL',[companyId,userId]);}
