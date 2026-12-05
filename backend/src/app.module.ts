@@ -14,7 +14,6 @@ import { AuthModule } from './auth/auth.module';
 import { AuthGuard } from './auth/auth.guard';
 import { ReportsModule } from './reports/reports.module';
 import { FinanceModule } from './finance/finance.module';
-import { LogisticsModule } from './logistics/logistics.module';
 import { CompanyModule } from './company/company.module';
 import { PermissionsGuard } from './auth/permissions.guard';
 import { AuditInterceptor } from './database/audit.interceptor';
@@ -36,7 +35,6 @@ import { BodegaModule } from './bodega/bodega.controller';
     AuthModule,
     ReportsModule,
     FinanceModule,
-    LogisticsModule,
     CompanyModule,
     SecurityModule,
     PosModule,

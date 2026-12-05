@@ -1,518 +1,127 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
-import {
-  Ship,
-  Package,
-  MapPin,
-  Calendar,
-  CheckCircle2,
-  Clock,
-  AlertCircle,
-  Search,
-  Filter,
-  Plus,
-  X,
-  Trash2,
-} from 'lucide-react';
-import { motion } from 'framer-motion';
+import { useRef, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { Plus } from 'lucide-react';
+import { Badge, Button, Field, Input, PageHeader, Pagination, Select } from '@/components/ui';
+import { toQuery } from '@/lib/api/client';
+import { useApiQuery } from '@/lib/api/query';
+import { formatDate, formatMoney, formatNumber } from '@/lib/format';
+import type { SupplierList } from '../suppliers/_lib/suppliers';
+import { IMPORT_STATUS, MODE, isLate, type ImportRow } from './_lib/imports';
+import styles from '../_bodega/bodega.module.css';
 
-interface ImportShipment {
-  id: string;
-  supplier_name: string;
-  import_date: string;
-  country: string;
-  status: 'PENDING' | 'IN_TRANSIT' | 'CUSTOMS' | 'WAREHOUSE' | 'CANCELED';
-  bl_number: string;
-  tracking_number: string;
-  estimated_arrival: string;
-  total_cost: number;
+/*
+ * Importaciones (D40): lista con indicadores (por recibir, en tránsito, en aduana, atrasadas) y
+ * filtros. Cada importación se abre en su ficha: datos del embarque, estado, productos y costeo,
+ * seguimiento (contenedor, puertos, eventos, documentos) y recepciones en bodega.
+ */
+
+interface ImportList {
+  items: ImportRow[];
+  total: number;
+  kpis: { pending: number; in_transit: number; customs: number; to_receive: number; late: number; fob_open: number };
 }
 
-import { useAuth } from '@/components/AuthProvider';
-import { useRouter } from 'next/navigation';
+const VIEWS: Array<[string, string]> = [
+  ['open', 'En curso'],
+  ['late', 'Atrasadas'],
+  ['PENDING', 'Pedidas'],
+  ['IN_TRANSIT', 'En tránsito'],
+  ['CUSTOMS', 'En aduana'],
+  ['PARTIAL', 'Recibidas en parte'],
+  ['WAREHOUSE', 'En bodega'],
+  ['CANCELED', 'Anuladas'],
+  ['all', 'Todas'],
+];
 
 export default function ImportsPage() {
-  const { token, isLoading } = useAuth();
-  const [shipments, setShipments] = useState<ImportShipment[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [searchTerm, setSearchTerm] = useState('');
   const router = useRouter();
-
-  useEffect(() => {
-    if (!isLoading && !token) {
-      router.push('/login');
-    }
-  }, [token, isLoading, router]);
-
-  const fetchShipments = async () => {
-    try {
-      const response = await fetch('/api/imports', {
-        headers: { Authorization: `Bearer ${token}` },
-      });
-      if (response.ok) {
-        const data = await response.json();
-        setShipments(data);
-      }
-    } catch (error) {
-      console.error('Error fetching shipments:', error);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (token) {
-      fetchShipments();
-    }
-  }, [token]);
-
-  const getStatusStyle = (status: string) => {
-    switch (status) {
-      case 'IN_TRANSIT':
-        return { bg: '#ebf8ff', color: '#2b6cb0', icon: <Ship size={14} /> };
-      case 'CUSTOMS':
-        return { bg: '#fef3c7', color: '#92400e', icon: <AlertCircle size={14} /> };
-      case 'WAREHOUSE':
-        return { bg: '#f0fff4', color: '#276749', icon: <CheckCircle2 size={14} /> };
-      case 'PENDING':
-        return { bg: '#edf2f7', color: '#4a5568', icon: <Clock size={14} /> };
-      default:
-        return { bg: '#fff5f5', color: '#c53030', icon: <AlertCircle size={14} /> };
-    }
-  };
-
-  const filteredShipments = Array.isArray(shipments)
-    ? shipments.filter(
-        (s) =>
-          s.supplier_name?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          s.bl_number?.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          s.tracking_number?.toLowerCase().includes(searchTerm.toLowerCase()),
-      )
-    : [];
+  const [view, setView] = useState('open');
+  const [supplier, setSupplier] = useState('');
+  const [from, setFrom] = useState('');
+  const [to, setTo] = useState('');
+  const [search, setSearch] = useState('');
+  const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const suppliers = useApiQuery<SupplierList>('/api/supplier-admin/suppliers?type=international&status=current&pageSize=100');
+  const data = useApiQuery<ImportList>(`/api/import-admin/imports${toQuery({ view, supplier_id: supplier, from, to, search: query, page, pageSize: 25 })}`, { staleTime: 0 });
+  const k = data.data?.kpis;
+  const rows = data.data?.items ?? [];
+  const pick = (v: string) => { setView(v); setPage(1); };
 
   return (
-    <div className="dashboard-layout">
-
-      <main className="dashboard-content">
-        <header className="page-header">
-          <div className="header-info">
-            <h1>Imports & Logistics</h1>
-            <p>Manage your international shipments, containers, and customs tracking.</p>
-          </div>
-          <a
-            href="/imports/new"
-            target="_blank"
-            className="add-import-btn"
-            rel="noopener noreferrer"
-          >
-            <Plus size={20} />
-            <span>New Shipment</span>
-          </a>
-        </header>
-
-        {/* Stats Section */}
-        <section className="logistics-stats">
-          <div className="stat-card">
-            <div className="stat-icon transit">
-              <Ship />
-            </div>
-            <div className="stat-data">
-              <span className="s-label">In Transit</span>
-              <span className="s-value">
-                {Array.isArray(shipments)
-                  ? shipments.filter((s) => s.status === 'IN_TRANSIT').length
-                  : 0}
-              </span>
-            </div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon customs">
-              <AlertCircle />
-            </div>
-            <div className="stat-data">
-              <span className="s-label">In Customs</span>
-              <span className="s-value">
-                {Array.isArray(shipments)
-                  ? shipments.filter((s) => s.status === 'CUSTOMS').length
-                  : 0}
-              </span>
-            </div>
-          </div>
-          <div className="stat-card">
-            <div className="stat-icon warehouse">
-              <Package />
-            </div>
-            <div className="stat-data">
-              <span className="s-label">Received</span>
-              <span className="s-value">
-                {Array.isArray(shipments)
-                  ? shipments.filter((s) => s.status === 'WAREHOUSE').length
-                  : 0}
-              </span>
-            </div>
-          </div>
-        </section>
-
-        {/* Filters & Table */}
-        <section className="shipments-container">
-          <div className="table-controls">
-            <div className="search-box">
-              <Search size={18} />
-              <input
-                type="text"
-                placeholder="Filter by BL, Container or Supplier..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-              />
-            </div>
-            <button className="filter-btn">
-              <Filter size={18} />
-              <span>Filters</span>
-            </button>
-          </div>
-
-          <div className="shipments-table-wrapper">
-            {loading ? (
-              <div className="loading-state">Loading logistics data...</div>
-            ) : (
-              <table className="shipments-table">
-                <thead>
-                  <tr>
-                    <th>Vendor / Origin</th>
-                    <th>Bill of Lading / ID</th>
-                    <th>ETA</th>
-                    <th>Status</th>
-                    <th>Value</th>
-                    <th>Actions</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {filteredShipments.map((shipment) => {
-                    const style = getStatusStyle(shipment.status);
-                    return (
-                      <tr key={shipment.id}>
-                        <td>
-                          <div className="vendor-info">
-                            <span className="v-name">{shipment.supplier_name}</span>
-                            <span className="v-origin">
-                              <MapPin size={12} /> {shipment.country}
-                            </span>
-                          </div>
-                        </td>
-                        <td>
-                          <div className="tracking-info">
-                            <span className="bl">{shipment.bl_number || 'N/A'}</span>
-                            <span className="track">
-                              {shipment.tracking_number || shipment.id.substring(0, 8)}
-                            </span>
-                          </div>
-                        </td>
-                        <td>
-                          <div className="date-info">
-                            <Calendar size={14} />
-                            <span>
-                              {shipment.estimated_arrival
-                                ? new Date(shipment.estimated_arrival).toLocaleDateString()
-                                : 'TBD'}
-                            </span>
-                          </div>
-                        </td>
-                        <td>
-                          <div
-                            className="status-badge"
-                            style={{ backgroundColor: style.bg, color: style.color }}
-                          >
-                            {style.icon}
-                            <span>{shipment.status}</span>
-                          </div>
-                        </td>
-                        <td>
-                          <span className="shipment-value">
-                            ${parseFloat(shipment.total_cost?.toString() || '0').toLocaleString()}
-                          </span>
-                        </td>
-                        <td>
-                          <a
-                            href={`/imports/${shipment.id}`}
-                            target="_blank"
-                            className="view-details"
-                            rel="noopener noreferrer"
-                          >
-                            Details
-                          </a>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </section>
-      </main>
-
-      {/* No active modals */}
-
-      <style jsx>{`
-        /* Components Layout... */
-        .dashboard-layout {
-          min-height: 100vh;
-          background-color: #f8f9fb;
-        }
-
-        .dashboard-content {
-          max-width: 1540px;
-          margin: 0 auto;
-          padding: 32px 24px;
-        }
-
-        .page-header {
-          display: flex;
-          justify-content: space-between;
-          align-items: center;
-          margin-bottom: 32px;
-        }
-
-        .header-info h1 {
-          font-size: 1.8rem;
-          font-weight: 800;
-          color: #1a202c;
-          margin: 0 0 4px 0;
-        }
-
-        .header-info p {
-          color: #718096;
-          margin: 0;
-          font-size: 0.95rem;
-        }
-
-        .add-import-btn {
-          background-color: #064035;
-          color: white;
-          padding: 12px 24px;
-          border-radius: 12px;
-          display: flex;
-          align-items: center;
-          gap: 10px;
-          font-weight: 600;
-          box-shadow: 0 4px 12px rgba(6, 64, 53, 0.2);
-          transition: all 0.2s;
-        }
-
-        .add-import-btn:hover {
-          background-color: #0a5043;
-          transform: translateY(-2px);
-        }
-
-        /* Stats Section */
-        .logistics-stats {
-          display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
-          gap: 24px;
-          margin-bottom: 32px;
-        }
-
-        .stat-card {
-          background: var(--card);
-          padding: 24px;
-          border-radius: 16px;
-          display: flex;
-          align-items: center;
-          gap: 20px;
-          box-shadow: 0 2px 4px rgba(0, 0, 0, 0.02);
-          border: 1px solid #edf2f7;
-        }
-
-        .stat-icon {
-          width: 48px;
-          height: 48px;
-          border-radius: 12px;
-          display: flex;
-          align-items: center;
-          justify-content: center;
-        }
-
-        .stat-icon.transit {
-          background: #ebf8ff;
-          color: #2b6cb0;
-        }
-        .stat-icon.customs {
-          background: #fef3c7;
-          color: #92400e;
-        }
-        .stat-icon.warehouse {
-          background: #f0fff4;
-          color: #276749;
-        }
-
-        .s-label {
-          display: block;
-          font-size: 0.85rem;
-          color: #718096;
-          font-weight: 600;
-        }
-
-        .s-value {
-          font-size: 1.5rem;
-          font-weight: 800;
-          color: #1a202c;
-        }
-
-        /* SHIPMENTS TABLE */
-        .shipments-container {
-          background: var(--card);
-          border-radius: 20px;
-          border: 1px solid #edf2f7;
-          overflow: hidden;
-          box-shadow: 0 4px 10px rgba(0, 0, 0, 0.01);
-        }
-
-        .table-controls {
-          padding: 24px;
-          border-bottom: 1px solid #edf2f7;
-          display: flex;
-          justify-content: space-between;
-          gap: 20px;
-        }
-
-        .search-box {
-          flex: 1;
-          max-width: 400px;
-          background: #f7fafc;
-          border: 1px solid var(--border);
-          border-radius: 10px;
-          display: flex;
-          align-items: center;
-          padding: 0 14px;
-          gap: 12px;
-          color: #a0aec0;
-        }
-
-        .search-box input {
-          flex: 1;
-          background: transparent;
-          border: none;
-          padding: 10px 0;
-          outline: none;
-          font-size: 0.9rem;
-          color: #2d3748;
-        }
-
-        .filter-btn {
-          background: var(--card);
-          border: 1px solid var(--border);
-          padding: 0 16px;
-          border-radius: 10px;
-          display: flex;
-          align-items: center;
-          gap: 8px;
-          font-weight: 600;
-          color: #4a5568;
-        }
-
-        .shipments-table-wrapper {
-          overflow-x: auto;
-        }
-
-        .shipments-table {
-          width: 100%;
-          border-collapse: collapse;
-          text-align: left;
-        }
-
-        .shipments-table th {
-          padding: 16px 24px;
-          font-size: 0.75rem;
-          font-weight: 700;
-          text-transform: uppercase;
-          letter-spacing: 0.05em;
-          color: #718096;
-          background: #fbfcfd;
-        }
-
-        .shipments-table td {
-          padding: 20px 24px;
-          border-bottom: 1px solid #edf2f7;
-          vertical-align: middle;
-        }
-
-        .vendor-info,
-        .tracking-info,
-        .date-info {
-          display: flex;
-          flex-direction: column;
-          gap: 4px;
-        }
-
-        .v-name {
-          font-weight: 700;
-          color: #1a202c;
-          font-size: 0.95rem;
-        }
-
-        .v-origin {
-          font-size: 0.8rem;
-          color: #718096;
-          display: flex;
-          align-items: center;
-          gap: 4px;
-        }
-
-        .bl {
-          font-family: 'Courier New', monospace;
-          font-weight: 800;
-          color: #2d3748;
-          font-size: 0.9rem;
-        }
-
-        .track {
-          font-size: 0.75rem;
-          color: #a0aec0;
-        }
-
-        .date-info {
-          flex-direction: row;
-          align-items: center;
-          gap: 8px;
-          font-size: 0.9rem;
-          color: #4a5568;
-        }
-
-        .status-badge {
-          display: inline-flex;
-          align-items: center;
-          gap: 6px;
-          padding: 4px 10px;
-          border-radius: 6px;
-          font-size: 0.75rem;
-          font-weight: 700;
-          text-transform: uppercase;
-        }
-
-        .shipment-value {
-          font-weight: 700;
-          color: #1a202c;
-        }
-
-        .view-details {
-          color: #3182ce;
-          font-weight: 700;
-          font-size: 0.85rem;
-          background: transparent;
-        }
-
-        .view-details:hover {
-          text-decoration: underline;
-        }
-
-        .loading-state {
-          padding: 80px;
-          text-align: center;
-          color: #a0aec0;
-          font-weight: 500;
-        }
-      `}</style>
-    </div>
+    <main className={`dashboard-content ${styles.page}`}>
+      <PageHeader
+        eyebrow="Importaciones"
+        title="Pedidos y costeo"
+        description="Cada importación desde el pedido al proveedor hasta que entra a bodega: embarque, aduana, liquidación y costo por producto."
+        actions={<Button icon={<Plus size={16} />} onClick={() => router.push('/imports/new')}>Nueva importación</Button>}
+      />
+      <div className={styles.kpis}>
+        <button type="button" className={`${styles.kpi} ${styles.tone_neutral}`} onClick={() => pick('open')}><span>Por recibir</span><strong>{formatNumber(k?.to_receive ?? 0)}</strong><small>FOB {formatMoney(k?.fob_open ?? 0)}</small></button>
+        <button type="button" className={`${styles.kpi} ${styles.tone_warning}`} onClick={() => pick('PENDING')}><span>Pedidas</span><strong>{formatNumber(k?.pending ?? 0)}</strong></button>
+        <button type="button" className={`${styles.kpi} ${styles.tone_neutral}`} onClick={() => pick('IN_TRANSIT')}><span>En tránsito</span><strong>{formatNumber(k?.in_transit ?? 0)}</strong></button>
+        <button type="button" className={`${styles.kpi} ${styles.tone_warning}`} onClick={() => pick('CUSTOMS')}><span>En aduana</span><strong>{formatNumber(k?.customs ?? 0)}</strong></button>
+        <button type="button" className={`${styles.kpi} ${styles.tone_danger}`} onClick={() => pick('late')}><span>Atrasadas</span><strong>{formatNumber(k?.late ?? 0)}</strong><small>pasó la llegada estimada</small></button>
+      </div>
+      <div className={styles.filters}>
+        <Field label="Buscar">
+          <Input
+            value={search}
+            placeholder="BL, contenedor, factura, DAI o proveedor"
+            onChange={(e) => {
+              const v = e.target.value;
+              setSearch(v);
+              if (timer.current) clearTimeout(timer.current);
+              timer.current = setTimeout(() => { setQuery(v.trim()); setPage(1); }, 300);
+            }}
+          />
+        </Field>
+        <Field label="Mostrar">
+          <Select value={view} onChange={(e) => pick(e.target.value)}>
+            {VIEWS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+          </Select>
+        </Field>
+        <Field label="Proveedor">
+          <Select value={supplier} onChange={(e) => { setSupplier(e.target.value); setPage(1); }}>
+            <option value="">Todos</option>
+            {(suppliers.data?.items ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          </Select>
+        </Field>
+        <Field label="Pedido desde"><Input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPage(1); }} /></Field>
+        <Field label="hasta"><Input type="date" value={to} onChange={(e) => { setTo(e.target.value); setPage(1); }} /></Field>
+      </div>
+      <div className={styles.tableWrap}>
+        <table className={styles.table}>
+          <thead>
+            <tr><th>Importación</th><th>Proveedor</th><th>Embarque</th><th>Llegada</th><th>Estado</th><th className={styles.num}>Recibido</th><th className={styles.num}>FOB / costo</th></tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const st = IMPORT_STATUS[r.status] ?? IMPORT_STATUS.PENDING;
+              const late = isLate(r);
+              return (
+                <tr key={r.id} onClick={() => router.push(`/imports/${r.id}`)} style={{ cursor: 'pointer' }}>
+                  <td><Link href={`/imports/${r.id}`} onClick={(e) => e.stopPropagation()}><strong>{r.bl_number ? `BL ${r.bl_number}` : 'Sin BL'}</strong></Link><span className={styles.muted}>Pedido {formatDate(r.import_date)}{r.incoterm ? ` · ${r.incoterm}` : ''}</span></td>
+                  <td>{r.supplier}<span className={styles.muted}>{r.country ?? ''}</span></td>
+                  <td>{[r.mode ? MODE[r.mode] : null, r.container_number].filter(Boolean).join(' · ') || <span className={styles.muted}>Sin seguimiento</span>}<span className={styles.muted}>{r.tracking_number ? `Tracking ${r.tracking_number}` : ''}</span></td>
+                  <td>
+                    {r.actual_arrival ? <>Llegó {formatDate(r.actual_arrival)}</> : r.estimated_arrival ? <>{formatDate(r.estimated_arrival)}{late && <> <Badge tone="danger">Atrasada</Badge></>}</> : <span className={styles.muted}>Sin fecha</span>}
+                  </td>
+                  <td><Badge tone={st.tone}>{st.label}</Badge></td>
+                  <td className={styles.num}>{formatNumber(r.received)} / {formatNumber(r.units)}</td>
+                  <td className={styles.num}>{formatMoney(r.fob_value)}<span className={styles.muted}>{r.liquidated_at && r.total_cost !== null ? `Costo ${formatMoney(r.total_cost)}` : 'Sin liquidar'}</span></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        {!data.loading && !rows.length && <p className={styles.emptyRow}>{data.error ? data.error.message : 'No hay importaciones con estos filtros.'}</p>}
+      </div>
+      <Pagination page={page} pageSize={25} total={data.data?.total ?? 0} noun="importaciones" onPage={setPage} />
+    </main>
   );
 }

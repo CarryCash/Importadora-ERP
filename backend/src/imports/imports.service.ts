@@ -25,27 +25,12 @@ export class ImportsService {
     return this.repository.findAll(companyId);
   }
 
-  async getActiveContainers(companyId: string) {
-    return this.repository.getActiveContainers(companyId);
-  }
 
-  async getContainersAlerts(companyId: string) {
-    return this.repository.getContainersAlerts(companyId);
-  }
 
-  async updateContainer(companyId: string, id: string, data: any) {
-    return this.repository.updateContainer(companyId, id, data.customs_status, data.free_days_deadline);
-  }
 
   async findOne(companyId: string, id: string) {
     return this.repository.getImportDetail(companyId, id);
   }
 
-  async updateStatus(companyId: string, id: string, status: string) {
-    return this.repository.updateStatus(companyId, id, status);
-  }
 
-  async receiveShipment(companyId: string, id: string, actual_arrival: string) {
-    return this.repository.updateArrival(companyId, id, actual_arrival);
-  }
 }

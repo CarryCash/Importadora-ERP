@@ -53,6 +53,8 @@ function ReceivingView() {
   const supplier = params.get('supplier');
   const preset = { productId: product && UUID_RE.test(product) ? product : null, supplierId: supplier && UUID_RE.test(supplier) ? supplier : null };
   const [tab, setTab] = useState<TabId>(asked === 'national' || asked === 'history' ? asked : 'pending');
+  const importParam = params.get('import');
+  const openImport = importParam && UUID_RE.test(importParam) ? importParam : null;
   const warehouses = useApiQuery<Warehouse[]>('/api/bodega/warehouses');
   const active = (warehouses.data ?? []).filter((w) => w.is_active && !['transito', 'cuarentena', 'danada', 'devoluciones'].includes(w.operating_type ?? ''));
   return (
@@ -63,7 +65,7 @@ function ReceivingView() {
         description="Registra la mercadería que llega: importaciones al costo liquidado y compras nacionales con la factura del proveedor."
       />
       <Tabs value={tab} onChange={(t) => setTab(t as TabId)} label="Recepción" items={[{ id: 'pending', label: 'Importaciones por recibir' }, { id: 'national', label: 'Compra nacional' }, { id: 'history', label: 'Historial' }]}>
-        {tab === 'pending' && <PendingTab warehouses={active} onDone={() => setTab('history')} />}
+        {tab === 'pending' && <PendingTab warehouses={active} openImport={openImport} onDone={() => setTab('history')} />}
         {tab === 'national' && <NationalTab warehouses={active} preset={preset} onDone={() => { setTab('history'); if (preset.productId) router.replace('/receiving', { scroll: false }); }} />}
         {tab === 'history' && <HistoryTab />}
       </Tabs>
@@ -73,10 +75,11 @@ function ReceivingView() {
 
 // ─── Importaciones por recibir ──────────────────────────────────────────────
 
-function PendingTab({ warehouses, onDone }: { warehouses: Warehouse[]; onDone: () => void }) {
+function PendingTab({ warehouses, openImport, onDone }: { warehouses: Warehouse[]; openImport?: string | null; onDone: () => void }) {
   const { toast } = useFeedback();
   const data = useApiQuery<{ imports: PendingImport[]; open_receipts: OpenReceipt[] }>('/api/bodega/receiving/pending', { staleTime: 0 });
-  const [receiving, setReceiving] = useState<string | null>(null);
+  // Desde la ficha de la importación («Recibir en bodega») se abre directo.
+  const [receiving, setReceiving] = useState<string | null>(openImport ?? null);
   const [cancel, setCancel] = useState<OpenReceipt | null>(null);
   const imports = data.data?.imports ?? [];
   const open = data.data?.open_receipts ?? [];

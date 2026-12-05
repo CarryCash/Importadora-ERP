@@ -769,6 +769,35 @@ a.kpi {
   }
 }
 
+/* Flujo de estados de una importación (D40). */
+.flow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-bottom: var(--space-3);
+}
+
+.flowStep {
+  flex: 1 1 120px;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.flowDone {
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.flowNow {
+  background: var(--primary);
+  color: #fff;
+  font-weight: var(--weight-semibold);
+}
+
 /* Panel de Bodega (D39). */
 .columns2 {
   display: grid;

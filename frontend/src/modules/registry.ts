@@ -262,10 +262,6 @@ export const MODULES: ErpModule[] = [
     family: 'operations',
     icon: Ship,
     path: '/imports',
-    children: [
-      { label: 'Pedidos y costeo', path: '/imports' },
-      { label: 'Embarques y aduana', path: '/logistics/imports' },
-    ],
     activePrefixes: ['/logistics/imports'],
     access: {
       anyPermission: [

@@ -1,4 +1,6 @@
-import ExpeditionsPage from '../ExpeditionsPage';
-export default function LogisticsImportsPage() {
-  return <ExpeditionsPage direction="import" />;
+import { redirect } from 'next/navigation';
+
+/** «Embarques y aduana» se unió a cada importación (pestaña Seguimiento, D40). */
+export default function ImportsTrackingRedirect() {
+  redirect('/imports');
 }

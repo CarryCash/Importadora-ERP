@@ -29,33 +29,7 @@ export class ImportsRepository {
     return res.rows[0];
   }
 
-  async getActiveContainers(companyId: string) {
-    const res = await this.db.query(`
-      SELECT ic.*, i.bl_number, s.name as supplier_name
-      FROM import_containers ic
-      JOIN imports i ON ic.import_id = i.id AND i.company_id = $1
-      JOIN suppliers s ON i.supplier_id = s.id AND s.company_id = i.company_id
-      WHERE ic.customs_status != 'Retirado'
-      ORDER BY ic.free_days_deadline ASC
-    `, [companyId]);
-    return res.rows;
-  }
 
-  async getContainersAlerts(companyId: string) {
-    const res = await this.db.query(`
-      SELECT ic.*, i.bl_number, s.name as supplier_name
-      FROM import_containers ic
-      JOIN imports i ON ic.import_id = i.id AND i.company_id = $1
-      JOIN suppliers s ON i.supplier_id = s.id AND s.company_id = i.company_id
-      WHERE ic.customs_status != 'Retirado' 
-        AND (
-          ic.free_days_deadline <= CURRENT_DATE + INTERVAL '3 days' 
-          OR ic.customs_status = 'Aforo Físico'
-        )
-      ORDER BY ic.free_days_deadline ASC
-    `, [companyId]);
-    return res.rows;
-  }
 
   /** Tasas vigentes a una fecha (tabla tax_parameters, D15). */
   async taxParameters(companyId: string, date: string | null, client: { query: (text: string, params?: any[]) => Promise<any> } = this.db): Promise<LiquidationParams> {
@@ -129,7 +103,7 @@ export class ImportsRepository {
          VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,now(),'fob_prorata') RETURNING *`,
         [
           companyId, supplier_id, toDate(import_date), country || null, totals.freight, r2(totals.ad_valorem + totals.fodinfa + totals.isd), totals.landed_cost,
-          status || 'PENDING', bl_number || null, tracking_number || null, toDate(estimated_arrival), toDate(actual_arrival),
+          (['PENDING', 'IN_TRANSIT', 'CUSTOMS'].includes(String(status || '').toUpperCase()) ? String(status).toUpperCase() : 'PENDING'), bl_number || null, tracking_number || null, toDate(estimated_arrival), toDate(actual_arrival),
           totals.fob, totals.freight, totals.insurance, totals.ad_valorem, Number(arcsa_taxes) || 0, Number(exchange_rate) || 1,
           incoterm || null, courier || null, totals.fodinfa, totals.iva_credit,
           params.fodinfa_rate, params.isd_rate, isd_applies !== false, totals.isd, params.import_iva_rate, Number(local_costs) || 0,
@@ -252,15 +226,9 @@ export class ImportsRepository {
       WHERE ii.import_id = $1 ORDER BY ii.created_at, ii.id
     `, [id, companyId]);
 
-    const containersRes = await this.db.query(`
-      SELECT ic.* FROM import_containers ic
-      JOIN imports i ON i.id = ic.import_id
-      WHERE ic.import_id = $1 AND i.company_id = $2
-    `, [id, companyId]);
 
     return {
       ...shipment,
-      containers: containersRes.rows,
       can_reliquidate: itemsRes.rows.every((item) => Number(item.received_quantity) === 0),
       // El costo unitario es el guardado en la línea: liquidado por valor FOB (o, en importaciones
       // anteriores a la liquidación, el reparto por unidad que se usó al registrarlas).
@@ -274,37 +242,6 @@ export class ImportsRepository {
     };
   }
 
-  async updateStatus(companyId: string, id: string, status: string) {
-    const res = await this.db.query(`
-      UPDATE imports 
-      SET status = $1, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $2 AND company_id = $3
-      RETURNING *
-    `, [status, id, companyId]);
-    if (!res.rowCount) throw new NotFoundException('Importación no encontrada para esta empresa.');
-    return res.rows[0];
-  }
 
-  async updateArrival(companyId: string, id: string, actual_arrival: string) {
-    const res = await this.db.query(`
-      UPDATE imports 
-      SET actual_arrival = $1, updated_at = CURRENT_TIMESTAMP
-      WHERE id = $2 AND company_id = $3
-      RETURNING *
-    `, [actual_arrival, id, companyId]);
-    if (!res.rowCount) throw new NotFoundException('Importación no encontrada para esta empresa.');
-    return res.rows[0];
-  }
 
-  async updateContainer(companyId: string, id: string, customs_status: string, free_days_deadline: string) {
-    const res = await this.db.query(`
-      UPDATE import_containers ic
-      SET customs_status = $1, free_days_deadline = $2, updated_at = CURRENT_TIMESTAMP
-      WHERE ic.id = $3
-        AND EXISTS (SELECT 1 FROM imports i WHERE i.id = ic.import_id AND i.company_id = $4)
-      RETURNING ic.*
-    `, [customs_status, free_days_deadline, id, companyId]);
-    if (!res.rowCount) throw new NotFoundException('Contenedor no encontrado para esta empresa.');
-    return res.rows[0];
-  }
 }
