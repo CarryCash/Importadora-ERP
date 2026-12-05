@@ -90,6 +90,12 @@ export interface ImportAdminDetail {
     cancelled_at: string | null;
     cancel_reason: string | null;
     cancelled_by: string | null;
+    customs_regime: string | null;
+    inspection_channel: string | null;
+    senae_liquidation_number: string | null;
+    taxes_paid_at: string | null;
+    post_receipt_costs: number;
+    allocation_basis: string | null;
   };
   totals: { units: number; received: number; lines: number };
   receipts: Array<{ id: string; receipt_number: string; status: string; closed_at: string | null; warehouse: string | null; units: number; damaged: number }>;
@@ -99,6 +105,28 @@ export interface ImportAdminDetail {
   can_cancel: boolean;
   statuses: Record<string, string>;
   document_types: Record<string, string>;
+  costs: ImportCost[];
+  cost_concepts: Record<string, string>;
+  customs_regimes: Record<string, string>;
+  inspection_channels: Record<string, string>;
+}
+
+export interface ImportCost {
+  id: string;
+  concept: string;
+  description: string | null;
+  supplier_id: string | null;
+  supplier: string | null;
+  invoice_number: string | null;
+  invoice_date: string | null;
+  amount: number;
+  iva_rate: number;
+  iva_amount: number;
+  basis: 'fob' | 'weight' | 'volume' | 'units';
+  after_receipt: boolean;
+  sold_share: number | null;
+  created_at: string;
+  created_by: string | null;
 }
 
 /** Fecha (YYYY-MM-DD) de un valor de la base, sin correrse por la zona horaria. */

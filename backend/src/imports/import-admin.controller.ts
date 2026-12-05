@@ -1,6 +1,8 @@
 import { BadRequestException, Body, ConflictException, Controller, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
 import { Permissions } from '../auth/permissions.decorator';
 import { DatabaseService } from '../database/database.service';
+import { ALLOCATION_BASES, allocate, basisWeights, type AllocationBasis } from './import-liquidation';
+import { ImportsRepository } from './imports.repository';
 
 /*
  * Importaciones rehechas (D40, 2026-12-05, aprobado por el propietario).
@@ -46,6 +48,34 @@ const DOC_TYPES: Record<string, string> = {
   payment: 'Comprobante de pago al exterior',
   other: 'Otro',
 };
+/** Conceptos de gasto de una importación (facturas de terceros en Ecuador). */
+export const COST_CONCEPTS: Record<string, string> = {
+  customs_broker: 'Agente de aduana',
+  storage: 'Almacenaje / depósito temporal',
+  port: 'Gastos portuarios y de naviera',
+  demurrage: 'Demoraje / garantía de contenedor',
+  inland_transport: 'Transporte a bodega',
+  verification: 'Verificadora / inspección',
+  permits: 'Permisos (ARCSA, INEN, Agrocalidad)',
+  local_insurance: 'Seguro local',
+  bank: 'Gastos bancarios',
+  other: 'Otro',
+};
+export const CUSTOMS_REGIMES: Record<string, string> = {
+  '10': '10 · Importación para el consumo',
+  '20': '20 · Admisión temporal para reexportación en el mismo estado',
+  '21': '21 · Admisión temporal para perfeccionamiento activo',
+  '70': '70 · Depósito aduanero',
+  other: 'Otro',
+};
+export const INSPECTION_CHANNELS: Record<string, string> = {
+  automatic: 'Aforo automático',
+  electronic: 'Aforo electrónico',
+  documentary: 'Aforo documental',
+  physical: 'Aforo físico',
+};
+const r4 = (n: number) => Math.round((n + Number.EPSILON) * 10000) / 10000;
+
 const TRACKING_FIELDS = [
   'mode', 'freight_forwarder', 'customs_broker', 'container_number', 'seal_number', 'cargo_type', 'transport_document_type',
   'origin_port', 'transshipment_ports', 'destination_port', 'etd', 'actual_departure', 'temporary_depot', 'temporary_depot_entry',
@@ -55,7 +85,10 @@ const TRACKING_DATES = new Set(['etd', 'actual_departure', 'temporary_depot_entr
 
 @Injectable()
 export class ImportAdminService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly imports: ImportsRepository,
+  ) {}
 
   private status(raw: unknown) {
     const s = String(raw ?? '').toUpperCase();
@@ -128,7 +161,7 @@ export class ImportAdminService {
 
   async detail(companyId: string, id: string) {
     const head = await this.header(companyId, id);
-    const [totals, receipts, tracking] = await Promise.all([
+    const [totals, receipts, tracking, costs] = await Promise.all([
       this.db.query(
         `SELECT COALESCE(SUM(expected_quantity), 0)::int units, COALESCE(SUM(received_quantity), 0)::int received, COUNT(*)::int lines FROM import_items WHERE import_id = $1`,
         [id],
@@ -142,6 +175,13 @@ export class ImportAdminService {
         [companyId, id],
       ),
       this.tracking(companyId, id),
+      this.db.query(
+        `SELECT c.id, c.concept, c.description, c.supplier_id, COALESCE(s.name, c.supplier_name) supplier, c.invoice_number, c.invoice_date, c.amount, c.iva_rate,
+                c.iva_amount, c.basis, c.after_receipt, c.sold_share, c.created_at, u.full_name created_by
+         FROM import_costs c LEFT JOIN suppliers s ON s.id = c.supplier_id LEFT JOIN users u ON u.id = c.created_by
+         WHERE c.import_id = $1 AND c.company_id = $2 ORDER BY c.after_receipt, c.created_at`,
+        [id, companyId],
+      ),
     ]);
     const t = totals.rows[0];
     const openReceipt = receipts.rows.some((r) => ['in_progress', 'inspection', 'ready'].includes(r.status));
@@ -152,6 +192,8 @@ export class ImportAdminService {
         bl_number: head.bl_number, tracking_number: head.tracking_number, supplier_invoice_number: head.supplier_invoice_number,
         customs_declaration_number: head.customs_declaration_number, estimated_arrival: head.estimated_arrival, actual_arrival: head.actual_arrival,
         status_changed_at: head.status_changed_at, notes: head.notes, liquidated_at: head.liquidated_at,
+        customs_regime: head.customs_regime, inspection_channel: head.inspection_channel, senae_liquidation_number: head.senae_liquidation_number,
+        taxes_paid_at: head.taxes_paid_at, post_receipt_costs: Number(head.post_receipt_costs ?? 0), allocation_basis: head.allocation_basis,
         fob_value: Number(head.fob_value ?? 0), total_cost: head.total_cost === null ? null : Number(head.total_cost),
         cancelled_at: head.cancelled_at, cancel_reason: head.cancel_reason, cancelled_by: head.cancelled_by_name,
       },
@@ -163,6 +205,10 @@ export class ImportAdminService {
       can_cancel: head.status !== 'CANCELED' && t.received === 0 && !openReceipt,
       statuses: IMPORT_STATUS,
       document_types: DOC_TYPES,
+      costs: costs.rows.map((c) => ({ ...c, amount: Number(c.amount), iva_rate: Number(c.iva_rate), iva_amount: Number(c.iva_amount), sold_share: c.sold_share === null ? null : Number(c.sold_share) })),
+      cost_concepts: COST_CONCEPTS,
+      customs_regimes: CUSTOMS_REGIMES,
+      inspection_channels: INSPECTION_CHANNELS,
     };
   }
 
@@ -226,6 +272,10 @@ export class ImportAdminService {
       customs_declaration_number: text('customs_declaration_number', 60),
       notes: text('notes', 2000),
       estimated_arrival: date('estimated_arrival', 'La llegada estimada'),
+      customs_regime: body?.customs_regime === undefined ? undefined : CUSTOMS_REGIMES[String(body.customs_regime)] ? String(body.customs_regime) : null,
+      inspection_channel: body?.inspection_channel === undefined ? undefined : INSPECTION_CHANNELS[String(body.inspection_channel)] ? String(body.inspection_channel) : null,
+      senae_liquidation_number: text('senae_liquidation_number', 60),
+      taxes_paid_at: date('taxes_paid_at', 'La fecha de pago de tributos'),
       import_date: date('import_date', 'La fecha del pedido'),
     };
     if (cols.import_date === null) throw new BadRequestException('La fecha del pedido es obligatoria.');
@@ -342,6 +392,134 @@ export class ImportAdminService {
     return this.tracking(companyId, id);
   }
 
+  // ─── Gastos de la importación (D41) ──────────────────────────────────────
+  /**
+   * Registra un gasto (factura de un tercero). Antes de recibir se suma a la liquidación y cambia el
+   * costo de cada producto. Después de recibir ajusta el costo de lo recibido: los lotes en bodega
+   * suben su costo unitario y lo que falta recibir entra ya con el costo nuevo; lo ya vendido conserva
+   * su costo de venta y su parte queda anotada (sold_share) para tratarla como gasto del período.
+   */
+  async addCost(companyId: string, userId: string, id: string, body: any) {
+    const head = await this.header(companyId, id);
+    if (head.status === 'CANCELED') throw new ConflictException('La importación está anulada.');
+    const concept = COST_CONCEPTS[String(body?.concept ?? '')] ? String(body.concept) : null;
+    if (!concept) throw new BadRequestException('Elige el concepto del gasto.');
+    const amount = Number(String(body?.amount ?? '').replace(',', '.'));
+    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException('Escribe el monto sin IVA.');
+    const ivaRate = Number(body?.iva_rate ?? 0);
+    if (![0, 5, 15].includes(ivaRate)) throw new BadRequestException('El IVA del gasto es 0, 5 o 15 %.');
+    const basis = (ALLOCATION_BASES as string[]).includes(String(body?.basis)) ? (body.basis as AllocationBasis) : 'fob';
+    let supplierId: string | null = null;
+    if (body?.supplier_id) {
+      if (!UUID.test(String(body.supplier_id))) throw new BadRequestException('Proveedor no válido.');
+      const sup = (await this.db.query('SELECT id FROM suppliers WHERE id = $1 AND company_id = $2', [body.supplier_id, companyId])).rows[0];
+      if (!sup) throw new NotFoundException('Proveedor no encontrado.');
+      supplierId = sup.id;
+    }
+    const supplierName = supplierId ? null : String(body?.supplier_name ?? '').trim().slice(0, 200) || null;
+    const invoice = String(body?.invoice_number ?? '').trim().slice(0, 40) || null;
+    if (invoice && !/^\d{3}-\d{3}-\d{1,9}$/.test(invoice)) throw new BadRequestException('El número de factura tiene el formato 001-001-000000123.');
+    const invoiceDate = String(body?.invoice_date ?? '').trim() || null;
+    if (invoiceDate && !DATE.test(invoiceDate)) throw new BadRequestException('La fecha de la factura no es válida.');
+    const amount2 = r2(amount);
+    const iva = r2((amount2 * ivaRate) / 100);
+    const description = String(body?.description ?? '').trim().slice(0, 300) || null;
+
+    const client = await this.db.getPool().connect();
+    let costId: string;
+    let afterReceipt = false;
+    try {
+      await client.query('BEGIN');
+      await client.query('SELECT id FROM imports WHERE id = $1 AND company_id = $2 FOR UPDATE', [id, companyId]);
+      const items = (await client.query(
+        `SELECT id, product_id, expected_quantity::int quantity, received_quantity::int received, fob_amount, weight_kg, volume_m3 FROM import_items WHERE import_id = $1 ORDER BY created_at, id`,
+        [id],
+      )).rows;
+      const received = items.reduce((t: number, i: any) => t + Number(i.received), 0);
+      const open = (await client.query(`SELECT receipt_number FROM goods_receipts WHERE company_id = $1 AND source_type = 'import' AND source_id = $2 AND status IN ('in_progress', 'inspection', 'ready') LIMIT 1`, [companyId, id])).rows[0];
+      if (open) throw new ConflictException(`La recepción ${open.receipt_number} está abierta: termínala o anúlala antes de registrar gastos.`);
+      afterReceipt = received > 0;
+      // Se valida el reparto antes de guardar (por ejemplo, si falta el peso de los productos).
+      const weights = basisWeights(basis, items.map((i: any) => ({ fob: Number(i.fob_amount), quantity: Number(i.quantity), weight: Number(i.weight_kg), volume: Number(i.volume_m3) })), 'el gasto');
+      costId = (await client.query(
+        `INSERT INTO import_costs(company_id, import_id, concept, description, supplier_id, supplier_name, invoice_number, invoice_date, amount, iva_rate, iva_amount, basis, after_receipt, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14) RETURNING id`,
+        [companyId, id, concept, description, supplierId, supplierName, invoice, invoiceDate, amount2, ivaRate, iva, basis, afterReceipt, userId],
+      )).rows[0].id;
+      if (afterReceipt) {
+        const shares = allocate(amount2, weights);
+        let soldShare = 0;
+        for (const [i, item] of items.entries()) {
+          if (!shares[i]) continue;
+          const inc = r4(shares[i] / Number(item.quantity));
+          await client.query(
+            `UPDATE import_items SET unit_cost = unit_cost + $2, post_receipt_amount = post_receipt_amount + $3, landed_total = landed_total + $3,
+               local_costs_amount = local_costs_amount + $3 WHERE id = $1`,
+            [item.id, inc, shares[i]],
+          );
+          // Lotes ya recibidos de esta importación: sube su costo unitario.
+          const batches = (await client.query(
+            `UPDATE product_batches SET unit_cost = COALESCE(unit_cost, 0) + $3 WHERE import_id = $1 AND product_id = $2 RETURNING id`,
+            [id, item.product_id, inc],
+          )).rows.map((b: any) => b.id);
+          if (batches.length) {
+            const onHand = Number((await client.query('SELECT COALESCE(SUM(quantity), 0) q FROM inventory WHERE batch_id = ANY($1::uuid[])', [batches])).rows[0].q);
+            soldShare += Math.max(0, Number(item.received) - onHand) * inc;
+          }
+        }
+        await client.query('UPDATE import_costs SET sold_share = $2 WHERE id = $1', [costId, r2(soldShare)]);
+        await client.query(
+          `UPDATE imports SET total_cost = COALESCE(total_cost, 0) + $3, post_receipt_costs = post_receipt_costs + $3, updated_at = now() WHERE id = $1 AND company_id = $2`,
+          [id, companyId, amount2],
+        );
+      }
+      await this.event(client, companyId, userId, id, {
+        type: 'cost',
+        title: `Gasto: ${COST_CONCEPTS[concept]} ${amount2.toFixed(2)} USD${afterReceipt ? ' (ajusta el costo de lo recibido)' : ''}`,
+        description: [supplierName, invoice && `Factura ${invoice}`, description].filter(Boolean).join(' · ') || null,
+      });
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    if (!afterReceipt) {
+      // Antes de recibir: se vuelve a liquidar con los gastos detallados.
+      try {
+        await this.imports.updateLiquidation(companyId, id, {});
+      } catch (error) {
+        await this.db.query('DELETE FROM import_costs WHERE id = $1', [costId]);
+        throw error;
+      }
+    }
+    return this.detail(companyId, id);
+  }
+
+  /** Quita un gasto que todavía no se aplicó a mercadería recibida, y vuelve a liquidar. */
+  async removeCost(companyId: string, userId: string, id: string, costId: string) {
+    const cost = (await this.db.query('SELECT id, after_receipt, concept, amount FROM import_costs WHERE id = $1 AND import_id = $2 AND company_id = $3', [costId, id, companyId])).rows[0];
+    if (!cost) throw new NotFoundException('Gasto no encontrado.');
+    if (cost.after_receipt) throw new ConflictException('Ese gasto ya ajustó el costo de mercadería recibida: no se quita. Registra uno por la diferencia.');
+    const received = (await this.db.query('SELECT COALESCE(SUM(received_quantity), 0)::int n FROM import_items WHERE import_id = $1', [id])).rows[0].n;
+    if (received > 0) throw new ConflictException('Ya se recibió mercadería: la liquidación quedó fija y ese gasto no se puede quitar.');
+    await this.db.query('DELETE FROM import_costs WHERE id = $1', [costId]);
+    await this.imports.updateLiquidation(companyId, id, {});
+    const client = await this.db.getPool().connect();
+    try {
+      await client.query('BEGIN');
+      await this.event(client, companyId, userId, id, { type: 'cost', title: `Gasto quitado: ${COST_CONCEPTS[cost.concept] ?? cost.concept} ${Number(cost.amount).toFixed(2)} USD` });
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    return this.detail(companyId, id);
+  }
+
   async addEvent(companyId: string, userId: string, id: string, body: any) {
     await this.header(companyId, id);
     const title = String(body?.title ?? '').trim().slice(0, 160);
@@ -419,6 +597,12 @@ export class ImportAdminController {
 
   @Patch('imports/:id/tracking') @Permissions('imports.write')
   tracking(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.updateTracking(req.user.company_id, req.user.sub, id, body); }
+
+  @Post('imports/:id/costs') @Permissions('imports.write')
+  addCost(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.addCost(req.user.company_id, req.user.sub, id, body); }
+
+  @Post('imports/:id/costs/:costId/remove') @Permissions('imports.write')
+  removeCost(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Param('costId', ParseUUIDPipe) costId: string) { return this.service.removeCost(req.user.company_id, req.user.sub, id, costId); }
 
   @Post('imports/:id/events') @Permissions('imports.write')
   event(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.addEvent(req.user.company_id, req.user.sub, id, body); }

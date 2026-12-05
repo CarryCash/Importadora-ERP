@@ -6,7 +6,7 @@ import { ArrowLeft, Plus, Trash2 } from 'lucide-react';
 import { Button, Field, Input, PageHeader, Select, Skeleton, useFeedback } from '@/components/ui';
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
-import { INCOTERMS, liquidationApi, toNumber, type Liquidation, type LiquidationRequest } from '../_lib/liquidation';
+import { ALLOCATION_BASES, INCOTERMS, incotermIncludes, liquidationApi, toNumber, type AllocationBasis, type Liquidation, type LiquidationRequest } from '../_lib/liquidation';
 import { LiquidationSummary } from '../_lib/LiquidationSummary';
 import styles from '../_lib/imports.module.css';
 
@@ -39,6 +39,11 @@ interface Line {
   ad_valorem_rate: string;
   batch_number: string;
   expiration_date: string;
+  weight_kg: string;
+  volume_m3: string;
+  specific_duty_unit: string;
+  safeguard_rate: string;
+  ice_amount: string;
 }
 
 const listOf = <T,>(data: unknown): T[] =>
@@ -53,6 +58,20 @@ const newLine = (): Line => ({
   ad_valorem_rate: '0',
   batch_number: '',
   expiration_date: '',
+  weight_kg: '',
+  volume_m3: '',
+  specific_duty_unit: '',
+  safeguard_rate: '',
+  ice_amount: '',
+});
+
+/** Peso, volumen y tributos extra de una línea, como números. */
+const lineExtras = (line: Line) => ({
+  weight_kg: toNumber(line.weight_kg),
+  volume_m3: toNumber(line.volume_m3),
+  specific_duty_unit: toNumber(line.specific_duty_unit),
+  safeguard_rate: toNumber(line.safeguard_rate),
+  ice_amount: toNumber(line.ice_amount),
 });
 
 export default function NewImportPage() {
@@ -82,7 +101,10 @@ export default function NewImportPage() {
     local_costs: '',
     arcsa_taxes: '',
     isd_applies: true,
+    allocation_basis: 'fob' as AllocationBasis,
   });
+  // Peso, volumen y tributos menos comunes (arancel específico, salvaguardia, ICE): se muestran a pedido.
+  const [showMore, setShowMore] = useState(false);
   const [lines, setLines] = useState<Line[]>([newLine()]);
   const [liquidation, setLiquidation] = useState<Liquidation | null>(null);
   const [previewError, setPreviewError] = useState<string | null>(null);
@@ -93,13 +115,17 @@ export default function NewImportPage() {
   const setLine = (key: string, patch: Partial<Line>) => setLines((current) => current.map((line) => (line.key === key ? { ...line, ...patch } : line)));
 
   const incoterm = INCOTERMS.find((i) => i.code === header.incoterm);
+  const included = incotermIncludes(header.incoterm);
+  const basis = ALLOCATION_BASES.find((b) => b.code === header.allocation_basis);
   const validLines = lines.filter((line) => line.product_id && toNumber(line.quantity) > 0);
 
   const request: LiquidationRequest = {
     import_date: header.import_date,
+    incoterm: header.incoterm,
+    allocation_basis: header.allocation_basis,
     exchange_rate: header.currency === 'USD' ? 1 : toNumber(header.exchange_rate) || 1,
-    freight_cost: toNumber(header.freight_cost),
-    insurance_cost: toNumber(header.insurance_cost),
+    freight_cost: included.freight ? 0 : toNumber(header.freight_cost),
+    insurance_cost: included.insurance ? 0 : toNumber(header.insurance_cost),
     local_costs: toNumber(header.local_costs),
     arcsa_taxes: toNumber(header.arcsa_taxes),
     isd_applies: header.isd_applies,
@@ -107,6 +133,7 @@ export default function NewImportPage() {
       quantity: Math.round(toNumber(line.quantity)),
       fob_unit_price: toNumber(line.fob_unit_price),
       ad_valorem_rate: toNumber(line.ad_valorem_rate),
+      ...lineExtras(line),
     })),
   };
   // Clave estable: el efecto solo se dispara cuando cambian los datos que afectan al cálculo.
@@ -163,6 +190,7 @@ export default function NewImportPage() {
           quantity: Math.round(toNumber(line.quantity)),
           fob_unit_price: toNumber(line.fob_unit_price),
           ad_valorem_rate: toNumber(line.ad_valorem_rate),
+          ...lineExtras(line),
           batch_number: line.batch_number.trim(),
           expiration_date: line.expiration_date,
           warehouse_location: 'Central',
@@ -294,6 +322,25 @@ export default function NewImportPage() {
               <Field label="Vencimiento">
                 <Input type="date" value={line.expiration_date} onChange={(e) => setLine(line.key, { expiration_date: e.target.value })} />
               </Field>
+              {showMore && (
+                <>
+                  <Field label="Peso total (kg)">
+                    <Input inputMode="decimal" value={line.weight_kg} onChange={(e) => setLine(line.key, { weight_kg: e.target.value })} />
+                  </Field>
+                  <Field label="Volumen total (m³)">
+                    <Input inputMode="decimal" value={line.volume_m3} onChange={(e) => setLine(line.key, { volume_m3: e.target.value })} />
+                  </Field>
+                  <Field label="Arancel específico (USD c/u)">
+                    <Input inputMode="decimal" value={line.specific_duty_unit} onChange={(e) => setLine(line.key, { specific_duty_unit: e.target.value })} />
+                  </Field>
+                  <Field label="Salvaguardia %">
+                    <Input inputMode="decimal" value={line.safeguard_rate} onChange={(e) => setLine(line.key, { safeguard_rate: e.target.value })} />
+                  </Field>
+                  <Field label="ICE de la línea (USD)">
+                    <Input inputMode="decimal" value={line.ice_amount} onChange={(e) => setLine(line.key, { ice_amount: e.target.value })} />
+                  </Field>
+                </>
+              )}
               <Button
                 variant="ghost"
                 size="sm"
@@ -309,12 +356,19 @@ export default function NewImportPage() {
           <Button variant="secondary" icon={<Plus size={16} />} onClick={() => setLines((current) => [...current, newLine()])}>
             Agregar producto
           </Button>
+          <label className={styles.check}>
+            <input type="checkbox" checked={showMore} onChange={(e) => setShowMore(e.target.checked)} />
+            Peso, volumen y otros tributos (arancel específico, salvaguardia, ICE)
+          </label>
         </div>
       </section>
 
       <section className={styles.card}>
         <h2 className={styles.cardTitle}>3. Costos del embarque</h2>
-        <p className={styles.cardHint}>Se reparten entre los productos según su valor FOB. Si aún no tienes las facturas finales, pon un estimado: se puede reliquidar antes de recibir.</p>
+        <p className={styles.cardHint}>
+          El flete y el seguro se reparten según el criterio que elijas. Los gastos locales son un estimado: cuando lleguen las facturas
+          del agente, del almacenaje o del transporte, regístralas en la importación (pestaña Gastos) y reemplazan al estimado.
+        </p>
         <div className={styles.grid}>
           <Field label="Moneda de la factura">
             <Select value={header.currency} onChange={(e) => set({ currency: e.target.value, exchange_rate: e.target.value === 'USD' ? '1' : header.exchange_rate })}>
@@ -329,13 +383,18 @@ export default function NewImportPage() {
               <Input inputMode="decimal" value={header.exchange_rate} onChange={(e) => set({ exchange_rate: e.target.value })} />
             </Field>
           )}
-          <Field label="Flete internacional (USD)">
-            <Input inputMode="decimal" value={header.freight_cost} onChange={(e) => set({ freight_cost: e.target.value })} />
+          <Field label="Flete internacional (USD)" hint={included.freight ? `Incluido en el precio (${header.incoterm}).` : undefined}>
+            <Input inputMode="decimal" disabled={included.freight} value={included.freight ? '' : header.freight_cost} onChange={(e) => set({ freight_cost: e.target.value })} />
           </Field>
-          <Field label="Seguro (USD)">
-            <Input inputMode="decimal" value={header.insurance_cost} onChange={(e) => set({ insurance_cost: e.target.value })} />
+          <Field label="Seguro (USD)" hint={included.insurance ? `Incluido en el precio (${header.incoterm}).` : undefined}>
+            <Input inputMode="decimal" disabled={included.insurance} value={included.insurance ? '' : header.insurance_cost} onChange={(e) => set({ insurance_cost: e.target.value })} />
           </Field>
-          <Field label="Gastos locales (USD)" hint="Agente de aduana, transporte interno, bodegaje, demoraje.">
+          <Field label="Repartir flete y seguro" hint={basis?.hint}>
+            <Select value={header.allocation_basis} onChange={(e) => { set({ allocation_basis: e.target.value as AllocationBasis }); if (e.target.value === 'weight' || e.target.value === 'volume') setShowMore(true); }}>
+              {ALLOCATION_BASES.map((b) => <option key={b.code} value={b.code}>{b.label}</option>)}
+            </Select>
+          </Field>
+          <Field label="Gastos locales estimados (USD)" hint="Agente de aduana, transporte interno, bodegaje, demoraje.">
             <Input inputMode="decimal" value={header.local_costs} onChange={(e) => set({ local_costs: e.target.value })} />
           </Field>
           <Field label="Permisos (USD)" hint="ARCSA, INEN, Agrocalidad u otros de control previo.">

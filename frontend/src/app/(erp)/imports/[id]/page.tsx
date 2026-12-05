@@ -10,7 +10,9 @@ import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatDateTime, formatMoney, formatNumber } from '@/lib/format';
 import { ImportLiquidationPanel, type ImportDetail } from '../_lib/ImportLiquidationPanel';
+import { ALLOCATION_BASES, type AllocationBasis } from '../_lib/liquidation';
 import { FLOW, IMPORT_STATUS, MODE, TRANSPORT_DOC, day, isLate, type Expedition, type ImportAdminDetail, type Tracking } from '../_lib/imports';
+import type { SupplierList } from '../../suppliers/_lib/suppliers';
 import styles from '../../_bodega/bodega.module.css';
 
 /*
@@ -20,7 +22,7 @@ import styles from '../../_bodega/bodega.module.css';
  */
 
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
-type TabId = 'summary' | 'costs' | 'tracking';
+type TabId = 'summary' | 'costs' | 'expenses' | 'tracking';
 
 export default function ImportDetailPage() {
   const { id } = useParams<{ id: string }>();
@@ -118,11 +120,13 @@ export default function ImportDetailPage() {
         items={[
           { id: 'summary', label: 'Resumen' },
           { id: 'costs', label: 'Productos y costeo' },
+          { id: 'expenses', label: `Gastos${d.costs.length ? ` (${d.costs.length})` : ''}` },
           { id: 'tracking', label: `Seguimiento${d.tracking.events.length ? ` (${d.tracking.events.length})` : ''}` },
         ]}
       >
         {tab === 'summary' && <SummaryTab detail={d} canWrite={canWrite && !cancelled} onSaved={refresh} />}
         {tab === 'costs' && (costs.data ? <ImportLiquidationPanel details={costs.data} onChanged={refresh} /> : costs.error ? <p className={styles.warnBox}>{costs.error.message}</p> : <Skeleton height={240} />)}
+        {tab === 'expenses' && <ExpensesTab detail={d} canWrite={canWrite && !cancelled} onSaved={refresh} />}
         {tab === 'tracking' && <TrackingTab importId={imp.id} tracking={d.tracking} documentTypes={d.document_types} canWrite={canWrite && !cancelled} onSaved={refresh} />}
       </Tabs>
 
@@ -138,6 +142,8 @@ function SummaryTab({ detail, canWrite, onSaved }: { detail: ImportAdminDetail; 
     bl_number: imp.bl_number ?? '', tracking_number: imp.tracking_number ?? '', courier: imp.courier ?? '', country: imp.country ?? '',
     supplier_invoice_number: imp.supplier_invoice_number ?? '', customs_declaration_number: imp.customs_declaration_number ?? '',
     import_date: day(imp.import_date), estimated_arrival: day(imp.estimated_arrival), notes: imp.notes ?? '',
+    customs_regime: imp.customs_regime ?? '', inspection_channel: imp.inspection_channel ?? '', senae_liquidation_number: imp.senae_liquidation_number ?? '',
+    taxes_paid_at: day(imp.taxes_paid_at),
   };
   const [editing, setEditing] = useState(false);
   const [form, setForm] = useState(initial);
@@ -177,6 +183,20 @@ function SummaryTab({ detail, canWrite, onSaved }: { detail: ImportAdminDetail; 
               <Field label="Declaración aduanera (DAI)"><Input value={form.customs_declaration_number} onChange={(e) => set({ customs_declaration_number: e.target.value })} /></Field>
               <Field label="Fecha del pedido" required><Input type="date" value={form.import_date} onChange={(e) => set({ import_date: e.target.value })} /></Field>
               <Field label="Llegada estimada"><Input type="date" value={form.estimated_arrival} onChange={(e) => set({ estimated_arrival: e.target.value })} /></Field>
+              <Field label="Régimen aduanero">
+                <Select value={form.customs_regime} onChange={(e) => set({ customs_regime: e.target.value })}>
+                  <option value="">—</option>
+                  {Object.entries(detail.customs_regimes).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </Select>
+              </Field>
+              <Field label="Canal de aforo">
+                <Select value={form.inspection_channel} onChange={(e) => set({ inspection_channel: e.target.value })}>
+                  <option value="">—</option>
+                  {Object.entries(detail.inspection_channels).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+                </Select>
+              </Field>
+              <Field label="N.º de liquidación SENAE"><Input value={form.senae_liquidation_number} onChange={(e) => set({ senae_liquidation_number: e.target.value })} /></Field>
+              <Field label="Tributos pagados el"><Input type="date" value={form.taxes_paid_at} onChange={(e) => set({ taxes_paid_at: e.target.value })} /></Field>
             </div>
             <Field label="Notas"><Textarea rows={2} value={form.notes} onChange={(e) => set({ notes: e.target.value })} /></Field>
             <div className={styles.rowActions}>
@@ -198,6 +218,10 @@ function SummaryTab({ detail, canWrite, onSaved }: { detail: ImportAdminDetail; 
               {fact('Fecha del pedido', formatDate(imp.import_date))}
               {fact('Llegada estimada', imp.estimated_arrival ? formatDate(imp.estimated_arrival) : null)}
               {fact('Llegada real', imp.actual_arrival ? formatDate(imp.actual_arrival) : null)}
+              {fact('Régimen aduanero', imp.customs_regime ? detail.customs_regimes[imp.customs_regime] ?? imp.customs_regime : null)}
+              {fact('Canal de aforo', imp.inspection_channel ? detail.inspection_channels[imp.inspection_channel] : null)}
+              {fact('Liquidación SENAE', imp.senae_liquidation_number)}
+              {fact('Tributos pagados', imp.taxes_paid_at ? formatDate(imp.taxes_paid_at) : null)}
             </dl>
             {imp.notes && <p className={styles.muted}>Notas: {imp.notes}</p>}
             {canWrite && <Button variant="secondary" icon={<Pencil size={16} />} onClick={() => { setForm(initial); setEditing(true); }}>Editar datos</Button>}
@@ -386,6 +410,138 @@ function TrackingTab({ importId, tracking, documentTypes, canWrite, onSaved }: {
           </ul>
         )}
       </section>
+    </div>
+  );
+}
+
+/**
+ * Gastos de la importación (D41): una fila por factura de un tercero en Ecuador. Antes de recibir se
+ * suman a la liquidación (reemplazan al estimado); después de recibir ajustan el costo de lo recibido.
+ */
+function ExpensesTab({ detail, canWrite, onSaved }: { detail: ImportAdminDetail; canWrite: boolean; onSaved: () => void }) {
+  const { toast } = useFeedback();
+  const suppliers = useApiQuery<SupplierList>('/api/supplier-admin/suppliers?type=national&status=current&pageSize=100');
+  const empty = { concept: 'customs_broker', supplier_id: '', supplier_name: '', invoice_number: '', invoice_date: '', amount: '', iva_rate: '15', basis: 'fob' as AllocationBasis, description: '' };
+  const [form, setForm] = useState(empty);
+  const [saving, setSaving] = useState<string | null>(null);
+  const received = detail.totals.received > 0;
+  const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
+  const total = detail.costs.reduce((t, c) => t + c.amount, 0);
+  const iva = detail.costs.reduce((t, c) => t + c.iva_amount, 0);
+  const sold = detail.costs.reduce((t, c) => t + (c.sold_share ?? 0), 0);
+  const formatInvoice = (v: string) => {
+    const digits = v.replace(/\D/g, '').slice(0, 15);
+    return [digits.slice(0, 3), digits.slice(3, 6), digits.slice(6)].filter(Boolean).join('-');
+  };
+
+  async function add() {
+    setSaving('add');
+    try {
+      await api.post(`/api/import-admin/imports/${detail.import.id}/costs`, {
+        ...form,
+        supplier_id: form.supplier_id || null,
+        supplier_name: form.supplier_id ? null : form.supplier_name,
+        amount: form.amount.replace(',', '.'),
+        iva_rate: Number(form.iva_rate),
+      });
+      toast(received ? 'Gasto registrado: el costo de lo recibido se ajustó.' : 'Gasto registrado: la liquidación se recalculó.', 'success');
+      setForm(empty);
+      onSaved();
+    } catch (error) {
+      toast(message(error, 'No se pudo registrar el gasto.'), 'error');
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  async function remove(id: string) {
+    setSaving(id);
+    try {
+      await api.post(`/api/import-admin/imports/${detail.import.id}/costs/${id}/remove`, {});
+      toast('Gasto quitado: la liquidación se recalculó.', 'success');
+      onSaved();
+    } catch (error) {
+      toast(message(error, 'No se pudo quitar.'), 'error');
+    } finally {
+      setSaving(null);
+    }
+  }
+
+  return (
+    <div className={styles.tab}>
+      <p className={styles.note}>
+        <span>
+          {received
+            ? 'La mercadería ya se recibió: cada gasto nuevo sube el costo de lo que está en bodega, y lo que falta recibir entra con el costo nuevo. Lo ya vendido conserva su costo de venta; su parte se muestra aparte.'
+            : 'Registra cada factura (agente de aduana, almacenaje, transporte, demoraje…). Reemplazan al estimado de gastos locales y se reparten en el costo de cada producto.'}
+        </span>
+      </p>
+      {detail.costs.length > 0 && (
+        <div className={styles.tableWrap}>
+          <table className={styles.table}>
+            <thead><tr><th>Concepto</th><th>Proveedor / factura</th><th>Reparto</th><th className={styles.num}>Sin IVA</th><th className={styles.num}>IVA (crédito)</th><th /></tr></thead>
+            <tbody>
+              {detail.costs.map((c) => (
+                <tr key={c.id}>
+                  <td>{detail.cost_concepts[c.concept] ?? c.concept}<span className={styles.muted}>{c.description ?? ''}</span></td>
+                  <td>{c.supplier ?? '—'}<span className={styles.muted}>{[c.invoice_number, c.invoice_date && formatDate(c.invoice_date)].filter(Boolean).join(' · ')}</span></td>
+                  <td>
+                    {ALLOCATION_BASES.find((b) => b.code === c.basis)?.label ?? c.basis}
+                    {c.after_receipt && <span className={styles.muted}>Ajustó el costo después de recibir{c.sold_share ? ` · ${formatMoney(c.sold_share)} de lo ya vendido` : ''}</span>}
+                  </td>
+                  <td className={styles.num}>{formatMoney(c.amount)}</td>
+                  <td className={styles.num}>{formatMoney(c.iva_amount)}</td>
+                  <td className={styles.num}>{canWrite && !c.after_receipt && !received && <Button size="sm" variant="ghost" loading={saving === c.id} onClick={() => void remove(c.id)}>Quitar</Button>}</td>
+                </tr>
+              ))}
+            </tbody>
+            <tfoot>
+              <tr><th colSpan={3}>Total</th><th className={styles.num}>{formatMoney(total)}</th><th className={styles.num}>{formatMoney(iva)}</th><th /></tr>
+            </tfoot>
+          </table>
+          {sold > 0 && <p className={styles.warnBox}>{formatMoney(sold)} de los ajustes corresponden a unidades que ya se vendieron: no cambian su costo de venta; tómalos como gasto del período.</p>}
+        </div>
+      )}
+      {canWrite && (
+        <section className={styles.card}>
+          <h3>Registrar gasto</h3>
+          <div className={styles.grid3}>
+            <Field label="Concepto">
+              <Select value={form.concept} onChange={(e) => set({ concept: e.target.value })}>
+                {Object.entries(detail.cost_concepts).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+              </Select>
+            </Field>
+            <Field label="Proveedor (nacional)" hint="Si no está registrado, escribe el nombre abajo.">
+              <Select value={form.supplier_id} onChange={(e) => set({ supplier_id: e.target.value })}>
+                <option value="">— Otro —</option>
+                {(suppliers.data?.items ?? []).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </Select>
+            </Field>
+            {!form.supplier_id && <Field label="Nombre del proveedor"><Input value={form.supplier_name} onChange={(e) => set({ supplier_name: e.target.value })} /></Field>}
+            <Field label="N.º de factura"><Input value={form.invoice_number} placeholder="001-001-000000123" onChange={(e) => set({ invoice_number: formatInvoice(e.target.value) })} /></Field>
+            <Field label="Fecha de la factura"><Input type="date" value={form.invoice_date} onChange={(e) => set({ invoice_date: e.target.value })} /></Field>
+            <Field label="Monto sin IVA (USD)" required><Input inputMode="decimal" value={form.amount} onChange={(e) => set({ amount: e.target.value })} /></Field>
+            <Field label="IVA de la factura">
+              <Select value={form.iva_rate} onChange={(e) => set({ iva_rate: e.target.value })}>
+                <option value="15">15 %</option>
+                <option value="5">5 %</option>
+                <option value="0">0 %</option>
+              </Select>
+            </Field>
+            <Field label="Repartir" hint={ALLOCATION_BASES.find((b) => b.code === form.basis)?.hint}>
+              <Select value={form.basis} onChange={(e) => set({ basis: e.target.value as AllocationBasis })}>
+                {ALLOCATION_BASES.map((b) => <option key={b.code} value={b.code}>{b.label}</option>)}
+              </Select>
+            </Field>
+            <Field label="Detalle"><Input value={form.description} onChange={(e) => set({ description: e.target.value })} /></Field>
+          </div>
+          <div className={styles.rowActions}>
+            <Button icon={<Plus size={16} />} loading={saving === 'add'} disabled={!(Number(form.amount.replace(',', '.')) > 0)} onClick={() => void add()}>
+              {received ? 'Registrar y ajustar costo' : 'Registrar gasto'}
+            </Button>
+          </div>
+        </section>
+      )}
     </div>
   );
 }

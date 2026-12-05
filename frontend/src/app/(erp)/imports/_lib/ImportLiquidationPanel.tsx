@@ -2,10 +2,10 @@
 
 import { useState } from 'react';
 import { Calculator } from 'lucide-react';
-import { Badge, Button, Dialog, Field, Input, useFeedback } from '@/components/ui';
+import { Badge, Button, Dialog, Field, Input, Select, useFeedback } from '@/components/ui';
 import { ApiError } from '@/lib/api/client';
 import { formatDateTime, formatMoney } from '@/lib/format';
-import { liquidationApi, toNumber, type Liquidation } from './liquidation';
+import { ALLOCATION_BASES, INCOTERMS, incotermIncludes, liquidationApi, toNumber, type AllocationBasis, type Liquidation } from './liquidation';
 import { LiquidationSummary } from './LiquidationSummary';
 import styles from './imports.module.css';
 
@@ -16,6 +16,13 @@ interface ImportItem {
   batch_number?: string;
   quantity: number;
   received_quantity?: number;
+  weight_kg?: number;
+  volume_m3?: number;
+  specific_duty_unit?: number;
+  specific_duty_amount?: number;
+  safeguard_rate?: number;
+  safeguard_amount?: number;
+  ice_amount?: number;
   unit_cost: number;
   fob_unit_price: number;
   ad_valorem_rate: number;
@@ -35,6 +42,12 @@ interface ImportItem {
 export interface ImportDetail {
   id: string;
   liquidation_method?: string;
+  incoterm?: string | null;
+  allocation_basis?: string | null;
+  has_detailed_costs?: boolean;
+  specific_duty_cost?: number | string;
+  safeguard_cost?: number | string;
+  ice_cost?: number | string;
   liquidated_at?: string | null;
   can_reliquidate?: boolean;
   customs_declaration_number?: string | null;
@@ -68,6 +81,9 @@ function storedLiquidation(details: ImportDetail): Liquidation {
     insurance_amount: n(item.insurance_amount),
     cif_amount: n(item.cif_amount),
     ad_valorem_amount: n(item.ad_valorem_amount),
+    specific_duty_amount: n(item.specific_duty_amount),
+    safeguard_amount: n(item.safeguard_amount),
+    ice_amount: n(item.ice_amount),
     fodinfa_amount: n(item.fodinfa_amount),
     isd_amount: n(item.isd_amount),
     local_costs_amount: n(item.local_costs_amount),
@@ -80,6 +96,8 @@ function storedLiquidation(details: ImportDetail): Liquidation {
   const iva = n(details.iva_cost);
   return {
     params: { fodinfa_rate: n(details.fodinfa_rate), isd_rate: n(details.isd_rate), import_iva_rate: n(details.import_iva_rate) },
+    basis: (details.allocation_basis ?? 'fob') as AllocationBasis,
+    detailed_costs: Boolean(details.has_detailed_costs),
     lines,
     totals: {
       fob: n(details.fob_value),
@@ -87,9 +105,12 @@ function storedLiquidation(details: ImportDetail): Liquidation {
       insurance: n(details.insurance_cost),
       cif: sum('cif_amount'),
       ad_valorem: n(details.customs_taxes),
+      specific_duty: n(details.specific_duty_cost),
+      safeguard: n(details.safeguard_cost),
+      ice: n(details.ice_cost),
       fodinfa: n(details.fodinfa_cost),
       isd: n(details.isd_cost),
-      local_costs: Math.round((n(details.local_costs) + n(details.arcsa_taxes)) * 100) / 100,
+      local_costs: sum('local_costs_amount'),
       landed_cost: landed,
       iva_credit: iva,
       cash_out: Math.round((landed + iva) * 100) / 100,
@@ -148,9 +169,17 @@ function ReliquidateDialog({ details, legacy, onClose, onSaved }: { details: Imp
     local_costs: String(toNumber(details.local_costs as string)),
     arcsa_taxes: String(toNumber(details.arcsa_taxes as string)),
     isd_applies: details.isd_applies !== false,
+    incoterm: details.incoterm ?? 'FOB',
+    allocation_basis: (details.allocation_basis ?? 'fob') as AllocationBasis,
   });
+  const included = incotermIncludes(form.incoterm);
   const [items, setItems] = useState(
-    details.items.map((item) => ({ id: item.id, name: item.product_name, quantity: item.quantity, fob_unit_price: String(item.fob_unit_price || ''), ad_valorem_rate: String(item.ad_valorem_rate ?? 0) })),
+    details.items.map((item) => ({
+      id: item.id, name: item.product_name, quantity: item.quantity, fob_unit_price: String(item.fob_unit_price || ''), ad_valorem_rate: String(item.ad_valorem_rate ?? 0),
+      weight_kg: String(toNumber(item.weight_kg as number) || ''), volume_m3: String(toNumber(item.volume_m3 as number) || ''),
+      specific_duty_unit: String(toNumber(item.specific_duty_unit as number) || ''), safeguard_rate: String(toNumber(item.safeguard_rate as number) || ''),
+      ice_amount: String(toNumber(item.ice_amount as number) || ''),
+    })),
   );
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((current) => ({ ...current, ...patch }));
@@ -165,12 +194,18 @@ function ReliquidateDialog({ details, legacy, onClose, onSaved }: { details: Imp
       await liquidationApi.update(details.id, {
         customs_declaration_number: form.customs_declaration_number,
         exchange_rate: toNumber(form.exchange_rate) || 1,
-        freight_cost: toNumber(form.freight_cost),
-        insurance_cost: toNumber(form.insurance_cost),
+        freight_cost: included.freight ? 0 : toNumber(form.freight_cost),
+        insurance_cost: included.insurance ? 0 : toNumber(form.insurance_cost),
         local_costs: toNumber(form.local_costs),
         arcsa_taxes: toNumber(form.arcsa_taxes),
         isd_applies: form.isd_applies,
-        items: items.map((item) => ({ id: item.id, fob_unit_price: toNumber(item.fob_unit_price), ad_valorem_rate: toNumber(item.ad_valorem_rate) })),
+        incoterm: form.incoterm,
+        allocation_basis: form.allocation_basis,
+        items: items.map((item) => ({
+          id: item.id, fob_unit_price: toNumber(item.fob_unit_price), ad_valorem_rate: toNumber(item.ad_valorem_rate),
+          weight_kg: toNumber(item.weight_kg), volume_m3: toNumber(item.volume_m3), specific_duty_unit: toNumber(item.specific_duty_unit),
+          safeguard_rate: toNumber(item.safeguard_rate), ice_amount: toNumber(item.ice_amount),
+        })),
       });
       toast('Liquidación actualizada: los costos unitarios se recalcularon.', 'success');
       onSaved();
@@ -207,17 +242,27 @@ function ReliquidateDialog({ details, legacy, onClose, onSaved }: { details: Imp
           <Field label="Tipo de cambio (USD por unidad)">
             <Input inputMode="decimal" value={form.exchange_rate} onChange={(e) => set({ exchange_rate: e.target.value })} />
           </Field>
-          <Field label="Flete internacional">
-            <Input inputMode="decimal" value={form.freight_cost} onChange={(e) => set({ freight_cost: e.target.value })} />
+          <Field label="Incoterm">
+            <Select value={form.incoterm} onChange={(e) => set({ incoterm: e.target.value })}>
+              {INCOTERMS.map((i) => <option key={i.code} value={i.code}>{i.label}</option>)}
+            </Select>
           </Field>
-          <Field label="Seguro">
-            <Input inputMode="decimal" value={form.insurance_cost} onChange={(e) => set({ insurance_cost: e.target.value })} />
+          <Field label="Flete internacional" hint={included.freight ? `Incluido en el precio (${form.incoterm}).` : undefined}>
+            <Input inputMode="decimal" disabled={included.freight} value={included.freight ? '' : form.freight_cost} onChange={(e) => set({ freight_cost: e.target.value })} />
           </Field>
-          <Field label="Gastos locales">
-            <Input inputMode="decimal" value={form.local_costs} onChange={(e) => set({ local_costs: e.target.value })} />
+          <Field label="Seguro" hint={included.insurance ? `Incluido en el precio (${form.incoterm}).` : undefined}>
+            <Input inputMode="decimal" disabled={included.insurance} value={included.insurance ? '' : form.insurance_cost} onChange={(e) => set({ insurance_cost: e.target.value })} />
           </Field>
-          <Field label="Permisos (ARCSA, INEN…)">
-            <Input inputMode="decimal" value={form.arcsa_taxes} onChange={(e) => set({ arcsa_taxes: e.target.value })} />
+          <Field label="Repartir flete y seguro" hint={ALLOCATION_BASES.find((b) => b.code === form.allocation_basis)?.hint}>
+            <Select value={form.allocation_basis} onChange={(e) => set({ allocation_basis: e.target.value as AllocationBasis })}>
+              {ALLOCATION_BASES.map((b) => <option key={b.code} value={b.code}>{b.label}</option>)}
+            </Select>
+          </Field>
+          <Field label="Gastos locales estimados" hint={details.has_detailed_costs ? 'No se usa: la importación ya tiene gastos registrados.' : 'Se reemplaza al registrar los gastos reales.'}>
+            <Input inputMode="decimal" disabled={Boolean(details.has_detailed_costs)} value={form.local_costs} onChange={(e) => set({ local_costs: e.target.value })} />
+          </Field>
+          <Field label="Permisos estimados (ARCSA, INEN…)">
+            <Input inputMode="decimal" disabled={Boolean(details.has_detailed_costs)} value={form.arcsa_taxes} onChange={(e) => set({ arcsa_taxes: e.target.value })} />
           </Field>
         </div>
         <label className={styles.check}>
@@ -231,6 +276,11 @@ function ReliquidateDialog({ details, legacy, onClose, onSaved }: { details: Imp
               <th className={styles.num}>Cantidad</th>
               <th>Precio unitario factura</th>
               <th>Ad valorem %</th>
+              <th>Peso (kg)</th>
+              <th>Volumen (m³)</th>
+              <th>Específico c/u</th>
+              <th>Salvaguardia %</th>
+              <th>ICE (USD)</th>
             </tr>
           </thead>
           <tbody>
@@ -254,6 +304,16 @@ function ReliquidateDialog({ details, legacy, onClose, onSaved }: { details: Imp
                     onChange={(e) => setItems((current) => current.map((it, i) => (i === index ? { ...it, ad_valorem_rate: e.target.value } : it)))}
                   />
                 </td>
+                {(['weight_kg', 'volume_m3', 'specific_duty_unit', 'safeguard_rate', 'ice_amount'] as const).map((k) => (
+                  <td key={k}>
+                    <Input
+                      aria-label={`${k} de ${item.name}`}
+                      inputMode="decimal"
+                      value={item[k]}
+                      onChange={(e) => setItems((current) => current.map((it, i) => (i === index ? { ...it, [k]: e.target.value } : it)))}
+                    />
+                  </td>
+                ))}
               </tr>
             ))}
           </tbody>
