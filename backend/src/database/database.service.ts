@@ -1,5 +1,12 @@
 import { Injectable, OnModuleInit, OnModuleDestroy, Logger } from '@nestjs/common';
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
+
+/**
+ * NUMERIC llega como número de JavaScript (D54). Desde que las cantidades admiten decimales
+ * (metros, kilos), un texto como '2.500' rompería las sumas; los montos (14,2) y cantidades (14,3)
+ * caben sin pérdida en un double.
+ */
+types.setTypeParser(1700, (value: string) => (value === null ? (null as unknown as number) : parseFloat(value)));
 
 @Injectable()
 export class DatabaseService implements OnModuleInit, OnModuleDestroy {

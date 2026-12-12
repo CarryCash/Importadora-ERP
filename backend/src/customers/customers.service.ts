@@ -1,27 +1,20 @@
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { CustomersRepository } from './customers.repository';
+import { validEcuadorIdentification } from '../tax/identification';
+import { SriTaxpayerService } from '../tax/sri-taxpayer';
 
-export function validEcuadorIdentification(type:string,value:string){
-  if(type==='PASAPORTE'||type==='OTHER')return Boolean(value.trim());
-  if(!/^\d+$/.test(value))return false;
-  const checkCedula=(cedula:string)=>{if(cedula.length!==10)return false;const province=Number(cedula.slice(0,2)),third=Number(cedula[2]);if(province<1||province>24||third>5)return false;const sum=[2,1,2,1,2,1,2,1,2].reduce((total,coefficient,index)=>{let digit=Number(cedula[index])*coefficient;if(digit>=10)digit-=9;return total+digit;},0);return ((10-sum%10)%10)===Number(cedula[9]);};
-  if(type==='CEDULA')return checkCedula(value);
-  if(type!=='RUC'||value.length!==13||!value.endsWith('001'))return false;
-  const province=Number(value.slice(0,2)),third=Number(value[2]);if(province<1||province>24)return false;
-  if(third<6)return checkCedula(value.slice(0,10));
-  const weights=third===6?[3,2,7,6,5,4,3,2]:third===9?[4,3,2,7,6,5,4,3,2]:null;if(!weights)return false;
-  const verifierIndex=third===6?8:9,verifier=Number(value[verifierIndex]),sum=weights.reduce((total,weight,index)=>total+Number(value[index])*weight,0);return ((11-sum%11)%11)===verifier;
-}
+// La regla vive en tax/identification.ts (D65); se reexporta para no romper importaciones antiguas.
+export { validEcuadorIdentification };
 
 @Injectable()
 export class CustomersService {
-  constructor(private readonly repository: CustomersRepository) {}
+  constructor(private readonly repository: CustomersRepository, private readonly sri: SriTaxpayerService) {}
   
   async create(companyId:string,userId:string,dto: any) {
     if(!String(dto.name||'').trim())throw new BadRequestException('Indica el nombre o razón social del cliente.');
     if(!['natural','legal'].includes(dto.party_type||'natural'))throw new BadRequestException('Selecciona persona natural o jurídica.');
     if(!['RUC','CEDULA','PASAPORTE','OTHER'].includes(String(dto.identification_type||'').toUpperCase()))throw new BadRequestException('Tipo de identificación no válido.');
-    if(dto.identification_number&&!validEcuadorIdentification(String(dto.identification_type||'').toUpperCase(),String(dto.identification_number).trim()))throw new BadRequestException('La identificación no pasa la validación de formato y dígito verificador.');
+    if(dto.identification_number)await this.sri.assertIdentification(companyId,userId,String(dto.identification_type||'').toUpperCase(),String(dto.identification_number).trim(),'La identificación no pasa la validación de formato y dígito verificador.');
     const creditLimit=Number(dto.credit_limit||0),discount=Number(dto.default_discount||0);
     if(!Number.isFinite(creditLimit)||creditLimit<0||!Number.isFinite(discount)||discount<0||discount>100)throw new BadRequestException('Cupo o descuento no válido.');
     if(creditLimit>0||Number(dto.payment_terms)>0)throw new BadRequestException('El crédito inicial es cero; registra el cliente y solicita el cupo desde la gestión de crédito.');
@@ -71,7 +64,7 @@ export class CustomersService {
 
   async update(companyId:string,userId:string,id: string, dto: any) {
     if(dto.credit_limit!==undefined||dto.payment_terms!==undefined)throw new BadRequestException('Los cambios de cupo y plazo se guardan en la gestión de crédito.');
-    const type=String(dto.identification_type||'OTHER').toUpperCase();if(dto.identification_number&&!validEcuadorIdentification(type,String(dto.identification_number).trim()))throw new BadRequestException('La identificación no pasa la validación de formato y dígito verificador.');
+    const type=String(dto.identification_type||'OTHER').toUpperCase();if(dto.identification_number)await this.sri.assertIdentification(companyId,userId,type,String(dto.identification_number).trim(),'La identificación no pasa la validación de formato y dígito verificador.');
     const profile = this.taxProfile(dto);
     const { sri_regime: _regime, ...rest } = dto;
     const updated = await this.repository.update(companyId,userId,id, rest);

@@ -5,6 +5,7 @@ import { Store } from 'lucide-react';
 import { Button, Field, Input } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
 import styles from '../register.module.css';
+import { rememberCredential } from '../offline';
 
 /**
  * Login del punto de venta. Es independiente del ERP: guarda su propia sesión, así un
@@ -38,6 +39,8 @@ export function PosLogin({ notice }: { notice?: string }) {
         setError('Este usuario no tiene acceso al punto de venta. Pide al administrador el rol de cajero.');
         return;
       }
+      // D79: huella de la clave para poder abrir la caja sin servidor (solo si la empresa lo permite).
+      if (data.user?.id) void rememberCredential(data.user.id, password);
       login(data.access_token, data.user);
     } catch {
       setError('No se pudo conectar con el servidor.');

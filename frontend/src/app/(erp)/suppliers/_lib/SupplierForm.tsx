@@ -6,6 +6,8 @@ import { Button, Dialog, Field, Input, Select, useFeedback } from '@/components/
 import { api, ApiError } from '@/lib/api/client';
 import { BANKS_EC, CURRENCIES, INCOTERMS, PROVINCES, TAXPAYER, retentionNote, taxpayerFromRuc, validRuc, type SupplierDetail, type SupplierType } from './suppliers';
 import styles from './suppliers.module.css';
+import { SriLookup } from '@/components/SriLookup';
+import { splitSriAddress, type SriTaxpayer } from '@/lib/sri';
 
 /*
  * Formulario corto del proveedor. Nacional: RUC validado y perfil tributario SRI.
@@ -61,6 +63,23 @@ export function SupplierForm({ type, detail, onClose, onSaved }: { type: Supplie
   const rucDigits = form.tax_id.replace(/\D/g, '');
   const rucOk = rucDigits.length === 13 ? validRuc(rucDigits) : null;
   const bank = s?.bank;
+
+  /** Copia lo que trae el SRI (D65); se puede corregir antes de guardar. */
+  function fillFromSri(t: SriTaxpayer) {
+    const place = splitSriAddress(t.address);
+    const taxpayer = t.sri_regime === 'RIMPE_EMPRENDEDOR' ? 'rimpe_emprendedor' : t.sri_regime === 'RIMPE_NEGOCIO_POPULAR' ? 'rimpe_negocio_popular' : t.party_type === 'legal' ? 'sociedad' : t.party_type === 'natural' ? 'persona_natural' : '';
+    set({
+      ...(t.legal_name ? { legal_name: t.legal_name } : {}),
+      ...(t.trade_name ? { trade_name: t.trade_name } : {}),
+      ...(taxpayer ? { taxpayer_type: taxpayer } : {}),
+      ...(t.accounting_required !== null ? { keeps_accounting: t.accounting_required } : {}),
+      ...(t.withholding_agent !== null ? { withholding_agent: t.withholding_agent } : {}),
+      ...(t.special_taxpayer !== null ? { special_taxpayer: t.special_taxpayer } : {}),
+      ...(place.province ? { province: place.province } : {}),
+      ...(place.city ? { city: place.city } : {}),
+      ...(place.street ? { address: place.street } : {}),
+    });
+  }
 
   async function save() {
     if (national && !validRuc(rucDigits)) return toast('Revisa el RUC: debe tener 13 dígitos, terminar en 001 y pasar la verificación del SRI.', 'error');
@@ -177,6 +196,7 @@ export function SupplierForm({ type, detail, onClose, onSaved }: { type: Supplie
               </Field>
             )}
           </div>
+          {national && <SriLookup key={rucDigits} number={rucOk ? rucDigits : ''} onFound={fillFromSri} />}
           {national && (
             <>
               <div className={styles.grid3}>

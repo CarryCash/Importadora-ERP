@@ -1,10 +1,14 @@
-import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AccountingService } from '../accounting/accounting.service';
 import { DatabaseService } from '../database/database.service';
 import { claimLogisticsRequest, completeLogisticsRequest, decrementInventory } from '../common/logistics-idempotency';
 
 @Injectable()
 export class ReceivingRepository {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly accounting?: AccountingService,
+  ) {}
 
 
   async createPurchaseOrder(companyId: string, userId: string, data: any) {
@@ -260,6 +264,8 @@ export class ReceivingRepository {
       if (receipt.source_type==='purchase_order') await client.query(`UPDATE purchase_orders SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM purchase_order_items WHERE purchase_order_id=$1 AND received_quantity<ordered_quantity) THEN 'received' WHEN EXISTS(SELECT 1 FROM purchase_order_items WHERE purchase_order_id=$1 AND received_quantity>0) THEN 'partial' ELSE status END,updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND company_id=$2`,[receipt.source_id,companyId]);
       if (receipt.source_type==='import') await client.query(`UPDATE imports SET status=CASE WHEN NOT EXISTS(SELECT 1 FROM import_items WHERE import_id=$1 AND received_quantity<expected_quantity) THEN 'WAREHOUSE' ELSE 'PARTIAL' END,actual_arrival=COALESCE(actual_arrival,CURRENT_DATE),updated_at=CURRENT_TIMESTAMP WHERE id=$1 AND company_id=$2`,[receipt.source_id,companyId]);
       await client.query("UPDATE goods_receipts SET status='closed',closed_by=$1,closed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=$2 AND company_id=$3",[userId,receiptId,companyId]);
+      // Asiento D73: la mercadería de una compra o importación pasa de tránsito a Inventario.
+      await this.accounting?.recordReceipt(client,companyId,receiptId,userId);
       await completeLogisticsRequest(client,companyId,'receiving.close',idempotencyKey,payload,{id:receiptId});
       await client.query('COMMIT');
       return this.getReceipt(companyId,receiptId);

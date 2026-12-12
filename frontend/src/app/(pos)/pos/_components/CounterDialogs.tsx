@@ -1,21 +1,27 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Ban, Printer, RotateCcw, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
+import { Ban, PauseCircle, Printer, RotateCcw, ShieldCheck, Trash2, UserPlus } from 'lucide-react';
 import { Badge, Button, Dialog, Field, Input, Select, Skeleton, useFeedback } from '@/components/ui';
 import { ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { validateEcuadorianID } from '@/lib/ecuador-id-validator';
+import { SriLookup } from '@/components/SriLookup';
+import { splitSriAddress, type SriTaxpayer } from '@/lib/sri';
 import { formatDateTime, formatMoney, formatNumber } from '@/lib/format';
 import {
   PAYMENT_LABELS,
   posApi,
   type Authorization,
+  type CardIntent,
   type CartLine,
   type IdentificationType,
   type PosCustomer,
+  type PosReason,
+  type ServerHeldSale,
   type SessionSale,
 } from '../pos-api';
+import { agentCard } from '../hardware';
 import styles from '../register.module.css';
 
 const message = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
@@ -105,6 +111,15 @@ export function CustomerDialog({
   const nameError = name.trim().length < 3 ? 'Escribe el nombre o la razón social.' : null;
   const emailError = email.trim() && !/^\S+@\S+\.\S+$/.test(email.trim()) ? 'Correo no válido.' : null;
 
+  /** Datos del SRI (D65): nombre siempre; dirección solo si el cajero no escribió otra. */
+  function fillFromSri(t: SriTaxpayer) {
+    if (t.legal_name) setName(t.legal_name);
+    if (type === 'RUC' && !address.trim()) {
+      const street = splitSriAddress(t.address).street;
+      if (street) setAddress(street);
+    }
+  }
+
   async function create() {
     setTouched(true);
     if (idError || nameError || emailError) return;
@@ -176,6 +191,7 @@ export function CustomerDialog({
               />
             </Field>
           </div>
+          {type !== 'PASAPORTE' && <SriLookup key={`${type}-${number}`} number={idError ? '' : number} onFound={fillFromSri} compact autoRun />}
           <Field label={type === 'RUC' ? 'Razón social o nombre' : 'Nombres y apellidos'} error={touched && nameError ? nameError : undefined}>
             <Input value={name} onChange={(e) => setName(e.target.value)} />
           </Field>
@@ -278,7 +294,8 @@ export function DiscountDialog({
   const [value, setValue] = useState(initial ? String(initial) : '');
   const parsed = Number(value.replace(',', '.'));
   const percent = value.trim() === '' ? 0 : mode === 'percent' ? parsed : base > 0 ? (parsed / base) * 100 : NaN;
-  const rounded = Math.round(percent * 100) / 100;
+  // En dólares se guarda el % con 6 decimales para que el descuento dé exacto el valor escrito (D51).
+  const rounded = mode === 'amount' ? Math.round(percent * 1e6) / 1e6 : Math.round(percent * 100) / 100;
   const invalid = !Number.isFinite(rounded) || rounded < 0 || rounded > 100;
 
   const apply = () => !invalid && onApply(rounded);
@@ -414,6 +431,7 @@ export function SupervisorDialog({
 
 /* ─── Ventas en espera ────────────────────────────────────────────────────── */
 
+/** Venta aparcada en el navegador antes de D53: solo se usa para subirla al servidor. */
 export interface HeldSale {
   id: string;
   held_at: string;
@@ -424,42 +442,165 @@ export interface HeldSale {
   price_list_id: string | null;
 }
 
-/** Ventas aparcadas en esta caja (se guardan en el navegador de la caja). */
+/** Dejar la venta en espera: observaciones para quien la retome (el número lo da el servidor). */
+export function HoldDialog({
+  number,
+  units,
+  total,
+  onCancel,
+  onHold,
+}: {
+  number: string | null;
+  units: number;
+  total: number;
+  onCancel: () => void;
+  onHold: (notes: string) => Promise<void>;
+}) {
+  const [notes, setNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function save() {
+    setSaving(true);
+    setError(null);
+    try {
+      await onHold(notes);
+    } catch (err) {
+      setError(message(err, 'No se pudo dejar la venta en espera.'));
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={onCancel}
+      dismissible={!saving}
+      title={number ? `Volver a dejar en espera ${number}` : 'Dejar venta en espera'}
+      description={`${formatNumber(units)} artículos · ${formatMoney(total)}. Cualquier cajero de la sucursal la puede retomar.`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onCancel} disabled={saving}>Volver</Button>
+          <Button icon={<PauseCircle size={16} />} loading={saving} onClick={() => void save()}>Dejar en espera</Button>
+        </>
+      }
+    >
+      <form
+        className={styles.stack}
+        onSubmit={(event) => {
+          event.preventDefault();
+          void save();
+        }}
+      >
+        <Field label="Observaciones (opcional)" hint="Ej.: vuelve a las 4 con el dinero; falta escoger el color.">
+          <Input value={notes} onChange={(e) => setNotes(e.target.value.slice(0, 500))} data-autofocus />
+        </Field>
+        {error && <p className={styles.error} role="alert">{error}</p>}
+        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
+      </form>
+    </Dialog>
+  );
+}
+
+/** Ventas en espera de la sucursal (servidor, D53): retomar o descartar con motivo. */
 export function HeldSalesDialog({
   held,
   onClose,
   onResume,
-  onDiscard,
+  onChanged,
 }: {
-  held: HeldSale[];
+  held: ServerHeldSale[];
   onClose: () => void;
-  onResume: (sale: HeldSale) => void;
-  onDiscard: (id: string) => void;
+  onResume: (sale: ServerHeldSale) => void;
+  onChanged: () => Promise<void> | void;
 }) {
+  const { toast } = useFeedback();
+  const [discarding, setDiscarding] = useState<ServerHeldSale | null>(null);
+  const [reason, setReason] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  async function discard() {
+    if (!discarding || reason.trim().length < 3) return;
+    setSaving(true);
+    try {
+      await posApi.discardHeld(discarding.id, reason.trim());
+      toast(`${discarding.hold_number} descartada.`, 'success');
+      setDiscarding(null);
+      setReason('');
+      await onChanged();
+    } catch (err) {
+      toast(message(err, 'No se pudo descartar.'), 'error');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (discarding) {
+    return (
+      <Dialog
+        open
+        onClose={() => setDiscarding(null)}
+        dismissible={!saving}
+        title={`Descartar ${discarding.hold_number}`}
+        description="Queda en el historial como descartada; no se borra."
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setDiscarding(null)} disabled={saving}>Volver</Button>
+            <Button variant="danger" icon={<Trash2 size={16} />} loading={saving} disabled={reason.trim().length < 3} onClick={() => void discard()}>
+              Descartar
+            </Button>
+          </>
+        }
+      >
+        <Field label="¿Por qué se descarta?" required>
+          <Input value={reason} onChange={(e) => setReason(e.target.value.slice(0, 300))} placeholder="El cliente ya no volvió, se cobró en otra venta…" data-autofocus />
+        </Field>
+      </Dialog>
+    );
+  }
+
   return (
-    <Dialog open onClose={onClose} title="Ventas en espera" description="Retoma una venta aparcada." footer={<Button onClick={onClose}>Cerrar</Button>}>
+    <Dialog
+      open
+      size="wide"
+      onClose={onClose}
+      title="Ventas en espera"
+      description="De toda la sucursal. Al retomarla puedes cambiar productos y cobrarla."
+      footer={<Button onClick={onClose}>Cerrar</Button>}
+    >
       {held.length === 0 ? (
         <p className={styles.note}>No hay ventas en espera.</p>
       ) : (
         <ul className={styles.list}>
-          {held.map((sale) => {
-            const units = sale.cart.reduce((sum, line) => sum + line.quantity, 0);
-            return (
-              <li key={sale.id} className={styles.heldItem}>
-                <button type="button" className={styles.listItem} onClick={() => onResume(sale)}>
-                  <span>
-                    <strong>{sale.label}</strong> · {sale.customer?.name ?? 'Consumidor final'}
-                  </span>
-                  <span className={styles.note}>
-                    {formatNumber(units)} artículos · {formatDateTime(sale.held_at)}
-                  </span>
-                </button>
-                <button type="button" className={styles.iconButton} aria-label={`Descartar ${sale.label}`} onClick={() => onDiscard(sale.id)}>
-                  <Trash2 size={16} />
-                </button>
-              </li>
-            );
-          })}
+          {held.map((sale) => (
+            <li key={sale.id} className={styles.heldItem}>
+              <button type="button" className={styles.listItem} onClick={() => onResume(sale)}>
+                <span>
+                  <strong>{sale.hold_number}</strong> · {sale.customer_name ?? 'Consumidor final'}
+                  {sale.status === 'resumed' && (
+                    <>
+                      {' '}
+                      <Badge tone="warning">En atención por {sale.resumed_by_name ?? 'otro cajero'}</Badge>
+                    </>
+                  )}
+                  {sale.reserves_stock && (
+                    <>
+                      {' '}
+                      <Badge tone="info">Mercadería apartada</Badge>
+                    </>
+                  )}
+                  {sale.notes && <small className={styles.note}> {sale.notes}</small>}
+                </span>
+                <span className={styles.note}>
+                  {formatNumber(sale.units)} art. · {formatMoney(sale.estimated_total)} · {sale.held_by_name ?? '—'}
+                  {sale.terminal_code ? ` (${sale.terminal_code})` : ''} · {formatDateTime(sale.held_at)} · vence {formatDateTime(sale.expires_at)}
+                </span>
+              </button>
+              <button type="button" className={styles.iconButton} aria-label={`Descartar ${sale.hold_number}`} onClick={() => setDiscarding(sale)}>
+                <Trash2 size={16} />
+              </button>
+            </li>
+          ))}
         </ul>
       )}
     </Dialog>
@@ -468,7 +609,7 @@ export function HeldSalesDialog({
 
 /* ─── Historial del turno ─────────────────────────────────────────────────── */
 
-/** Ventas de la sesión: reimprimir ticket y anular (con permiso de supervisor). */
+/** Ventas de la sesión: reimprimir ticket y anular (directo con permiso; si no, clave del supervisor o solicitud). */
 export function HistoryDialog({
   sessionId,
   canVoid,
@@ -480,51 +621,20 @@ export function HistoryDialog({
   onClose: () => void;
   onReprint: (saleId: string) => void;
 }) {
-  const { toast } = useFeedback();
   const sales = useApiQuery<SessionSale[]>(`/api/pos/sessions/${sessionId}/sales`, { staleTime: 0 });
   const [voiding, setVoiding] = useState<SessionSale | null>(null);
-  const [reason, setReason] = useState('');
-  const [saving, setSaving] = useState(false);
-
-  async function confirmVoid() {
-    if (!voiding || !reason.trim()) return;
-    setSaving(true);
-    try {
-      await posApi.voidSale(voiding.id, reason.trim());
-      toast(`Venta ${voiding.sale_number} anulada.`, 'success');
-      setVoiding(null);
-      setReason('');
-      sales.refresh();
-    } catch (err) {
-      toast(message(err, 'No se pudo anular la venta.'), 'error');
-    } finally {
-      setSaving(false);
-    }
-  }
 
   if (voiding) {
     return (
-      <Dialog
-        open
-        onClose={() => setVoiding(null)}
-        dismissible={!saving}
-        title={`Anular ${voiding.sale_number}`}
-        description={`${formatMoney(voiding.total_amount)} · ${voiding.customer_name}. Se devuelve el stock y sale del efectivo esperado.`}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setVoiding(null)} disabled={saving}>
-              Volver
-            </Button>
-            <Button variant="danger" icon={<Ban size={16} />} onClick={() => void confirmVoid()} loading={saving} disabled={!reason.trim()}>
-              Anular venta
-            </Button>
-          </>
-        }
-      >
-        <Field label="Motivo (obligatorio)">
-          <Input value={reason} onChange={(e) => setReason(e.target.value)} data-autofocus />
-        </Field>
-      </Dialog>
+      <VoidDialog
+        sale={voiding}
+        canVoid={canVoid}
+        onCancel={() => setVoiding(null)}
+        onDone={() => {
+          setVoiding(null);
+          sales.refresh();
+        }}
+      />
     );
   }
 
@@ -566,6 +676,18 @@ export function HistoryDialog({
                       <Badge tone="danger">Anulada</Badge>
                     </>
                   )}
+                  {sale.status === 'completed' && sale.void_request_status === 'pending' && (
+                    <>
+                      {' '}
+                      <Badge tone="warning">Anulación pendiente</Badge>
+                    </>
+                  )}
+                  {sale.status === 'completed' && sale.void_request_status === 'rejected' && (
+                    <>
+                      {' '}
+                      <Badge tone="neutral">Anulación rechazada{sale.void_request_notes ? `: ${sale.void_request_notes}` : ''}</Badge>
+                    </>
+                  )}
                 </td>
                 <td>{formatDateTime(sale.created_at)}</td>
                 <td>{sale.customer_name}</td>
@@ -575,9 +697,9 @@ export function HistoryDialog({
                   <Button variant="ghost" size="sm" icon={<Printer size={14} />} onClick={() => onReprint(sale.id)}>
                     Ticket
                   </Button>
-                  {canVoid && sale.status === 'completed' && (
+                  {sale.status === 'completed' && sale.void_request_status !== 'pending' && (
                     <Button variant="ghost" size="sm" icon={<RotateCcw size={14} />} onClick={() => setVoiding(sale)}>
-                      Anular
+                      {canVoid ? 'Anular' : 'Pedir anulación'}
                     </Button>
                   )}
                 </td>
@@ -586,6 +708,167 @@ export function HistoryDialog({
           </tbody>
         </table>
       )}
+    </Dialog>
+  );
+}
+
+/**
+ * Anular una venta del turno (D53). Con permiso se anula en el acto. Sin permiso: un supervisor pone
+ * su clave aquí y se anula, o se envía la solicitud para que la apruebe desde el ERP.
+ * Si se cobró con tarjeta, primero se anula el voucher en el datáfono y se escribe la referencia del reverso.
+ */
+function VoidDialog({ sale, canVoid, onCancel, onDone }: { sale: SessionSale; canVoid: boolean; onCancel: () => void; onDone: () => void }) {
+  const { toast } = useFeedback();
+  const reasons = useApiQuery<PosReason[]>('/api/pos/reasons?kind=void');
+  const [reasonId, setReasonId] = useState('');
+  const [detail, setDetail] = useState('');
+  const [reversal, setReversal] = useState('');
+  const [supervisor, setSupervisor] = useState({ username: '', password: '' });
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  // Datáfono integrado (D67): lo cobrado allí se anula desde aquí, antes de anular la venta.
+  const cardIntents = useApiQuery<CardIntent[]>(sale.methods.includes('card') ? `/api/pos/card/sales/${sale.id}` : null, { staleTime: 0 });
+  const integratedCards = cardIntents.data ?? [];
+  const pendingCards = integratedCards.filter((i) => i.status === 'approved');
+  const [authId, setAuthId] = useState<string | null>(null);
+  const [voiding, setVoiding] = useState<string | null>(null);
+  const hasCard = sale.methods.includes('card') && !cardIntents.loading && integratedCards.length === 0;
+  const reasonOk = Boolean(reasonId) || detail.trim().length >= 3;
+  const cardOk = (!hasCard || reversal.trim().length > 0) && pendingCards.length === 0;
+  const withKey = !canVoid && (Boolean(authId) || (supervisor.username.trim() && supervisor.password));
+
+  /** Clave del supervisor (una vez): sirve para anular en el datáfono y luego la venta. */
+  async function supervisorAuth() {
+    if (canVoid) return undefined;
+    if (authId) return authId;
+    if (!supervisor.username.trim() || !supervisor.password) throw new Error('Para anular el cobro en el datáfono pon la clave del supervisor.');
+    const auth = await posApi.authorize({ username: supervisor.username.trim(), password: supervisor.password, action: 'void' });
+    setAuthId(auth.authorization_id);
+    setSupervisor((s) => ({ ...s, password: '' }));
+    return auth.authorization_id;
+  }
+
+  async function voidCard(intent: CardIntent) {
+    setVoiding(intent.id);
+    setError(null);
+    try {
+      const authorization_id = await supervisorAuth();
+      const voidIntent = await posApi.cardVoid(intent.id, { reason: [reasons.data?.find((r) => r.id === reasonId)?.label, detail.trim()].filter(Boolean).join(' · ') || 'Anulación de la venta', ...(authorization_id ? { authorization_id } : {}) });
+      const result = await agentCard('void', voidIntent.id);
+      if (result.status !== 'approved') throw new Error(result.response_message || 'El datáfono no aprobó la anulación.');
+      toast(`Cobro de ${formatMoney(intent.amount)} anulado en ${intent.card_terminal_label}.`, 'success');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo anular en el datáfono.');
+    } finally {
+      setVoiding(null);
+      void cardIntents.refresh();
+    }
+  }
+
+  async function submit() {
+    if (!reasonOk) return;
+    setSaving(true);
+    setError(null);
+    const body = {
+      ...(reasonId ? { reason_id: reasonId } : {}),
+      reason: detail.trim(),
+      ...(reversal.trim() ? { card_reversal_reference: reversal.trim() } : {}),
+    };
+    try {
+      if (canVoid) {
+        await posApi.voidSale(sale.id, body);
+        toast(`Venta ${sale.sale_number} anulada.`, 'success');
+      } else {
+        let authorization_id: string | undefined = authId ?? undefined;
+        if (!authorization_id && withKey) {
+          const auth = await posApi.authorize({ username: supervisor.username.trim(), password: supervisor.password, action: 'void' });
+          authorization_id = auth.authorization_id;
+        }
+        const result = await posApi.requestVoid(sale.id, { ...body, ...(authorization_id ? { authorization_id } : {}) });
+        toast(
+          result.status === 'pending'
+            ? `Solicitud enviada: un supervisor debe aprobar la anulación de ${sale.sale_number}.`
+            : `Venta ${sale.sale_number} anulada con autorización.`,
+          'success',
+        );
+      }
+      onDone();
+    } catch (err) {
+      setError(message(err, 'No se pudo anular la venta.'));
+      setSupervisor((s) => ({ ...s, password: '' }));
+      setSaving(false);
+    }
+  }
+
+  const label = canVoid ? 'Anular venta' : withKey ? 'Anular con la clave' : 'Enviar solicitud';
+
+  return (
+    <Dialog
+      open
+      onClose={onCancel}
+      dismissible={!saving}
+      title={canVoid ? `Anular ${sale.sale_number}` : `Pedir anulación de ${sale.sale_number}`}
+      description={`${formatMoney(sale.total_amount)} · ${sale.customer_name}. La venta no se borra: queda «Anulada», vuelve el stock y sale del efectivo esperado.`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onCancel} disabled={saving}>Volver</Button>
+          <Button variant="danger" icon={<Ban size={16} />} onClick={() => void submit()} loading={saving} disabled={!reasonOk || (Boolean(canVoid || withKey) && !cardOk)}>
+            {label}
+          </Button>
+        </>
+      }
+    >
+      <div className={styles.stack}>
+        <Field label="Motivo" required>
+          <Select value={reasonId} onChange={(e) => setReasonId(e.target.value)} data-autofocus>
+            <option value="">Otro (escríbelo abajo)</option>
+            {(reasons.data ?? []).map((r) => (
+              <option key={r.id} value={r.id}>{r.label}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label={reasonId ? 'Detalle (opcional)' : 'Explica el motivo'}>
+          <Input value={detail} onChange={(e) => setDetail(e.target.value.slice(0, 300))} placeholder="Qué pasó" />
+        </Field>
+        {integratedCards.length > 0 && (
+          <div className={styles.deliveryBox}>
+            <strong>Cobros en el datáfono</strong>
+            {integratedCards.map((i) => (
+              <div key={i.id} className={styles.row}>
+                <span>
+                  {i.card_terminal_label} · {i.card_brand ?? 'Tarjeta'} ****{i.card_last4 ?? '····'} · {formatMoney(i.amount)}
+                </span>
+                {i.status === 'approved' ? (
+                  <Button size="sm" variant="secondary" loading={voiding === i.id} disabled={Boolean(voiding) || !reasonOk} onClick={() => void voidCard(i)}>
+                    Anular en el datáfono
+                  </Button>
+                ) : (
+                  <Badge tone="neutral">{i.status === 'voided' ? 'Anulado en el datáfono' : i.status}</Badge>
+                )}
+              </div>
+            ))}
+            {pendingCards.length > 0 && <p className={styles.hint}>Primero escribe el motivo y anula el cobro en el datáfono; después se anula la venta.{!canVoid ? ' Hace falta la clave del supervisor.' : ''}</p>}
+          </div>
+        )}
+        {hasCard && (
+          <Field label="Referencia del reverso en el datáfono" required={Boolean(canVoid || withKey)}>
+            <Input value={reversal} onChange={(e) => setReversal(e.target.value.slice(0, 100))} placeholder="Anula primero el voucher y copia la referencia" />
+          </Field>
+        )}
+        {!canVoid && (
+          <div className={styles.deliveryBox}>
+            <strong><ShieldCheck size={14} aria-hidden="true" /> Supervisor presente {pendingCards.length ? '' : '(opcional)'}</strong>
+            {authId && <p className={styles.hint}>Clave del supervisor recibida.</p>}
+            <p className={styles.hint}>Si un supervisor pone su clave, se anula ahora. Si no, la solicitud queda pendiente y se aprueba desde el ERP.</p>
+            <div className={styles.deliveryFields}>
+              <Field label="Usuario del supervisor"><Input autoComplete="off" value={supervisor.username} onChange={(e) => setSupervisor((s) => ({ ...s, username: e.target.value }))} /></Field>
+              <Field label="Clave"><Input type="password" autoComplete="off" value={supervisor.password} onChange={(e) => setSupervisor((s) => ({ ...s, password: e.target.value }))} /></Field>
+            </div>
+          </div>
+        )}
+        {error && <p className={styles.error} role="alert">{error}</p>}
+      </div>
     </Dialog>
   );
 }

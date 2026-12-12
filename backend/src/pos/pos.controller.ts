@@ -63,9 +63,36 @@ export class PosController {
     return this.service.salesReport(this.actor(req), query);
   }
 
+  /** Reportes de caja del ERP (D52): internos, no tributarios. */
+  @Get('cash-reports') @Permissions('pos.reports')
+  cashReports(@Req() req: AuthRequest, @Query() query: unknown) {
+    return this.service.cashReports(this.actor(req), query);
+  }
+
   @Get('sessions/current') @Permissions('pos.access')
   currentSession(@Req() req: AuthRequest) {
     return this.service.currentSession(this.actor(req));
+  }
+
+  /** Relevo pendiente (D52): caja que otro cajero me entregó al cerrar y que aún no abro. */
+  @Get('sessions/handover-candidates') @Permissions('pos.session')
+  handoverCandidates(@Req() req: AuthRequest) {
+    return this.service.handoverCandidates(this.actor(req));
+  }
+
+  @Get('sessions/handover') @Permissions('pos.access')
+  pendingHandover(@Req() req: AuthRequest) {
+    return this.service.pendingHandover(this.actor(req));
+  }
+
+  @Post('sessions/:id/counts') @Permissions('pos.session')
+  partialCount(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.service.partialCount(this.actor(req), id, body);
+  }
+
+  @Post('sessions/:id/incidents') @Permissions('pos.session')
+  addIncident(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.service.addIncident(this.actor(req), id, body);
   }
 
   @Get('sessions') @Permissions('pos.reports')

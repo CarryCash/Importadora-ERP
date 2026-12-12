@@ -2,7 +2,7 @@
 
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Barcode, FileSpreadsheet, FileText, Pencil, Percent, Plus, Receipt, Tags } from 'lucide-react';
+import { AlertTriangle, Barcode, FileSpreadsheet, FileText, Pencil, Percent, Plus, Receipt, Tags, TicketPercent } from 'lucide-react';
 import { Badge, Button, DataTable, Field, Input, PageHeader, Pagination, Select, type Column } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
 import { toQuery } from '@/lib/api/client';
@@ -176,6 +176,7 @@ export default function ProductsPage() {
           <>
             <Button variant="ghost" icon={<Tags size={16} />} onClick={() => router.push('/products/catalogs')}>Categorías y marcas</Button>
             <Button variant="ghost" icon={<Receipt size={16} />} onClick={() => router.push('/products/pricing')}>Listas de precios</Button>
+            <Button variant="ghost" icon={<TicketPercent size={16} />} onClick={() => router.push('/products/promotions')}>Cupones y combos</Button>
             {canWrite && <Button variant="secondary" icon={<FileSpreadsheet size={16} />} onClick={() => router.push('/products/import')}>Importar desde Excel</Button>}
             {canWrite && <Button icon={<Plus size={16} />} onClick={() => setEditing('new')}>Nuevo producto</Button>}
           </>

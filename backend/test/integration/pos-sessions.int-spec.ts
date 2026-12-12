@@ -8,6 +8,7 @@ import {
   createUserWithRole,
   setupTwoCompanies,
   TestCompany,
+  declareAll,
 } from './helpers';
 
 /*
@@ -171,7 +172,11 @@ describe('POS: cajas y sesiones (Etapa 2.2)', () => {
       const noReason = await asCashier.post(`/api/pos/sessions/${session1}/close`, { counted_cash: 80 });
       expect(noReason.status).toBe(409);
 
-      const closed = await asCashier.post(`/api/pos/sessions/${session1}/close`, { counted_cash: 80, notes: 'Faltan $5, se revisa con el supervisor' });
+      const closed = await asCashier.post(`/api/pos/sessions/${session1}/close`, {
+        counted_cash: 80,
+        notes: 'Faltan $5, se revisa con el supervisor',
+        declared: await declareAll(asCashier, session1),
+      });
       expect(closed.status).toBe(201);
       expect(closed.body.report_type).toBe('Z');
       expect(closed.body.session.z_number).toBe(1);

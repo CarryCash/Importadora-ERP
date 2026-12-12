@@ -5,6 +5,9 @@
   "testRegex": ".int-spec.ts$",
   "setupFiles": ["<rootDir>/setup-env.ts"],
   "testTimeout": 60000,
+  "moduleNameMapper": {
+    "^pdfkit$": "<rootDir>/../../node_modules/pdfkit/js/pdfkit.standalone.js"
+  },
   "transform": {
     "^.+\\.(t|j)s$": "ts-jest"
   }

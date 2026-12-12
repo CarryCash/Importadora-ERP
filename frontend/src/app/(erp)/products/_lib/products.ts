@@ -16,6 +16,8 @@ export interface ProductRow {
   commercial_name: string | null;
   sku: string | null;
   barcode: string | null;
+  /** ¿Tiene fecha de vencimiento? (D45) */
+  has_expiry?: boolean;
   category_id: string | null;
   category_name: string | null;
   iva_code: string | null;
@@ -23,6 +25,7 @@ export interface ProductRow {
   iva_name: string | null;
   iva_active: boolean;
   tariff_code: string | null;
+  ice_code?: string | null;
   ad_valorem_rate: number;
   sale_price: number;
   cost_price: number | null;
@@ -34,6 +37,14 @@ export interface ProductRow {
   is_active: boolean;
   archived_at: string | null;
   photo_id?: string | null;
+  // Cómo se vende (D54–D56).
+  allows_decimals?: boolean;
+  measure_unit?: string;
+  scale_plu?: string | null;
+  warranty_months?: number;
+  pos_quick?: boolean;
+  tracking_type?: string | null;
+  presentation_count?: number;
 }
 
 export interface ProductList {

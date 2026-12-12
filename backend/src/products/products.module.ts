@@ -1,6 +1,7 @@
 import { ProductHubController, ProductHubService } from './product-hub.controller';
 import { ProductAdminController, ProductAdminService } from './product-admin.controller';
 import { Module } from '@nestjs/common';
+import { ProductSalesController, ProductSalesService } from './product-sales.controller';
 import { ProductsService } from './products.service';
 import { ProductsController } from './products.controller';
 import { ProductsRepository } from './products.repository';
@@ -18,8 +19,8 @@ import { ProductAdvancedController } from './product-advanced.controller';
 import { ProductAdvancedService } from './product-advanced.service';
 
 @Module({
-  controllers: [ProductsController, ProductCatalogController, PricingController, ProductPhase2Controller, ProductPhase4Controller, ProductMediaController, ProductAdvancedController, ProductAdminController, ProductHubController],
-  providers: [ProductAdminService, ProductHubService, ProductsService, ProductsRepository, ProductCatalogRepository, PricingRepository, ProductPhase2Service, ProductPhase4Service, ProductMediaService, ProductAdvancedService],
+  controllers: [ProductsController, ProductCatalogController, PricingController, ProductPhase2Controller, ProductPhase4Controller, ProductMediaController, ProductAdvancedController, ProductAdminController, ProductHubController, ProductSalesController],
+  providers: [ProductAdminService, ProductSalesService, ProductHubService, ProductsService, ProductsRepository, ProductCatalogRepository, PricingRepository, ProductPhase2Service, ProductPhase4Service, ProductMediaService, ProductAdvancedService],
   exports: [ProductsService],
 })
 export class ProductsModule {}

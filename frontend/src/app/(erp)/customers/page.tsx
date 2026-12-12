@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Download, Plus, Upload } from 'lucide-react';
 import { Badge, Button, DataTable, Field, Input, KpiCard, PageHeader, Select, useFeedback, type Column } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
@@ -12,6 +13,7 @@ import { idShort, money, PROVINCES, regimeLabel, type Customer, type CustomerLis
 import { CustomerForm } from './_lib/CustomerForm';
 import { CustomerDetailDialog } from './_lib/CustomerDetailDialog';
 import styles from './_lib/customers.module.css';
+import { useOnChange } from '@/lib/use-on-change';
 
 /*
  * Cartera de clientes enfocada en Ecuador: identificación SRI validada, condición tributaria
@@ -26,6 +28,14 @@ interface Analytics {
 const PAGE_SIZE = 25;
 
 export default function CustomersPage() {
+  return (
+    <Suspense fallback={null}>
+      <CustomersView />
+    </Suspense>
+  );
+}
+
+function CustomersView() {
   const { user } = useAuth();
   const { toast } = useFeedback();
   const permissions = user?.permissions ?? [];
@@ -40,7 +50,13 @@ export default function CustomersPage() {
   const [province, setProvince] = useState('all');
   const [page, setPage] = useState(1);
   const [editing, setEditing] = useState<Customer | null | 'new'>(null);
-  const [viewing, setViewing] = useState<string | null>(null);
+  // Enlace del buscador (D66): /customers?open=<id> abre la ficha del cliente.
+  const openParam = useSearchParams().get('open');
+  const validOpen = openParam && /^[0-9a-f-]{36}$/i.test(openParam) ? openParam : null;
+  const [viewing, setViewing] = useState<string | null>(validOpen);
+  useOnChange(validOpen, (id) => {
+    if (id) setViewing(id);
+  });
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 

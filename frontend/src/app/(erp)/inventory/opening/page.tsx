@@ -18,8 +18,8 @@ import styles from '../_lib/inventory.module.css';
  * se registra como lote con su costo: entra al kardex, a la valoración, al POS y a la ficha.
  */
 
-interface Row { key: string; product_id?: string; sku?: string; name?: string; warehouse_id?: string; warehouse?: string; quantity: string; unit_cost: string; batch_number: string; expiration_date: string; __row?: number }
-interface Checked { row: number; sku: string; product: string | null; warehouse: string | null; quantity: number | null; unit_cost: number | null; value: number | null; batch_number: string | null; expiration_date: string | null; action: 'ok' | 'error'; errors: string[]; warnings: string[] }
+interface Row { key: string; product_id?: string; sku?: string; name?: string; warehouse_id?: string; warehouse?: string; quantity: string; unit_cost: string; batch_number: string; expiration_date: string; has_expiry?: boolean; __row?: number }
+interface Checked { row: number; sku: string; product: string | null; has_expiry?: boolean | null; warehouse: string | null; quantity: number | null; unit_cost: number | null; value: number | null; batch_number: string | null; expiration_date: string | null; action: 'ok' | 'error'; errors: string[]; warnings: string[] }
 interface Summary { total: number; valid: number; errors: number; units: number; value: number }
 
 const ALIASES: Record<string, string[]> = {
@@ -56,8 +56,8 @@ export default function OpeningStockPage() {
     setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...patch } : r)));
     setChecked(null);
   };
-  const addProduct = (p: { id: string; name: string; sku: string | null; cost_price?: number | null }) => {
-    setRows((rs) => [...rs, { ...newRow(defaultWh), product_id: p.id, sku: p.sku ?? '', name: p.name, unit_cost: p.cost_price ? String(p.cost_price) : '' }]);
+  const addProduct = (p: { id: string; name: string; sku: string | null; cost_price?: number | null; has_expiry?: boolean }) => {
+    setRows((rs) => [...rs, { ...newRow(defaultWh), product_id: p.id, sku: p.sku ?? '', name: p.name, unit_cost: p.cost_price ? String(p.cost_price) : '', has_expiry: Boolean(p.has_expiry) }]);
     setSearch('');
     setChecked(null);
   };
@@ -237,6 +237,8 @@ export default function OpeningStockPage() {
               <tbody>
                 {paginate(rows, page, 50).map((r, i) => {
                   const c = byRow.get(r.__row ?? (page - 1) * 50 + i + 1);
+                  // Lote y vencimiento solo para productos que vencen (D45); si aún no se sabe, se muestran.
+                  const expires = r.has_expiry ?? c?.has_expiry ?? true;
                   return (
                     <tr key={r.key}>
                       <td>{r.name ?? c?.product ?? r.sku}<span className={styles.muted}>{r.sku}</span></td>
@@ -251,8 +253,12 @@ export default function OpeningStockPage() {
                       </td>
                       <td className={styles.num}><input className={styles.countInput} inputMode="numeric" aria-label="Cantidad" value={r.quantity} onChange={(e) => update(r.key, { quantity: e.target.value.replace(/\D/g, '') })} /></td>
                       <td className={styles.num}><input className={styles.countInput} inputMode="decimal" aria-label="Costo unitario" value={r.unit_cost} onChange={(e) => update(r.key, { unit_cost: e.target.value })} /></td>
-                      <td><input className={styles.countInput} style={{ width: 120, textAlign: 'left' }} aria-label="Lote" placeholder="Automático" value={r.batch_number} onChange={(e) => update(r.key, { batch_number: e.target.value })} /></td>
+                      {!expires ? (
+                        <td colSpan={2}><span className={styles.muted}>No vence · lote automático</span></td>
+                      ) : (<>
+                      <td><input className={styles.countInput} style={{ width: 120, textAlign: 'left' }} aria-label="Lote" placeholder="Opcional" value={r.batch_number} onChange={(e) => update(r.key, { batch_number: e.target.value })} /></td>
                       <td><input className={styles.countInput} style={{ width: 140, textAlign: 'left' }} type="date" aria-label="Vencimiento" value={/^\d{4}-\d{2}-\d{2}$/.test(r.expiration_date) ? r.expiration_date : ''} onChange={(e) => update(r.key, { expiration_date: e.target.value })} /></td>
+                      </>)}
                       <td>
                         {!c ? <span className={styles.muted}>Sin revisar</span> : c.action === 'error' ? (
                           <>{c.errors.map((e) => <span key={e} className={`${styles.muted} ${styles.bad}`}>{e}</span>)}</>

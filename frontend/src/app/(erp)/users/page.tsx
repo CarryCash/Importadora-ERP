@@ -1,6 +1,7 @@
 'use client';
 
-import { useMemo, useState } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { KeyRound, Pencil, Plus, Power, Save, ShieldCheck, UserPlus } from 'lucide-react';
 import { Badge, Button, Dialog, Field, Input, PageHeader, Select, Tabs, useFeedback } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
@@ -8,6 +9,7 @@ import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDateTime } from '@/lib/format';
 import styles from '../_bodega/bodega.module.css';
+import { useOnChange } from '@/lib/use-on-change';
 
 /*
  * Equipo (D42): usuarios de la empresa con sus roles, sucursales y estado, y los roles con lo que
@@ -44,10 +46,26 @@ const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : 
 type TabId = 'team' | 'roles';
 
 export default function TeamPage() {
+  return (
+    <Suspense fallback={null}>
+      <TeamView />
+    </Suspense>
+  );
+}
+
+function TeamView() {
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r)));
   const canManage = isAdmin || Boolean(user?.permissions?.includes('users.manage'));
-  const [tab, setTab] = useState<TabId>('team');
+  // Enlaces del buscador (D66): /users?open=<id> abre ese usuario; /users?tab=roles, los roles.
+  const params = useSearchParams();
+  const openUser = params.get('open');
+  const askedTab = params.get('tab');
+  const [tab, setTab] = useState<TabId>(askedTab === 'roles' && isAdmin ? 'roles' : 'team');
+  useOnChange(`${askedTab}|${openUser}`, () => {
+    if (askedTab === 'roles' && isAdmin) setTab('roles');
+    else if (askedTab === 'team' || openUser) setTab('team');
+  });
   const users = useApiQuery<TeamUser[]>('/api/users', { staleTime: 0 });
   const roles = useApiQuery<Role[]>(isAdmin ? '/api/company/roles/catalog' : null, { staleTime: 0 });
   const roleName = (key: string) => roles.data?.find((r) => r.role_key === key)?.display_name ?? key;
@@ -61,7 +79,7 @@ export default function TeamPage() {
         label="Equipo"
         items={[{ id: 'team', label: 'Usuarios' }, ...(isAdmin ? [{ id: 'roles', label: 'Roles y permisos' }] : [])]}
       >
-        {tab === 'team' && <TeamTab users={users.data ?? []} loading={users.loading} error={users.error?.message} roles={roles.data ?? []} roleName={roleName} canManage={canManage} onChanged={() => { void users.refresh(); void roles.refresh(); }} currentUserId={user?.id} />}
+        {tab === 'team' && <TeamTab openUser={openUser} users={users.data ?? []} loading={users.loading} error={users.error?.message} roles={roles.data ?? []} roleName={roleName} canManage={canManage} onChanged={() => { void users.refresh(); void roles.refresh(); }} currentUserId={user?.id} />}
         {tab === 'roles' && isAdmin && <RolesTab roles={roles.data ?? []} onChanged={() => void roles.refresh()} />}
       </Tabs>
     </main>
@@ -70,7 +88,7 @@ export default function TeamPage() {
 
 // ─── Usuarios ───────────────────────────────────────────────────────────────
 
-function TeamTab({ users, loading, error, roles, roleName, canManage, onChanged, currentUserId }: {
+function TeamTab({ openUser, users, loading, error, roles, roleName, canManage, onChanged, currentUserId }: { openUser: string | null;
   users: TeamUser[]; loading: boolean; error?: string; roles: Role[]; roleName: (k: string) => string; canManage: boolean; onChanged: () => void; currentUserId?: string;
 }) {
   const { toast, confirm } = useFeedback();
@@ -78,6 +96,14 @@ function TeamTab({ users, loading, error, roles, roleName, canManage, onChanged,
   const [role, setRole] = useState('');
   const [status, setStatus] = useState('active');
   const [editing, setEditing] = useState<TeamUser | 'new' | null>(null);
+  const opened = useRef<string | null>(null);
+  useEffect(() => {
+    const found = openUser && opened.current !== openUser ? users.find((u) => u.id === openUser) : null;
+    if (found) {
+      opened.current = openUser;
+      setEditing(found);
+    }
+  }, [openUser, users]);
   const rows = users.filter((u) => {
     if (status === 'active' && !u.is_active) return false;
     if (status === 'inactive' && u.is_active) return false;

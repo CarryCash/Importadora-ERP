@@ -29,6 +29,7 @@ interface Product {
   sku?: string;
   ad_valorem_rate?: number | string;
   tariff_code?: string | null;
+  has_expiry?: boolean;
 }
 
 interface Line {
@@ -168,8 +169,6 @@ export default function NewImportPage() {
       if (!line.product_id) return toast(`Línea ${n}: elige el producto.`, 'error');
       if (!Number.isInteger(toNumber(line.quantity)) || toNumber(line.quantity) <= 0) return toast(`Línea ${n}: la cantidad debe ser un entero mayor que cero.`, 'error');
       if (toNumber(line.fob_unit_price) <= 0) return toast(`Línea ${n}: escribe el precio unitario de la factura.`, 'error');
-      if (!line.batch_number.trim()) return toast(`Línea ${n}: escribe el lote.`, 'error');
-      if (!line.expiration_date) return toast(`Línea ${n}: escribe la fecha de vencimiento del lote.`, 'error');
     }
     setSaving(true);
     try {
@@ -191,8 +190,9 @@ export default function NewImportPage() {
           fob_unit_price: toNumber(line.fob_unit_price),
           ad_valorem_rate: toNumber(line.ad_valorem_rate),
           ...lineExtras(line),
-          batch_number: line.batch_number.trim(),
-          expiration_date: line.expiration_date,
+          // Lote y vencimiento son opcionales aquí (se pueden poner al recibir) y solo si el producto vence (D45).
+          batch_number: line.batch_number.trim() || undefined,
+          expiration_date: products.find((p) => p.id === line.product_id)?.has_expiry ? line.expiration_date || undefined : undefined,
           warehouse_location: 'Central',
         })),
       });
@@ -316,12 +316,16 @@ export default function NewImportPage() {
               <Field label="Ad valorem %">
                 <Input inputMode="decimal" value={line.ad_valorem_rate} onChange={(e) => setLine(line.key, { ad_valorem_rate: e.target.value })} />
               </Field>
-              <Field label="Lote">
-                <Input value={line.batch_number} onChange={(e) => setLine(line.key, { batch_number: e.target.value })} />
-              </Field>
-              <Field label="Vencimiento">
-                <Input type="date" value={line.expiration_date} onChange={(e) => setLine(line.key, { expiration_date: e.target.value })} />
-              </Field>
+              {products.find((p) => p.id === line.product_id)?.has_expiry && (
+                <>
+                  <Field label="Lote (opcional)">
+                    <Input value={line.batch_number} onChange={(e) => setLine(line.key, { batch_number: e.target.value })} />
+                  </Field>
+                  <Field label="Vencimiento (opcional)" hint="Si aún no lo sabes, se pide al recibir.">
+                    <Input type="date" value={line.expiration_date} onChange={(e) => setLine(line.key, { expiration_date: e.target.value })} />
+                  </Field>
+                </>
+              )}
               {showMore && (
                 <>
                   <Field label="Peso total (kg)">

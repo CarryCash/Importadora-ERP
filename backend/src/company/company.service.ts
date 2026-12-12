@@ -47,11 +47,19 @@ export class CompanyService {
     }
     const enabledModules = [...new Set(['dashboard', ...requestedModules])];
 
+    // Funciones que se encienden por empresa según el tipo de negocio (D47). Si no llega, se conserva.
+    const features: Record<string, boolean> = {};
+    if (input.creditSales !== undefined) {
+      if (typeof input.creditSales !== 'boolean') throw new BadRequestException('Indica si la empresa vende a crédito.');
+      features.creditSales = input.creditSales;
+    }
+
     const updated = await this.repository.updateSettings(companyId, actorId, {
       logoDataUrl,
       brandColor,
       actionColor,
       enabledModules,
+      ...features,
     });
     if (!updated) throw new NotFoundException('No se encontró la empresa activa.');
     return updated;

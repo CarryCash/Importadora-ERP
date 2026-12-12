@@ -1,557 +1,334 @@
-import { Injectable } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable } from '@nestjs/common';
 import { DatabaseService } from '../database/database.service';
+
+/*
+ * Reportes (D46, 2026-12-06, aprobado por el propietario).
+ * Una pantalla con cuatro secciones; cada una pide «Ver reportes» y además el permiso del área,
+ * así nadie ve aquí lo que no ve en su pantalla:
+ *   - Ventas (sales.read): por día, mes, producto, categoría, vendedor, cliente o local; sin IVA,
+ *     descontadas las devoluciones, con el costo real de cada lote y el margen.
+ *   - Inventario (inventory.read): valorizado a costo, sin movimiento, por vencer y bajo el mínimo.
+ *   - Compras (suppliers.read o imports.read): compras nacionales e importaciones del período.
+ *   - Cuentas (finance.read): por pagar y por cobrar, por antigüedad.
+ * Reemplaza los reportes anteriores, que ninguna pantalla usaba y leían tablas ya retiradas.
+ */
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const DATE = /^\d{4}-\d{2}-\d{2}$/;
+const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+const num = (v: unknown) => Number(v ?? 0) || 0;
+const todayEc = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guayaquil' });
+const RETURN_DAY = `(r.created_at AT TIME ZONE 'America/Guayaquil')::date`;
+
+export const SECTIONS = {
+  sales: ['sales.read'],
+  inventory: ['inventory.read'],
+  purchases: ['suppliers.read', 'imports.read'],
+  accounts: ['finance.read'],
+  pos: ['pos.reports'],
+} as const;
+export type Section = keyof typeof SECTIONS;
+
+/** Cómo agrupar las ventas. `day` recibe la fecha de la venta o de la devolución. */
+const SALES_GROUPS: Record<string, { label: string; key: (day: string) => string; name: (day: string) => string; code?: string }> = {
+  day: { label: 'Día', key: (d) => `${d}::text`, name: (d) => `to_char(${d}, 'DD/MM/YYYY')` },
+  month: { label: 'Mes', key: (d) => `to_char(${d}, 'YYYY-MM')`, name: (d) => `to_char(${d}, 'MM/YYYY')` },
+  product: { label: 'Producto', key: () => 'p.id::text', name: () => 'p.name', code: 'p.sku' },
+  category: { label: 'Categoría', key: () => `COALESCE(pc.id::text, NULLIF(btrim(p.category), ''), 'none')`, name: () => `COALESCE(pc.name, NULLIF(btrim(p.category), ''), 'Sin categoría')` },
+  seller: { label: 'Vendedor', key: () => `COALESCE(COALESCE(s.seller_id, s.user_id)::text, 'none')`, name: () => `COALESCE(u.full_name, u.username, 'Sin vendedor')` },
+  customer: { label: 'Cliente', key: () => `COALESCE(s.customer_id::text, 'none')`, name: () => `COALESCE(NULLIF(c.business_name, ''), c.name, 'Consumidor final')`, code: 'c.identification_number' },
+  branch: { label: 'Local', key: () => `COALESCE(s.branch_id::text, 'none')`, name: () => `COALESCE(br.name, 'Sin local')` },
+};
+const SALES_JOINS = `JOIN products p ON p.id = b.product_id
+  LEFT JOIN product_categories pc ON pc.id = p.category_id
+  LEFT JOIN users u ON u.id = COALESCE(s.seller_id, s.user_id)
+  LEFT JOIN customers c ON c.id = s.customer_id
+  LEFT JOIN branches br ON br.id = s.branch_id`;
+
+const PAYMENT_LABELS: Record<string, string> = {
+  cash: 'Efectivo', card: 'Tarjeta', transfer: 'Transferencia', deposit: 'Depósito', mobile_payment: 'Pago móvil', cheque: 'Cheque', other: 'Otro', credit_note: 'Nota de crédito',
+};
 
 @Injectable()
 export class ReportsService {
   constructor(private readonly db: DatabaseService) {}
 
-  async getCustomerAnalytics(companyId: string) {
-    const [summary, debtors, topCustomers, inactiveCustomers] = await Promise.all([
-      this.db.query(
-        `SELECT COUNT(DISTINCT c.id)::int customer_count,
-                COUNT(DISTINCT c.id) FILTER(WHERE c.created_at>=DATE_TRUNC('month',CURRENT_DATE))::int new_this_month,
-                COALESCE(SUM(GREATEST(s.total_amount-COALESCE(p.paid,0),0)),0)::numeric(14,2) receivables,
-                COUNT(DISTINCT c.id) FILTER(WHERE s.payment_status!='paid' AND s.sale_date<CURRENT_DATE)::int overdue_customers
-         FROM customers c
-         LEFT JOIN sales s ON s.customer_id=c.id AND s.company_id=c.company_id AND s.status!='cancelled'
-         LEFT JOIN (SELECT sale_id,SUM(amount) paid FROM sale_payments GROUP BY sale_id) p ON p.sale_id=s.id
-         WHERE c.company_id=$1 AND c.is_active`,
-        [companyId],
-      ),
-      this.db.query(
-        `SELECT c.name, SUM(GREATEST(s.total_amount-COALESCE(p.paid,0),0)) total_debt
-         FROM customers c
-         JOIN sales s ON s.customer_id=c.id AND s.company_id=c.company_id
-         LEFT JOIN (SELECT sale_id,SUM(amount) paid FROM sale_payments GROUP BY sale_id) p ON p.sale_id=s.id
-         WHERE c.company_id=$1 AND s.status!='cancelled'
-         GROUP BY c.id, c.name
-         ORDER BY total_debt DESC
-         LIMIT 5`,
-        [companyId],
-      ),
-      this.db.query(
-        `SELECT c.name, SUM(s.total_amount) total_spent
-         FROM customers c
-         JOIN sales s ON s.customer_id=c.id AND s.company_id=c.company_id
-         WHERE c.company_id=$1 AND s.status!='cancelled'
-         GROUP BY c.id, c.name
-         ORDER BY total_spent DESC
-         LIMIT 5`,
-        [companyId],
-      ),
-      this.db.query(
-        `SELECT c.name, MAX(s.sale_date) last_purchase
-         FROM customers c
-         LEFT JOIN sales s ON s.customer_id=c.id AND s.company_id=c.company_id AND s.status!='cancelled'
-         WHERE c.company_id=$1 AND c.is_active
-         GROUP BY c.id, c.name
-         HAVING MAX(s.sale_date)<CURRENT_DATE-INTERVAL '60 days' OR MAX(s.sale_date) IS NULL
-         ORDER BY last_purchase ASC NULLS FIRST
-         LIMIT 5`,
-        [companyId],
-      ),
-    ]);
-    return {
-      summary: summary.rows[0],
-      debtors: debtors.rows,
-      topCustomers: topCustomers.rows,
-      inactiveCustomers: inactiveCustomers.rows,
-    };
-  }
-
-  // ─── 1. REPORTE DE COMPRAS E IMPORTACIONES ─────────────────────────────────
-  async getImportsPurchasesReport(companyId: string) {
-    const [summaryRes, importsRes, purchasesRes] = await Promise.all([
-      this.db.query(
-        `SELECT 
-           COALESCE(SUM(i.total_cost), 0)::numeric(15,2) AS total_imports_cif,
-           COALESCE((SELECT SUM(actual_amount) FROM logistics_costs WHERE company_id = $1 AND source_type = 'import'), 0)::numeric(15,2) AS total_logistics_costs,
-           COALESCE((SELECT SUM(total_amount) FROM purchase_orders WHERE company_id = $1 AND status != 'cancelled'), 0)::numeric(15,2) AS total_local_purchases,
-           (COALESCE(SUM(i.total_cost), 0) + COALESCE((SELECT SUM(total_amount) FROM purchase_orders WHERE company_id = $1 AND status != 'cancelled'), 0))::numeric(15,2) AS total_purchased
-         FROM imports i
-         JOIN suppliers s ON s.id = i.supplier_id
-         WHERE s.company_id = $1`,
-        [companyId],
-      ),
-      this.db.query(
-        `SELECT 
-           i.id, i.bl_number, i.country, i.status, i.import_date, i.actual_arrival,
-           s.name AS supplier_name,
-           i.total_cost AS total_cost_cif,
-           COALESCE((
-             SELECT SUM(allocated_amount) 
-             FROM logistics_cost_allocations lca 
-             JOIN import_items ii ON ii.id = lca.import_item_id 
-             WHERE ii.import_id = i.id
-           ), 0)::numeric(14,2) AS allocated_logistics_cost,
-           COALESCE(cc.name, 'Comercio Exterior') AS cost_center_name,
-           COUNT(DISTINCT ii.id)::int AS items_count,
-           COALESCE(SUM(ii.expected_quantity), 0)::numeric AS total_quantity
-         FROM imports i
-         JOIN suppliers s ON s.id = i.supplier_id
-         LEFT JOIN import_items ii ON ii.import_id = i.id
-         LEFT JOIN cost_centers cc ON cc.id = i.cost_center_id
-         WHERE s.company_id = $1
-         GROUP BY i.id, s.name, cc.name
-         ORDER BY i.import_date DESC
-         LIMIT 50`,
-        [companyId],
-      ),
-      this.db.query(
-        `SELECT 
-           po.id, po.order_number, po.status, po.expected_date, po.created_at,
-           s.name AS supplier_name,
-           po.total_amount,
-           po.payment_status,
-           COALESCE(cc.name, 'Compras Locales') AS cost_center_name,
-           COUNT(poi.id)::int AS items_count,
-           COALESCE(SUM(poi.ordered_quantity), 0)::numeric AS total_ordered,
-           COALESCE(SUM(poi.received_quantity), 0)::numeric AS total_received
-         FROM purchase_orders po
-         JOIN suppliers s ON s.id = po.supplier_id
-         LEFT JOIN purchase_order_items poi ON poi.purchase_order_id = po.id
-         LEFT JOIN cost_centers cc ON cc.id = po.cost_center_id
-         WHERE po.company_id = $1
-         GROUP BY po.id, s.name, cc.name
-         ORDER BY po.created_at DESC
-         LIMIT 50`,
-        [companyId],
-      ),
-    ]);
-
-    return {
-      summary: summaryRes.rows[0],
-      imports: importsRes.rows,
-      purchase_orders: purchasesRes.rows,
-    };
-  }
-
-  // ─── 2. REPORTE DE INVENTARIO Y VALORACIÓN FIFO ─────────────────────────────
-  // Mismo modelo que Inventario: existencias reales (inventory) valoradas al costo de cada lote.
-  async getInventoryFifoValuationReport(companyId: string) {
-    const lots = `FROM inventory i JOIN product_batches pb ON pb.id = i.batch_id JOIN warehouses w ON w.id = i.warehouse_id
-                  WHERE w.company_id = $1 AND i.quantity > 0`;
-    const sellable = `(i.stock_status = 'available' AND COALESCE(w.operating_type, '') NOT IN ('transito', 'cuarentena', 'danada', 'devoluciones'))`;
-    const [summaryRes, warehouseRes, productsRes] = await Promise.all([
-      this.db.query(
-        `SELECT COALESCE(SUM(i.quantity * COALESCE(pb.unit_cost, 0)), 0)::numeric(15,2) AS total_valuation,
-                COALESCE(SUM(i.quantity), 0)::numeric AS total_physical_units,
-                COALESCE(SUM(i.quantity) FILTER (WHERE ${sellable}), 0)::numeric AS total_available_units,
-                COALESCE(SUM(i.quantity) FILTER (WHERE i.stock_status = 'reserved'), 0)::numeric AS total_reserved_units,
-                COALESCE(SUM(i.quantity) FILTER (WHERE NOT ${sellable} AND i.stock_status <> 'reserved'), 0)::numeric AS total_blocked_units,
-                COUNT(DISTINCT pb.id)::int AS total_active_layers
-         ${lots}`,
-        [companyId],
-      ),
-      this.db.query(
-        `SELECT w.id AS warehouse_id, w.name AS warehouse_name, w.operating_type,
-                COALESCE(SUM(i.quantity), 0)::numeric AS physical_units,
-                COALESCE(SUM(i.quantity) FILTER (WHERE ${sellable}), 0)::numeric AS available_units,
-                COALESCE(SUM(i.quantity * COALESCE(pb.unit_cost, 0)), 0)::numeric(15,2) AS warehouse_valuation
-         FROM warehouses w
-         LEFT JOIN inventory i ON i.warehouse_id = w.id AND i.quantity > 0
-         LEFT JOIN product_batches pb ON pb.id = i.batch_id
-         WHERE w.company_id = $1 AND w.is_active = true
-         GROUP BY w.id, w.name, w.operating_type
-         ORDER BY warehouse_valuation DESC`,
-        [companyId],
-      ),
-      this.db.query(
-        `SELECT p.id AS product_id, p.name AS product_name, p.sku,
-                SUM(i.quantity)::numeric AS physical_stock,
-                COALESCE(SUM(i.quantity) FILTER (WHERE ${sellable}), 0)::numeric AS available_stock,
-                SUM(i.quantity * COALESCE(pb.unit_cost, 0))::numeric(15,2) AS total_valuation,
-                (SUM(i.quantity * COALESCE(pb.unit_cost, 0)) / SUM(i.quantity))::numeric(15,4) AS average_fifo_unit_cost,
-                COUNT(DISTINCT pb.id)::int AS active_layers_count
-         ${lots.replace('JOIN warehouses w', 'JOIN products p ON p.id = pb.product_id JOIN warehouses w')}
-         GROUP BY p.id, p.name, p.sku
-         ORDER BY total_valuation DESC`,
-        [companyId],
-      ),
-    ]);
-
-    return {
-      summary: summaryRes.rows[0],
-      warehouses: warehouseRes.rows,
-      products: productsRes.rows,
-    };
-  }
-
-  // ─── 3. REPORTE DE VENTAS Y MARGEN BRUTO FIFO ──────────────────────────────
-  async getSalesGrossMarginReport(companyId: string) {
-    const [summaryRes, salesRes] = await Promise.all([
-      this.db.query(
-        `WITH sale_costs AS (
-           SELECT 
-             s.id AS sale_id,
-             s.subtotal,
-             COALESCE(s.cogs_total, 
-               (SELECT SUM(si.quantity * COALESCE(pb.unit_cost, 0)) FROM sales_items si JOIN product_batches pb ON pb.id = si.batch_id WHERE si.sale_id = s.id), 0
-             ) AS cogs
-           FROM sales s
-           WHERE s.company_id = $1 AND s.status != 'cancelled'
-         )
-         SELECT 
-           COALESCE(SUM(subtotal), 0)::numeric(15,2) AS total_revenue,
-           COALESCE(SUM(cogs), 0)::numeric(15,2) AS total_cogs,
-           (COALESCE(SUM(subtotal), 0) - COALESCE(SUM(cogs), 0))::numeric(15,2) AS gross_profit,
-           CASE 
-             WHEN SUM(subtotal) > 0 
-             THEN (((SUM(subtotal) - SUM(cogs)) / SUM(subtotal)) * 100)::numeric(8,2)
-             ELSE 0 
-           END AS gross_margin_percent
-         FROM sale_costs`,
-        [companyId],
-      ),
-      this.db.query(
-        `SELECT 
-           s.id AS sale_id, s.sale_number, s.sale_date, s.status, s.payment_status,
-           c.name AS customer_name,
-           s.subtotal, s.discount, s.total_amount,
-           COALESCE(s.cogs_total, 
-             (SELECT SUM(si.quantity * COALESCE(pb.unit_cost, 0)) FROM sales_items si JOIN product_batches pb ON pb.id = si.batch_id WHERE si.sale_id = s.id), 0
-           )::numeric(15,2) AS cogs,
-           (s.subtotal - COALESCE(s.cogs_total, 
-             (SELECT SUM(si.quantity * COALESCE(pb.unit_cost, 0)) FROM sales_items si JOIN product_batches pb ON pb.id = si.batch_id WHERE si.sale_id = s.id), 0
-           ))::numeric(15,2) AS gross_margin,
-           CASE 
-             WHEN s.subtotal > 0 
-             THEN (((s.subtotal - COALESCE(s.cogs_total, (SELECT SUM(si.quantity * COALESCE(pb.unit_cost, 0)) FROM sales_items si JOIN product_batches pb ON pb.id = si.batch_id WHERE si.sale_id = s.id), 0)) / s.subtotal) * 100)::numeric(8,2)
-             ELSE 0 
-           END AS margin_percent,
-           COALESCE(cc.name, 'Comercial') AS cost_center_name
-         FROM sales s
-         LEFT JOIN customers c ON c.id = s.customer_id
-         LEFT JOIN cost_centers cc ON cc.id = s.cost_center_id
-         WHERE s.company_id = $1 AND s.status != 'cancelled'
-         ORDER BY s.sale_date DESC
-         LIMIT 100`,
-        [companyId],
-      ),
-    ]);
-
-    return {
-      summary: summaryRes.rows[0],
-      sales: salesRes.rows,
-    };
-  }
-
-  // ─── 4. REPORTE DE CARTERA (AR) Y CUENTAS POR PAGAR (AP) ───────────────────
-  async getReceivablesPayablesAgingReport(companyId: string) {
-    const [receivablesRes, payablesRes] = await Promise.all([
-      this.db.query(
-        `SELECT 
-           c.id AS customer_id, c.name AS customer_name, c.credit_limit, c.payment_terms,
-           COALESCE(SUM(GREATEST(s.total_amount - COALESCE(p.paid, 0), 0)), 0)::numeric(14,2) AS total_debt,
-           COALESCE(SUM(GREATEST(s.total_amount - COALESCE(p.paid, 0), 0)) FILTER (WHERE s.sale_date + (c.payment_terms || ' days')::interval >= CURRENT_DATE), 0)::numeric(14,2) AS current_balance,
-           COALESCE(SUM(GREATEST(s.total_amount - COALESCE(p.paid, 0), 0)) FILTER (WHERE s.sale_date + (c.payment_terms || ' days')::interval < CURRENT_DATE AND s.sale_date + (c.payment_terms || ' days')::interval >= CURRENT_DATE - INTERVAL '30 days'), 0)::numeric(14,2) AS overdue_1_30,
-           COALESCE(SUM(GREATEST(s.total_amount - COALESCE(p.paid, 0), 0)) FILTER (WHERE s.sale_date + (c.payment_terms || ' days')::interval < CURRENT_DATE - INTERVAL '30 days' AND s.sale_date + (c.payment_terms || ' days')::interval >= CURRENT_DATE - INTERVAL '60 days'), 0)::numeric(14,2) AS overdue_31_60,
-           COALESCE(SUM(GREATEST(s.total_amount - COALESCE(p.paid, 0), 0)) FILTER (WHERE s.sale_date + (c.payment_terms || ' days')::interval < CURRENT_DATE - INTERVAL '60 days'), 0)::numeric(14,2) AS overdue_60_plus
-         FROM customers c
-         JOIN sales s ON s.customer_id = c.id AND s.company_id = c.company_id
-         LEFT JOIN (SELECT sale_id, SUM(amount) AS paid FROM sale_payments GROUP BY sale_id) p ON p.sale_id = s.id
-         WHERE c.company_id = $1 AND s.status != 'cancelled' AND s.payment_status != 'paid'
-         GROUP BY c.id, c.name, c.credit_limit, c.payment_terms
-         HAVING SUM(GREATEST(s.total_amount - COALESCE(p.paid, 0), 0)) > 0
-         ORDER BY total_debt DESC`,
-        [companyId],
-      ),
-      this.db.query(
-        `SELECT 
-           s.id AS supplier_id, s.name AS supplier_name,
-           COALESCE(SUM(GREATEST(e.amount - e.paid_amount, 0)), 0)::numeric(14,2) AS total_payable,
-           COALESCE(SUM(GREATEST(e.amount - e.paid_amount, 0)) FILTER (WHERE e.date >= CURRENT_DATE - INTERVAL '30 days'), 0)::numeric(14,2) AS payable_0_30,
-           COALESCE(SUM(GREATEST(e.amount - e.paid_amount, 0)) FILTER (WHERE e.date < CURRENT_DATE - INTERVAL '30 days'), 0)::numeric(14,2) AS payable_30_plus
-         FROM suppliers s
-         JOIN expenses e ON e.supplier_id = s.id AND e.company_id = s.company_id
-         WHERE s.company_id = $1 AND e.payment_status != 'paid'
-         GROUP BY s.id, s.name
-         HAVING SUM(GREATEST(e.amount - e.paid_amount, 0)) > 0
-         ORDER BY total_payable DESC`,
-        [companyId],
-      ),
-    ]);
-
-    return {
-      receivables: receivablesRes.rows,
-      payables: payablesRes.rows,
-    };
-  }
-
-  // ─── 5. REPORTE OPERATIVO POR CENTROS DE COSTO ─────────────────────────────
-  async getCostCentersOperationalReport(companyId: string) {
-    const res = await this.db.query(
-      `SELECT 
-         cc.id, cc.code, cc.name, cc.type, cc.budget_amount,
-         COALESCE((SELECT SUM(amount) FROM expenses WHERE cost_center_id = cc.id AND company_id = cc.company_id), 0)::numeric(14,2) AS operating_expenses,
-         COALESCE((SELECT SUM(actual_amount) FROM logistics_costs WHERE cost_center_id = cc.id AND company_id = cc.company_id), 0)::numeric(14,2) AS logistics_costs,
-         COALESCE((SELECT SUM(total_amount) FROM purchase_orders WHERE cost_center_id = cc.id AND company_id = cc.company_id AND status != 'cancelled'), 0)::numeric(14,2) AS purchase_orders_amount,
-         COALESCE((SELECT SUM(total_cost) FROM imports WHERE cost_center_id = cc.id AND company_id = cc.company_id), 0)::numeric(14,2) AS imports_amount,
-         COALESCE((SELECT SUM(subtotal) FROM sales WHERE cost_center_id = cc.id AND company_id = cc.company_id AND status != 'cancelled'), 0)::numeric(14,2) AS sales_revenue
-       FROM cost_centers cc
-       WHERE cc.company_id = $1 AND cc.is_active = true
-       ORDER BY cc.code ASC`,
-      [companyId],
+  /** Secciones que el usuario puede ver (además de «Ver reportes»). */
+  async access(companyId: string, userId: string) {
+    const keys = new Set(
+      (await this.db.query(
+        `SELECT DISTINCT rp.permission_key FROM company_user_roles ur
+         JOIN role_permissions rp ON rp.company_id = ur.company_id AND rp.role = ur.role_key AND rp.allowed
+         WHERE ur.user_id = $1 AND ur.company_id = $2`,
+        [userId, companyId],
+      )).rows.map((r) => r.permission_key as string),
     );
-
-    return res.rows;
+    return Object.fromEntries(Object.entries(SECTIONS).map(([s, need]) => [s, need.some((k) => keys.has(k))])) as Record<Section, boolean>;
   }
 
-  // ─── DASHBOARD GENERAL EXISTENTE ──────────────────────────────────────────
-  // Todas las cifras del dashboard se limitan a la empresa de la sesión.
-  // Antes estas 16 consultas sumaban datos de TODAS las empresas.
-  async getDashboardData(companyId: string) {
-    const [
-      revenue,
-      salesToday,
-      criticalBatches,
-      lowStock,
-      inTransitImports,
-      pendingOrders,
-      topSellers,
-      topProducts,
-      pendingQuotes,
-      topCustomers,
-      debtors,
-      inactiveCustomers,
-      topSuppliers,
-      avgLeadTimes,
-      upcomingImports,
-      weeklyFlow,
-    ] = await Promise.all([
-      this.getTotalRevenue(companyId),
-      this.getSalesToday(companyId),
-      this.getCriticalBatches(companyId),
-      this.getLowStockProducts(companyId),
-      this.getInTransitImports(companyId),
-      this.getPendingOrders(companyId),
-      this.getTopSellers(companyId),
-      this.getTopProducts(companyId),
-      this.getPendingQuotes(companyId),
-      this.getTopCustomers(companyId),
-      this.getDebtors(companyId),
-      this.getInactiveCustomers(companyId),
-      this.getTopSuppliers(companyId),
-      this.getAvgLeadTimes(companyId),
-      this.getUpcomingImports(companyId),
-      this.getWeeklyFlow(companyId),
+  async assertSection(companyId: string, userId: string, section: Section) {
+    if (!(await this.access(companyId, userId))[section]) throw new ForbiddenException('No tienes permiso para ver esta sección de reportes.');
+  }
+
+  private period(q: any) {
+    const today = todayEc();
+    const from = DATE.test(String(q?.from ?? '')) ? String(q.from) : `${today.slice(0, 8)}01`;
+    const to = DATE.test(String(q?.to ?? '')) ? String(q.to) : today;
+    if (to < from) throw new BadRequestException('La fecha final es anterior a la inicial.');
+    return { from, to, today };
+  }
+
+  async filters(companyId: string) {
+    const [branches, warehouses, categories] = await Promise.all([
+      this.db.query('SELECT id, name FROM branches WHERE company_id = $1 ORDER BY name', [companyId]),
+      this.db.query('SELECT id, name FROM warehouses WHERE company_id = $1 AND is_active ORDER BY name', [companyId]),
+      this.db.query('SELECT id, name FROM product_categories WHERE company_id = $1 AND is_active ORDER BY name', [companyId]),
+    ]);
+    return { branches: branches.rows, warehouses: warehouses.rows, categories: categories.rows };
+  }
+
+  // ─── Ventas ──────────────────────────────────────────────────────────────
+  async sales(companyId: string, q: any) {
+    const { from, to } = this.period(q);
+    const groupBy = SALES_GROUPS[q?.group] ? String(q.group) : 'product';
+    const g = SALES_GROUPS[groupBy];
+    const params: unknown[] = [companyId, from, to];
+    let branch = '';
+    if (q?.branch_id) {
+      if (!UUID.test(String(q.branch_id))) throw new BadRequestException('Local no válido.');
+      params.push(q.branch_id);
+      branch = ` AND s.branch_id = $${params.length}`;
+    }
+    const code = g.code ? `${g.code}` : 'NULL::text';
+    const [sold, returned, payments] = await Promise.all([
+      this.db.query(
+        `SELECT ${g.key('s.sale_date')} k, ${g.name('s.sale_date')} label, ${code} code,
+                COUNT(DISTINCT s.id)::int sales, COALESCE(SUM(si.quantity), 0)::int units,
+                COALESCE(SUM(si.total_amount * (1 - COALESCE(s.discount, 0) / 100)), 0) net,
+                COALESCE(SUM(si.quantity * COALESCE(b.unit_cost, 0)), 0) cost
+         FROM sales_items si JOIN sales s ON s.id = si.sale_id JOIN product_batches b ON b.id = si.batch_id ${SALES_JOINS}
+         WHERE s.company_id = $1 AND s.status = 'completed' AND s.sale_date BETWEEN $2 AND $3${branch}
+         GROUP BY 1, 2, 3`, params),
+      // Devoluciones de clientes en el período: su parte sin IVA (proporcional a la venta) y su costo.
+      this.db.query(
+        `SELECT ${g.key(RETURN_DAY)} k, ${g.name(RETURN_DAY)} label, ${code} code,
+                COALESCE(SUM(ri.quantity), 0)::int units,
+                COALESCE(SUM(CASE WHEN s.total_amount > 0 THEN COALESCE(ri.refund_amount, 0) * (s.total_amount - s.tax) / s.total_amount ELSE 0 END), 0) net,
+                COALESCE(SUM(ri.quantity * COALESCE(b.unit_cost, 0)), 0) cost
+         FROM return_items ri JOIN returns r ON r.id = ri.return_id JOIN sales s ON s.id = r.sale_id
+         JOIN product_batches b ON b.id = ri.batch_id ${SALES_JOINS}
+         WHERE r.company_id = $1 AND r.direction = 'customer' AND ${RETURN_DAY} BETWEEN $2 AND $3${branch}
+         GROUP BY 1, 2, 3`, params),
+      this.db.query(
+        `SELECT COALESCE(pm.name, sp.method) method, sp.method kind, COALESCE(SUM(sp.amount), 0) total, COUNT(DISTINCT s.id)::int sales
+         FROM sale_payments sp JOIN sales s ON s.id = sp.sale_id LEFT JOIN payment_methods pm ON pm.id = sp.payment_method_id
+         WHERE s.company_id = $1 AND s.status = 'completed' AND s.sale_date BETWEEN $2 AND $3${branch}
+         GROUP BY 1, 2 ORDER BY 3 DESC`, params),
     ]);
 
+    const rows = new Map<string, { key: string; label: string; code: string | null; sales: number; units: number; gross: number; returns: number; net: number; cost: number }>();
+    const row = (r: any) => {
+      let x = rows.get(r.k);
+      if (!x) rows.set(r.k, (x = { key: r.k, label: r.label, code: r.code ?? null, sales: 0, units: 0, gross: 0, returns: 0, net: 0, cost: 0 }));
+      return x;
+    };
+    for (const r of sold.rows) {
+      const x = row(r);
+      x.sales += r.sales; x.units += r.units; x.gross += num(r.net); x.cost += num(r.cost);
+    }
+    for (const r of returned.rows) {
+      const x = row(r);
+      x.units -= r.units; x.returns += num(r.net); x.cost -= num(r.cost);
+    }
+    const list = [...rows.values()].map((x) => {
+      const net = r2(x.gross - x.returns);
+      const cost = r2(x.cost);
+      const margin = r2(net - cost);
+      return { ...x, gross: r2(x.gross), returns: r2(x.returns), net, cost, margin, margin_percent: net > 0 ? r2((margin / net) * 100) : 0 };
+    });
+    if (groupBy === 'day' || groupBy === 'month') list.sort((a, b) => a.key.localeCompare(b.key));
+    else list.sort((a, b) => b.net - a.net);
+
+    const t = list.reduce((acc, r) => ({ units: acc.units + r.units, gross: acc.gross + r.gross, returns: acc.returns + r.returns, net: acc.net + r.net, cost: acc.cost + r.cost }), { units: 0, gross: 0, returns: 0, net: 0, cost: 0 });
+    const salesCount = (await this.db.query(
+      `SELECT COUNT(*)::int n FROM sales s WHERE s.company_id = $1 AND s.status = 'completed' AND s.sale_date BETWEEN $2 AND $3${branch}`, params,
+    )).rows[0].n as number;
+    const net = r2(t.net);
+    const margin = r2(net - t.cost);
     return {
-      totalRevenue: revenue,
-      salesToday: salesToday,
-      criticalBatches: criticalBatches,
-      lowStockProducts: lowStock,
-      inTransitImports: inTransitImports,
-      pendingOrders: pendingOrders,
-      topSellers: topSellers,
-      topProducts: topProducts,
-      pendingQuotes: pendingQuotes,
-      topCustomers: topCustomers,
-      debtors: debtors,
-      inactiveCustomers: inactiveCustomers,
-      topSuppliers: topSuppliers,
-      avgLeadTimes: avgLeadTimes,
-      upcomingImports: upcomingImports,
-      weeklyFlow: weeklyFlow,
+      period: { from, to },
+      group: groupBy,
+      group_label: g.label,
+      groups: Object.entries(SALES_GROUPS).map(([value, x]) => ({ value, label: x.label })),
+      totals: {
+        sales: salesCount, units: t.units, gross: r2(t.gross), returns: r2(t.returns), net, cost: r2(t.cost), margin,
+        margin_percent: net > 0 ? r2((margin / net) * 100) : 0,
+        average_ticket: salesCount ? r2(t.gross / salesCount) : 0,
+      },
+      payments: payments.rows.map((p) => ({ method: PAYMENT_LABELS[p.method] ?? p.method, total: r2(num(p.total)), sales: p.sales })),
+      rows: list,
     };
   }
 
-  private async getTotalRevenue(companyId: string) {
-    const result = await this.db.query("SELECT COALESCE(SUM(total_amount), 0) as total_revenue FROM sales WHERE company_id = $1 AND status != 'cancelled'", [companyId]);
-    return parseFloat(result.rows[0].total_revenue);
+  // ─── Inventario ──────────────────────────────────────────────────────────
+  async inventory(companyId: string, q: any) {
+    const view = ['valued', 'no_movement', 'expiring', 'low_stock'].includes(q?.view) ? String(q.view) : 'valued';
+    const today = todayEc();
+    const params: unknown[] = [companyId];
+    const where: string[] = [];
+    if (q?.warehouse_id) {
+      if (!UUID.test(String(q.warehouse_id))) throw new BadRequestException('Bodega no válida.');
+      params.push(q.warehouse_id);
+      where.push(`w.id = $${params.length}`);
+    }
+    if (q?.category_id) {
+      if (!UUID.test(String(q.category_id))) throw new BadRequestException('Categoría no válida.');
+      params.push(q.category_id);
+      where.push(`p.category_id = $${params.length}`);
+    }
+    const extra = where.length ? ` AND ${where.join(' AND ')}` : '';
+    const days = Math.min(Math.max(Math.floor(Number(q?.days) || (view === 'expiring' ? 60 : 90)), 1), 3650);
+
+    if (view === 'expiring') {
+      params.push(today, days);
+      const rows = (await this.db.query(
+        `SELECT p.id product_id, p.sku, p.name product, b.batch_number, b.expiration_date::text expiration_date, w.name warehouse,
+                (b.expiration_date - $${params.length - 1}::date) days_left, SUM(i.quantity)::int units, SUM(i.quantity * COALESCE(b.unit_cost, 0)) value
+         FROM inventory i JOIN warehouses w ON w.id = i.warehouse_id AND w.company_id = $1
+         JOIN product_batches b ON b.id = i.batch_id JOIN products p ON p.id = b.product_id
+         WHERE i.quantity > 0 AND p.has_expiry AND b.expiration_date < DATE '2099-01-01'
+           AND b.expiration_date <= $${params.length - 1}::date + $${params.length}::int${extra}
+         GROUP BY p.id, p.sku, p.name, b.id, b.batch_number, b.expiration_date, w.name
+         ORDER BY b.expiration_date, p.name`, params)).rows;
+      const list = rows.map((r) => ({ ...r, value: r2(num(r.value)) }));
+      return { view, days, rows: list, totals: { units: list.reduce((s, r) => s + r.units, 0), value: r2(list.reduce((s, r) => s + r.value, 0)), expired: list.filter((r) => r.days_left < 0).length } };
+    }
+
+    if (view === 'low_stock') {
+      const wh = q?.warehouse_id ? ` AND w.id = $${params.indexOf(q.warehouse_id) + 1}` : '';
+      const cat = q?.category_id ? ` AND p.category_id = $${params.indexOf(q.category_id) + 1}` : '';
+      const rows = (await this.db.query(
+        `SELECT p.id product_id, p.sku, p.name product, COALESCE(pc.name, NULLIF(btrim(p.category), ''), 'Sin categoría') category,
+                p.min_stock, COALESCE(st.units, 0)::int units
+         FROM products p LEFT JOIN product_categories pc ON pc.id = p.category_id
+         LEFT JOIN LATERAL (
+           SELECT SUM(i.quantity) units FROM inventory i JOIN product_batches b ON b.id = i.batch_id
+           JOIN warehouses w ON w.id = i.warehouse_id AND w.company_id = $1
+           WHERE b.product_id = p.id AND i.quantity > 0${wh}
+         ) st ON true
+         WHERE p.company_id = $1 AND p.archived_at IS NULL AND COALESCE(p.min_stock, 0) > 0${cat}
+           AND COALESCE(st.units, 0) < p.min_stock
+         ORDER BY p.min_stock - COALESCE(st.units, 0) DESC, p.name`, params)).rows;
+      const list = rows.map((r) => ({ ...r, missing: r.min_stock - r.units }));
+      return { view, rows: list, totals: { products: list.length, missing: list.reduce((s, r) => s + r.missing, 0) } };
+    }
+
+    // Valorizado y sin movimiento: existencias por producto a costo de cada lote, con su última venta.
+    params.push(today);
+    const rows = (await this.db.query(
+      `SELECT p.id product_id, p.sku, p.name product, COALESCE(pc.name, NULLIF(btrim(p.category), ''), 'Sin categoría') category,
+              SUM(i.quantity)::int units, SUM(i.quantity * COALESCE(b.unit_cost, 0)) value,
+              ls.last_sale::text last_sale, ($${params.length}::date - ls.last_sale) days_since_sale
+       FROM inventory i JOIN warehouses w ON w.id = i.warehouse_id AND w.company_id = $1
+       JOIN product_batches b ON b.id = i.batch_id JOIN products p ON p.id = b.product_id
+       LEFT JOIN product_categories pc ON pc.id = p.category_id
+       LEFT JOIN LATERAL (
+         SELECT MAX(s.sale_date) last_sale FROM sales_items si JOIN sales s ON s.id = si.sale_id JOIN product_batches b2 ON b2.id = si.batch_id
+         WHERE b2.product_id = p.id AND s.company_id = $1 AND s.status = 'completed'
+       ) ls ON true
+       WHERE i.quantity > 0${extra}
+       GROUP BY p.id, p.sku, p.name, pc.name, p.category, ls.last_sale
+       ORDER BY 6 DESC`, params)).rows;
+    let list = rows.map((r) => ({ ...r, value: r2(num(r.value)), unit_cost: r.units ? r2(num(r.value) / r.units) : 0 }));
+    if (view === 'no_movement') list = list.filter((r) => r.days_since_sale === null || r.days_since_sale >= days);
+    return { view, days: view === 'no_movement' ? days : undefined, rows: list, totals: { products: list.length, units: list.reduce((s, r) => s + r.units, 0), value: r2(list.reduce((s, r) => s + r.value, 0)) } };
   }
 
-  private async getSalesToday(companyId: string) {
-    const result = await this.db.query("SELECT COALESCE(SUM(total_amount), 0) as total FROM sales WHERE company_id = $1 AND sale_date = CURRENT_DATE AND status != 'cancelled'", [companyId]);
-    return parseFloat(result.rows[0].total);
+  // ─── Compras e importaciones ─────────────────────────────────────────────
+  async purchases(companyId: string, q: any) {
+    const { from, to } = this.period(q);
+    const groupBy = ['supplier', 'product', 'month'].includes(q?.group) ? String(q.group) : 'supplier';
+    const keys: Record<string, { natKey: string; natName: string; impKey: string; impName: string; code: string }> = {
+      supplier: { natKey: `COALESCE(g.supplier_id::text, 'none')`, natName: `COALESCE(s.name, 'Sin proveedor')`, impKey: `COALESCE(im.supplier_id::text, 'none')`, impName: `COALESCE(s.name, 'Sin proveedor')`, code: 's.tax_id' },
+      product: { natKey: 'p.id::text', natName: 'p.name', impKey: 'p.id::text', impName: 'p.name', code: 'p.sku' },
+      month: { natKey: `to_char(g.supplier_invoice_date, 'YYYY-MM')`, natName: `to_char(g.supplier_invoice_date, 'MM/YYYY')`, impKey: `to_char(im.import_date, 'YYYY-MM')`, impName: `to_char(im.import_date, 'MM/YYYY')`, code: 'NULL::text' },
+    };
+    const k = keys[groupBy];
+    const p = [companyId, from, to];
+    const [national, imported] = await Promise.all([
+      this.db.query(
+        `SELECT ${k.natKey} k, ${k.natName} label, ${k.code} code, COUNT(DISTINCT g.id)::int documents,
+                COALESCE(SUM(gi.received_quantity), 0)::int units, COALESCE(SUM(gi.received_quantity * COALESCE(gi.unit_cost, 0)), 0) amount
+         FROM goods_receipt_items gi JOIN goods_receipts g ON g.id = gi.receipt_id
+         JOIN products p ON p.id = gi.product_id LEFT JOIN suppliers s ON s.id = g.supplier_id
+         WHERE g.company_id = $1 AND g.source_type = 'purchase_order' AND g.status = 'closed' AND g.supplier_invoice_date BETWEEN $2 AND $3
+         GROUP BY 1, 2, 3`, p),
+      this.db.query(
+        `SELECT ${k.impKey} k, ${k.impName} label, ${k.code} code, COUNT(DISTINCT im.id)::int documents,
+                COALESCE(SUM(ii.expected_quantity), 0)::int units, COALESCE(SUM(ii.fob_amount), 0) fob, COALESCE(SUM(ii.landed_total), 0) landed
+         FROM import_items ii JOIN imports im ON im.id = ii.import_id
+         JOIN products p ON p.id = ii.product_id LEFT JOIN suppliers s ON s.id = im.supplier_id
+         WHERE im.company_id = $1 AND upper(COALESCE(im.status, '')) <> 'CANCELED' AND im.import_date BETWEEN $2 AND $3
+         GROUP BY 1, 2, 3`, p),
+    ]);
+    const rows = new Map<string, { key: string; label: string; code: string | null; national_documents: number; national_units: number; national: number; import_documents: number; import_units: number; import_fob: number; import_landed: number }>();
+    const row = (r: any) => {
+      let x = rows.get(r.k);
+      if (!x) rows.set(r.k, (x = { key: r.k, label: r.label, code: r.code ?? null, national_documents: 0, national_units: 0, national: 0, import_documents: 0, import_units: 0, import_fob: 0, import_landed: 0 }));
+      return x;
+    };
+    for (const r of national.rows) { const x = row(r); x.national_documents += r.documents; x.national_units += r.units; x.national += num(r.amount); }
+    for (const r of imported.rows) { const x = row(r); x.import_documents += r.documents; x.import_units += r.units; x.import_fob += num(r.fob); x.import_landed += num(r.landed); }
+    const list = [...rows.values()].map((x) => {
+      const units = x.national_units + x.import_units;
+      const total = r2(x.national + x.import_landed);
+      return { ...x, national: r2(x.national), import_fob: r2(x.import_fob), import_landed: r2(x.import_landed), units, total, unit_cost: groupBy === 'product' && units ? r2(total / units) : null };
+    });
+    if (groupBy === 'month') list.sort((a, b) => a.key.localeCompare(b.key));
+    else list.sort((a, b) => b.total - a.total);
+    const sum = (f: (r: (typeof list)[number]) => number) => r2(list.reduce((s, r) => s + f(r), 0));
+    const docs = await this.db.query(
+      `SELECT (SELECT COUNT(*)::int FROM goods_receipts WHERE company_id = $1 AND source_type = 'purchase_order' AND status = 'closed' AND supplier_invoice_date BETWEEN $2 AND $3) national,
+              (SELECT COUNT(*)::int FROM imports WHERE company_id = $1 AND upper(COALESCE(status, '')) <> 'CANCELED' AND import_date BETWEEN $2 AND $3) imports`, p);
+    return {
+      period: { from, to },
+      group: groupBy,
+      totals: { national_documents: docs.rows[0].national, import_documents: docs.rows[0].imports, national: sum((r) => r.national), import_fob: sum((r) => r.import_fob), import_landed: sum((r) => r.import_landed), total: sum((r) => r.total) },
+      rows: list,
+    };
   }
 
-  private async getPendingOrders(companyId: string) {
-    const result = await this.db.query("SELECT COUNT(*)::int as count FROM sales WHERE company_id = $1 AND status = 'completed' AND sale_date >= CURRENT_DATE - INTERVAL '2 days'", [companyId]);
-    return result.rows[0].count;
-  }
-
-  private async getInTransitImports(companyId: string) {
-    const result = await this.db.query("SELECT COUNT(*)::int as count FROM imports WHERE company_id = $1 AND status IN ('IN_TRANSIT', 'CUSTOMS')", [companyId]);
-    return result.rows[0].count;
-  }
-
-  private async getTopSellers(companyId: string) {
-    const result = await this.db.query(`
-      SELECT u.username, u.full_name, COUNT(s.id)::int as sales_count, SUM(s.total_amount) as total_sold
-      FROM sales s
-      JOIN users u ON s.user_id = u.id
-      WHERE s.company_id = $1 AND s.status != 'cancelled'
-      GROUP BY u.id, u.username, u.full_name
-      ORDER BY total_sold DESC
-      LIMIT 5
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getTopProducts(companyId: string) {
-    const result = await this.db.query(`
-      SELECT p.name, p.sku, SUM(si.quantity)::int as total_qty, SUM(si.total_amount) as total_revenue
-      FROM sales_items si
-      JOIN product_batches pb ON si.batch_id = pb.id
-      JOIN products p ON pb.product_id = p.id
-      WHERE p.company_id = $1
-      GROUP BY p.id, p.name, p.sku
-      ORDER BY total_qty DESC
-      LIMIT 5
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getPendingQuotes(companyId: string) {
-    const result = await this.db.query(`
-      SELECT q.*, c.name as customer_name
-      FROM quotes q
-      JOIN customers c ON q.customer_id = c.id
-      WHERE q.company_id = $1 AND q.status = 'PENDING'
-      ORDER BY q.created_at DESC
-      LIMIT 5
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getTopCustomers(companyId: string) {
-    const result = await this.db.query(`
-      SELECT c.name, COUNT(s.id)::int as orders_count, SUM(s.total_amount) as total_spent
-      FROM sales s
-      JOIN customers c ON s.customer_id = c.id
-      WHERE s.company_id = $1 AND s.status != 'cancelled'
-      GROUP BY c.id, c.name
-      ORDER BY total_spent DESC
-      LIMIT 5
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getDebtors(companyId: string) {
-    const result = await this.db.query(`
-      SELECT c.name, SUM(s.total_amount - COALESCE(p.paid_amount, 0)) as total_debt
-      FROM sales s
-      JOIN customers c ON s.customer_id = c.id
-      LEFT JOIN (
-        SELECT sale_id, SUM(amount) as paid_amount 
-        FROM sale_payments 
-        GROUP BY sale_id
-      ) p ON s.id = p.sale_id
-      WHERE s.company_id = $1 AND s.status != 'cancelled' AND s.payment_status != 'paid'
-      GROUP BY c.id, c.name
-      HAVING SUM(s.total_amount - COALESCE(p.paid_amount, 0)) > 0
-      ORDER BY total_debt DESC
-      LIMIT 5
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getInactiveCustomers(companyId: string) {
-    const result = await this.db.query(`
-      SELECT c.name, MAX(s.sale_date) as last_purchase
-      FROM customers c
-      LEFT JOIN sales s ON c.id = s.customer_id AND s.company_id = c.company_id
-      WHERE c.company_id = $1
-      GROUP BY c.id, c.name
-      HAVING MAX(s.sale_date) < CURRENT_DATE - INTERVAL '60 days' OR MAX(s.sale_date) IS NULL
-      ORDER BY last_purchase ASC NULLS FIRST
-      LIMIT 5
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getTopSuppliers(companyId: string) {
-    const result = await this.db.query(`
-      SELECT s.name, COUNT(i.id)::int as imports_count, SUM(i.total_cost) as total_invested
-      FROM imports i
-      JOIN suppliers s ON i.supplier_id = s.id
-      WHERE i.company_id = $1
-      GROUP BY s.id, s.name
-      ORDER BY total_invested DESC
-      LIMIT 5
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getAvgLeadTimes(companyId: string) {
-    const result = await this.db.query(`
-      SELECT s.name, AVG(actual_arrival - import_date)::float as avg_days
-      FROM imports i
-      JOIN suppliers s ON i.supplier_id = s.id
-      WHERE i.company_id = $1 AND actual_arrival IS NOT NULL AND import_date IS NOT NULL
-      GROUP BY s.id, s.name
-      ORDER BY avg_days ASC
-      LIMIT 5
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getCriticalBatches(companyId: string) {
-    const result = await this.db.query(`
-      SELECT pb.*, p.name as product_name 
-      FROM product_batches pb 
-      JOIN products p ON pb.product_id = p.id 
-      WHERE p.company_id = $1 AND pb.expiration_date <= CURRENT_DATE + INTERVAL '90 days'
-      ORDER BY pb.expiration_date ASC
-      LIMIT 10
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getLowStockProducts(companyId: string) {
-    const result = await this.db.query(`
-      SELECT p.name, p.sku, SUM(i.quantity) as total_quantity 
-      FROM inventory i 
-      JOIN product_batches pb ON i.batch_id = pb.id 
-      JOIN products p ON pb.product_id = p.id 
-      WHERE p.company_id = $1
-      GROUP BY p.id, p.name, p.sku 
-      HAVING SUM(i.quantity) < 50
-      LIMIT 10
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getUpcomingImports(companyId: string) {
-    const result = await this.db.query(`
-      SELECT i.id, i.estimated_arrival, i.status, i.country, i.bl_number, s.name as supplier_name
-      FROM imports i
-      JOIN suppliers s ON i.supplier_id = s.id
-      WHERE i.company_id = $1 AND i.status IN ('IN_TRANSIT', 'CUSTOMS')
-      ORDER BY i.estimated_arrival ASC NULLS LAST
-      LIMIT 5
-    `, [companyId]);
-    return result.rows;
-  }
-
-  private async getWeeklyFlow(companyId: string) {
-    const result = await this.db.query(`
-      WITH dates AS (
-        SELECT generate_series(CURRENT_DATE - INTERVAL '6 days', CURRENT_DATE, '1 day')::date as date
-      ),
-      daily_sales AS (
-        SELECT DATE(sale_date) as d, SUM(total_amount) as total
-        FROM sales 
-        WHERE company_id = $1 AND status != 'cancelled' AND sale_date >= CURRENT_DATE - INTERVAL '6 days'
-        GROUP BY DATE(sale_date)
-      ),
-      daily_imports AS (
-        SELECT DATE(import_date) as d, SUM(total_cost) as total
-        FROM imports
-        WHERE company_id = $1 AND import_date >= CURRENT_DATE - INTERVAL '6 days'
-        GROUP BY DATE(import_date)
-      )
-      SELECT 
-        to_char(d.date, 'DD Mon') as day,
-        COALESCE(ds.total, 0) as income,
-        COALESCE(di.total, 0) as expense
-      FROM dates d
-      LEFT JOIN daily_sales ds ON d.date = ds.d
-      LEFT JOIN daily_imports di ON d.date = di.d
-      ORDER BY d.date ASC
-    `, [companyId]);
-    return result.rows;
+  // ─── Cuentas por pagar y por cobrar ──────────────────────────────────────
+  async accounts(companyId: string) {
+    const today = todayEc();
+    const buckets = (due: string) => `
+      COALESCE(SUM(balance) FILTER (WHERE ${due} >= $2::date), 0) current,
+      COALESCE(SUM(balance) FILTER (WHERE ${due} < $2::date AND ${due} >= $2::date - 30), 0) d1_30,
+      COALESCE(SUM(balance) FILTER (WHERE ${due} < $2::date - 30 AND ${due} >= $2::date - 60), 0) d31_60,
+      COALESCE(SUM(balance) FILTER (WHERE ${due} < $2::date - 60), 0) d60_plus,
+      COALESCE(SUM(balance), 0) total, COUNT(*)::int documents`;
+    const [payables, receivables] = await Promise.all([
+      this.db.query(
+        `SELECT key, label, code, ${buckets('due_date')} FROM (
+           SELECT COALESCE(p.supplier_id::text, p.supplier_name, 'none') key, COALESCE(s.name, p.supplier_name, 'Sin proveedor') label, s.tax_id code,
+                  p.total - p.paid_amount balance, p.due_date
+           FROM payables p LEFT JOIN suppliers s ON s.id = p.supplier_id
+           WHERE p.company_id = $1 AND p.status IN ('open', 'partial')
+         ) x GROUP BY 1, 2, 3 ORDER BY total DESC`, [companyId, today]),
+      // Ventas a crédito con saldo (D47); vencen según los días de plazo del cliente.
+      this.db.query(
+        `SELECT key, label, code, ${buckets('due_date')} FROM (
+           SELECT r.customer_id::text key, COALESCE(NULLIF(c.business_name, ''), c.name) label, c.identification_number code,
+                  r.total - r.paid_amount balance, r.due_date
+           FROM receivables r JOIN customers c ON c.id = r.customer_id
+           WHERE r.company_id = $1 AND r.status IN ('open', 'partial')
+         ) x GROUP BY 1, 2, 3 ORDER BY total DESC`, [companyId, today]),
+    ]);
+    const shape = (rows: any[]) => {
+      const list = rows.map((r) => ({ key: r.key, label: r.label, code: r.code ?? null, documents: r.documents, current: r2(num(r.current)), d1_30: r2(num(r.d1_30)), d31_60: r2(num(r.d31_60)), d60_plus: r2(num(r.d60_plus)), total: r2(num(r.total)) }));
+      const t = (f: 'current' | 'd1_30' | 'd31_60' | 'd60_plus' | 'total') => r2(list.reduce((s, r) => s + r[f], 0));
+      return { rows: list, totals: { current: t('current'), d1_30: t('d1_30'), d31_60: t('d31_60'), d60_plus: t('d60_plus'), total: t('total'), documents: list.reduce((s, r) => s + r.documents, 0) } };
+    };
+    return { as_of: today, payables: shape(payables.rows), receivables: shape(receivables.rows) };
   }
 }

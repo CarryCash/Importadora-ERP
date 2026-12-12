@@ -140,3 +140,70 @@
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--space-3);
 }
+
+/* Reportes de caja (D52) */
+.tableWrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+
+.reportTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.reportTable th,
+.reportTable td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.reportTable th {
+  font-weight: var(--weight-semibold);
+  color: var(--text-muted);
+  background: var(--surface-muted, transparent);
+}
+
+.num {
+  text-align: right !important;
+  white-space: nowrap;
+}
+
+.link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--info-fg);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+/* ─── Dispositivos (D62) ─────────────────────────────────────────────────── */
+.codeBox {
+  margin: 0;
+  padding: var(--space-3);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface-2, #f4f4f5);
+  font: 13px / 1.4 var(--font-mono, ui-monospace, monospace);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.pairCode {
+  margin: 0;
+  text-align: center;
+  font: 700 28px / 1.2 var(--font-mono, ui-monospace, monospace);
+  letter-spacing: 0.2em;
+}
+
+/* Datáfono de la caja (D67). */
+.cardTerminal {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+}

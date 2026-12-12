@@ -13,6 +13,7 @@ import type { SupplierList } from '../suppliers/_lib/suppliers';
 import { todayEc } from '../inventory/_lib/inventory';
 import { ReceiptNoteView } from '../_bodega/ReceiptNote';
 import styles from '../_bodega/bodega.module.css';
+import { useOnChange } from '@/lib/use-on-change';
 
 /*
  * Recepción (Bodega, 2026-12-01): mercadería que entra.
@@ -25,7 +26,7 @@ import styles from '../_bodega/bodega.module.css';
 interface Warehouse { id: string; name: string; code: string; operating_type: string | null; is_active: boolean }
 interface PendingImport { id: string; import_date: string | null; bl_number: string | null; status: string; incoterm: string | null; liquidated_at: string | null; supplier: string | null; country: string | null; lines: number; pending_units: number; pending_value: number; has_open_receipt: boolean }
 interface OpenReceipt { id: string; receipt_number: string; source_type: string; status: string; created_at: string; warehouse: string | null; supplier: string | null }
-interface ImportDetail { id: string; bl_number: string | null; supplier: string | null; lines: Array<{ id: string; product: string; sku: string | null; barcode: string | null; pending: number; unit_cost: number | null; batch_number: string | null; expiration_date: string | null }> }
+interface ImportDetail { id: string; bl_number: string | null; supplier: string | null; lines: Array<{ id: string; product: string; sku: string | null; barcode: string | null; pending: number; unit_cost: number | null; batch_number: string | null; expiration_date: string | null; has_expiry?: boolean }> }
 interface HistoryRow { id: string; receipt_number: string; source_type: string; closed_at: string | null; supplier_invoice_number: string | null; supplier: string | null; warehouse: string | null; closed_by: string | null; units: number; damaged: number; value: number; bl_number: string | null }
 
 const SOURCE: Record<string, string> = { import: 'Importación', purchase_order: 'Compra nacional', transfer: 'Transferencia', manual: 'Manual' };
@@ -53,6 +54,12 @@ function ReceivingView() {
   const supplier = params.get('supplier');
   const preset = { productId: product && UUID_RE.test(product) ? product : null, supplierId: supplier && UUID_RE.test(supplier) ? supplier : null };
   const [tab, setTab] = useState<TabId>(asked === 'national' || asked === 'history' ? asked : 'pending');
+  // Enlace del buscador (D66): ?tab=history&note=<id> abre la nota de ingreso.
+  const noteParam = params.get('note');
+  const noteId = noteParam && UUID_RE.test(noteParam) ? noteParam : null;
+  useOnChange(asked, (t) => {
+    if (t === 'history' || t === 'national' || t === 'pending') setTab(t);
+  });
   const importParam = params.get('import');
   const openImport = importParam && UUID_RE.test(importParam) ? importParam : null;
   const warehouses = useApiQuery<Warehouse[]>('/api/bodega/warehouses');
@@ -67,7 +74,7 @@ function ReceivingView() {
       <Tabs value={tab} onChange={(t) => setTab(t as TabId)} label="Recepción" items={[{ id: 'pending', label: 'Importaciones por recibir' }, { id: 'national', label: 'Compra nacional' }, { id: 'history', label: 'Historial' }]}>
         {tab === 'pending' && <PendingTab warehouses={active} openImport={openImport} onDone={() => setTab('history')} />}
         {tab === 'national' && <NationalTab warehouses={active} preset={preset} onDone={() => { setTab('history'); if (preset.productId) router.replace('/receiving', { scroll: false }); }} />}
-        {tab === 'history' && <HistoryTab />}
+        {tab === 'history' && <HistoryTab noteId={noteId} />}
       </Tabs>
     </main>
   );
@@ -274,8 +281,12 @@ function ReceiveImportDialog({ importId, warehouses, onClose, onDone }: { import
                         {diff !== 0 && <span className={`${styles.muted} ${diff < 0 ? styles.bad : styles.good}`}>{diff > 0 ? `+${diff} sobrante` : `${diff} faltante`}</span>}
                       </td>
                       <td className={styles.num}><input className={styles.cellInput} inputMode="numeric" aria-label={`Dañado de ${l.product}`} value={v.damaged} onChange={(e) => set(l.id, l.pending, { damaged: e.target.value.replace(/\D/g, '') })} /></td>
-                      <td><input className={`${styles.cellInput} ${styles.wide}`} aria-label="Lote" placeholder={l.batch_number ?? 'Automático'} value={v.batch_number} onChange={(e) => set(l.id, l.pending, { batch_number: e.target.value })} /></td>
-                      <td><input className={`${styles.cellInput} ${styles.wide}`} type="date" aria-label="Vencimiento" value={v.expiration_date || l.expiration_date || ''} onChange={(e) => set(l.id, l.pending, { expiration_date: e.target.value })} /></td>
+                      {l.has_expiry ? (<>
+                        <td><input className={`${styles.cellInput} ${styles.wide}`} aria-label="Lote" placeholder={l.batch_number ?? 'Opcional'} value={v.batch_number} onChange={(e) => set(l.id, l.pending, { batch_number: e.target.value })} /></td>
+                        <td><input className={`${styles.cellInput} ${styles.wide}`} type="date" aria-label="Vencimiento" required value={v.expiration_date || l.expiration_date || ''} onChange={(e) => set(l.id, l.pending, { expiration_date: e.target.value })} /></td>
+                      </>) : (
+                        <td colSpan={2}><span className={styles.muted}>No vence · lote automático</span></td>
+                      )}
                       <td className={styles.num}>{l.unit_cost !== null ? formatMoney(l.unit_cost) : '—'}</td>
                     </tr>
                   );
@@ -331,9 +342,9 @@ function CancelDialog({ receipt, onClose, onDone }: { receipt: OpenReceipt; onCl
 
 // ─── Compra nacional ────────────────────────────────────────────────────────
 
-interface NatLine { key: string; product_id: string; name: string; sku: string | null; iva_rate: number; quantity: string; unit_cost: string; damaged: string; batch_number: string; expiration_date: string }
-const newLine = (p: { id: string; name: string; sku: string | null; iva_rate?: number | null; cost_price?: number | null }): NatLine => ({
-  key: `n${++lineSeq}`, product_id: p.id, name: p.name, sku: p.sku, iva_rate: Number(p.iva_rate ?? 0), quantity: '', unit_cost: p.cost_price ? String(p.cost_price) : '', damaged: '0', batch_number: '', expiration_date: '',
+interface NatLine { key: string; product_id: string; name: string; sku: string | null; iva_rate: number; quantity: string; unit_cost: string; damaged: string; batch_number: string; expiration_date: string; has_expiry: boolean }
+const newLine = (p: { id: string; name: string; sku: string | null; iva_rate?: number | null; cost_price?: number | null; has_expiry?: boolean }): NatLine => ({
+  key: `n${++lineSeq}`, product_id: p.id, name: p.name, sku: p.sku, iva_rate: Number(p.iva_rate ?? 0), quantity: '', unit_cost: p.cost_price ? String(p.cost_price) : '', damaged: '0', batch_number: '', expiration_date: '', has_expiry: Boolean(p.has_expiry),
 });
 const money = (v: string) => Number(v.replace(/[$\s]/g, '').replace(',', '.'));
 let lineSeq = 0;
@@ -379,7 +390,7 @@ function NationalTab({ warehouses, preset, onDone }: { warehouses: Warehouse[]; 
   const taxedRates = [...byRate.keys()].filter((r) => r > 0);
   const declared = form.declared_total.trim() ? money(form.declared_total) : null;
   const difference = declared !== null && Number.isFinite(declared) ? r2(declared - total) : null;
-  const lineError = lines.find((l) => (Number(l.damaged) || 0) > (Number(l.quantity) || 0) || (l.expiration_date && l.expiration_date <= todayEc()));
+  const lineError = lines.find((l) => (Number(l.damaged) || 0) > (Number(l.quantity) || 0) || (l.has_expiry && (!l.expiration_date || l.expiration_date <= todayEc())));
   const invoiceOk = /^\d{3}-\d{3}-\d{9}$/.test(form.invoice_number);
 
   // Lector de código de barras (D39): una lectura exacta agrega el producto o le suma 1.
@@ -502,8 +513,12 @@ function NationalTab({ warehouses, preset, onDone }: { warehouses: Warehouse[]; 
                     <td className={styles.num}><input className={styles.cellInput} inputMode="numeric" aria-label="Cantidad" value={l.quantity} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, quantity: e.target.value.replace(/\D/g, '') } : x)))} /></td>
                     <td className={styles.num}><input className={styles.cellInput} inputMode="decimal" aria-label="Costo unitario" value={l.unit_cost} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, unit_cost: e.target.value } : x)))} /></td>
                     <td className={styles.num}><input className={styles.cellInput} inputMode="numeric" aria-label="Dañadas" value={l.damaged} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, damaged: e.target.value.replace(/\D/g, '') } : x)))} /></td>
+                    {l.has_expiry ? (<>
                     <td><input className={styles.cellInput} aria-label={`Lote de ${l.name}`} placeholder="Opcional" value={l.batch_number} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, batch_number: e.target.value.slice(0, 60) } : x)))} /></td>
                     <td><input className={styles.cellInput} type="date" aria-label={`Vencimiento de ${l.name}`} min={todayEc()} value={l.expiration_date} onChange={(e) => setLines((c) => c.map((x) => (x.key === l.key ? { ...x, expiration_date: e.target.value } : x)))} /></td>
+                    </>) : (
+                    <td colSpan={2}><span className={styles.muted}>No vence · lote automático</span></td>
+                    )}
                     <td className={styles.num}>{formatMoney((Number(l.quantity) || 0) * (money(l.unit_cost) || 0))}</td>
                     <td className={styles.num}><Button variant="ghost" size="sm" aria-label="Quitar" icon={<Trash2 size={14} />} onClick={() => setLines((c) => c.filter((x) => x.key !== l.key))} /></td>
                   </tr>
@@ -512,7 +527,7 @@ function NationalTab({ warehouses, preset, onDone }: { warehouses: Warehouse[]; 
             </table>
           </div>
         )}
-        {lineError && <p className={styles.warnBox}>Revisa {lineError.name}: las dañadas no pueden superar la cantidad y el vencimiento debe ser posterior a hoy.</p>}
+        {lineError && <p className={styles.warnBox}>Revisa {lineError.name}: las dañadas no pueden superar la cantidad; si el producto vence, escribe su fecha (posterior a hoy).</p>}
         <div className={styles.invoiceTotals}>
           <dl>
             {taxedRates.length > 0 && <div><dt>Subtotal IVA {taxedRates.map((r) => `${formatNumber(r)} %`).join(' / ')}</dt><dd>{formatMoney(subtotalTaxed)}</dd></div>}
@@ -538,11 +553,14 @@ function NationalTab({ warehouses, preset, onDone }: { warehouses: Warehouse[]; 
 
 // ─── Historial ──────────────────────────────────────────────────────────────
 
-function HistoryTab() {
+function HistoryTab({ noteId }: { noteId: string | null }) {
   const [source, setSource] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(noteId);
+  useOnChange(noteId, (id) => {
+    if (id) setNote(id);
+  });
   const data = useApiQuery<{ items: HistoryRow[]; total: number }>(`/api/bodega/receiving/history${toQuery({ source, search: search.trim(), page, pageSize: 25 })}`, { staleTime: 0 });
   return (
     <div className={styles.tab}>

@@ -23,8 +23,33 @@ type PriceList = {
   approval_status: string;
   is_active: boolean;
   rule_count: number;
+  group_rule_count?: number;
   last_requested_by?: string | null;
 };
+/** Regla por marca o categoría (D50): % sobre el precio público. */
+type GroupRule = {
+  id: string;
+  brand_id: string | null;
+  category_id: string | null;
+  brand_name: string | null;
+  category_name: string | null;
+  min_quantity: number;
+  discount_percent: number;
+  /** D51: productos de la marca o categoría que quedan bajo su costo con este descuento. */
+  below_cost_count?: number;
+};
+type Group = { id: string; name: string };
+const emptyGroupForm = () => ({ kind: 'brand' as 'brand' | 'category', id: '', min_quantity: '1', discount_percent: '' });
+const today = () => new Date().toLocaleDateString('en-CA');
+/** Estado real de una lista hoy: si la caja la está usando o no. */
+function liveState(list: PriceList): { label: string; tone: string } | null {
+  if (!list.is_active) return { label: 'Inactiva', tone: 'rejected' };
+  if (list.approval_status !== 'approved') return null;
+  const d = today();
+  if (list.starts_at && list.starts_at.slice(0, 10) > d) return { label: 'Programada', tone: 'pending' };
+  if (list.ends_at && list.ends_at.slice(0, 10) < d) return { label: 'Vencida', tone: 'rejected' };
+  return { label: 'En vigor', tone: 'approved' };
+}
 type Rule = {
   id: string;
   product_id: string;
@@ -35,6 +60,9 @@ type Rule = {
   discount_percent: number;
   starts_at?: string;
   ends_at?: string;
+  /** D51: costo promedio del stock y si el precio de la regla queda bajo él. */
+  unit_cost?: number | null;
+  below_cost?: boolean;
 };
 type Product = { id: string; name: string; sku?: string };
 type Customer = { id: string; name: string; customer_type?: string };
@@ -63,6 +91,9 @@ export default function PricingPage() {
   const [products, setProducts] = useState<Product[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
+  const [groups, setGroups] = useState<{ brands: Group[]; categories: Group[] }>({ brands: [], categories: [] });
+  const [groupRules, setGroupRules] = useState<GroupRule[]>([]);
+  const [groupForm, setGroupForm] = useState(emptyGroupForm());
   const [listForm, setListForm] = useState(emptyList());
   const [ruleForm, setRuleForm] = useState({
     product_id: '',
@@ -86,11 +117,12 @@ export default function PricingPage() {
   const loadLists = async () => {
     if (!token) return;
     try {
-      const [lr, pr, cr, br] = await Promise.all([
+      const [lr, pr, cr, br, gr] = await Promise.all([
         fetch('/api/product-pricing/lists', { headers: headers() }),
         fetch('/api/products', { headers: headers() }),
         fetch('/api/customers', { headers: headers() }),
         fetch('/api/product-pricing/branches', { headers: headers() }),
+        fetch('/api/product-pricing/groups', { headers: headers() }),
       ]);
       if (!lr.ok) throw new Error('No se pudieron cargar las listas.');
       const data: PriceList[] = await lr.json();
@@ -99,6 +131,7 @@ export default function PricingPage() {
       const cd = cr.ok ? await cr.json() : [];
       setCustomers(Array.isArray(cd) ? cd : cd.items || []);
       setBranches(br.ok ? await br.json() : []);
+      if (gr.ok) setGroups(await gr.json());
       if (selected) {
         const fresh = data.find((item) => item.id === selected.id) || null;
         setSelected(fresh);
@@ -132,12 +165,15 @@ export default function PricingPage() {
       starts_at: '',
       ends_at: '',
     });
-    const [rr, hr, er] = await Promise.all([
+    setGroupForm(emptyGroupForm());
+    const [rr, hr, er, gr] = await Promise.all([
       fetch(`/api/product-pricing/lists/${list.id}/rules`, { headers: headers() }),
+      fetch(`/api/product-pricing/lists/${list.id}/group-rules`, { headers: headers() }),
       fetch(`/api/product-pricing/lists/${list.id}/history`, { headers: headers() }),
       fetch(`/api/product-pricing/lists/${list.id}/events`, { headers: headers() }),
     ]);
     setRules(rr.ok ? await rr.json() : []);
+    setGroupRules(gr.ok ? await gr.json() : []);
     setHistory(hr.ok ? await hr.json() : []);
     setEvents(er.ok ? await er.json() : []);
     setEditing(false);
@@ -203,6 +239,50 @@ export default function PricingPage() {
       setBusy(false);
     }
   };
+  const saveGroupRule = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(`/api/product-pricing/lists/${selected.id}/group-rules`, {
+        method: 'POST',
+        headers: { ...headers(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          brand_id: groupForm.kind === 'brand' ? groupForm.id : null,
+          category_id: groupForm.kind === 'category' ? groupForm.id : null,
+          min_quantity: Number(groupForm.min_quantity),
+          discount_percent: Number(groupForm.discount_percent),
+        }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'No se pudo guardar el descuento.');
+      setNotice('Descuento guardado. La lista requiere aprobación nuevamente.');
+      await loadDetails({ ...selected, approval_status: 'pending' });
+      await loadLists();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error al guardar el descuento.');
+    } finally {
+      setBusy(false);
+    }
+  };
+  const removeGroupRule = async (rule: GroupRule) => {
+    if (!selected) return;
+    if (!window.confirm(`¿Quitar el descuento de ${rule.brand_name || rule.category_name}? La lista volverá a pedir aprobación.`)) return;
+    setBusy(true);
+    setError('');
+    try {
+      const response = await fetch(`/api/product-pricing/lists/${selected.id}/group-rules/${rule.id}`, { method: 'DELETE', headers: headers() });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'No se pudo quitar el descuento.');
+      await loadDetails({ ...selected, approval_status: 'pending' });
+      await loadLists();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Error al quitar el descuento.');
+    } finally {
+      setBusy(false);
+    }
+  };
   const approve = async (decision: 'approved' | 'rejected') => {
     if (!selected) return;
     const reason = decision === 'rejected' ? window.prompt('Motivo del rechazo:') || '' : '';
@@ -261,6 +341,7 @@ export default function PricingPage() {
     wholesale: 'Mayorista',
     distributor: 'Distribuidor',
     special: 'Especial',
+    promotion: 'Promoción / campaña',
   };
   return (
     <div className="dashboard-layout">
@@ -269,7 +350,11 @@ export default function PricingPage() {
           <div>
             <p className="eyebrow">CATÁLOGO COMERCIAL</p>
             <h1>Listas de precios</h1>
-            <p>Define precios por producto, cliente, segmento, sucursal y volumen.</p>
+            <p>Define precios por producto, cliente, segmento, sucursal, volumen y promociones.</p>
+            <p className="pricing-muted">
+              En la caja el precio se elige solo: lista del cliente, de su tipo de cliente o de la sucursal; las promociones
+              vigentes aplican a todos y, si coinciden con el precio del cliente, gana el menor.
+            </p>
           </div>
           <div className="product-heading-actions">
             <button className="settings-secondary-button" onClick={() => router.push('/products')}>
@@ -300,7 +385,8 @@ export default function PricingPage() {
                   <span>
                     <strong>{list.name}</strong>
                     <small>
-                      {listTypes[list.list_type]} · {list.rule_count} precios
+                      {listTypes[list.list_type]} · {list.rule_count + (list.group_rule_count ?? 0)} precios
+                      {liveState(list) ? ` · ${liveState(list)!.label}` : ''}
                     </small>
                   </span>
                   <em className={`pricing-approval ${list.approval_status}`}>
@@ -511,6 +597,9 @@ export default function PricingPage() {
                         ? 'Rechazada'
                         : 'Pendiente de aprobación'}
                   </span>
+                  {liveState(selected) && (
+                    <span className={`pricing-approval ${liveState(selected)!.tone}`}>{liveState(selected)!.label}</span>
+                  )}
                   <span>
                     {selected.starts_at
                       ? `Desde ${selected.starts_at.slice(0, 10)}`
@@ -609,6 +698,11 @@ export default function PricingPage() {
                           <td>
                             <strong>{rule.product_name}</strong>
                             <small>{rule.sku || 'Sin SKU'}</small>
+                            {rule.below_cost && (
+                              <small style={{ color: 'var(--danger-fg)' }}>
+                                Bajo el costo{rule.unit_cost ? ` (${new Intl.NumberFormat('es-EC', { style: 'currency', currency: 'USD' }).format(rule.unit_cost)})` : ''}
+                              </small>
+                            )}
                           </td>
                           <td>{rule.min_quantity}</td>
                           <td>
@@ -632,6 +726,97 @@ export default function PricingPage() {
                     </p>
                   )}
                 </div>
+                {canWrite && (
+                  <form className="pricing-rule-form" onSubmit={saveGroupRule}>
+                    <strong>
+                      <Plus size={15} />
+                      Descuento por marca o categoría
+                    </strong>
+                    <select
+                      aria-label="Aplicar a"
+                      value={groupForm.kind}
+                      onChange={(e) => setGroupForm({ ...groupForm, kind: e.target.value as 'brand' | 'category', id: '' })}
+                    >
+                      <option value="brand">Marca</option>
+                      <option value="category">Categoría</option>
+                    </select>
+                    <select
+                      required
+                      value={groupForm.id}
+                      onChange={(e) => setGroupForm({ ...groupForm, id: e.target.value })}
+                    >
+                      <option value="">{groupForm.kind === 'brand' ? 'Seleccionar marca' : 'Seleccionar categoría'}</option>
+                      {(groupForm.kind === 'brand' ? groups.brands : groups.categories).map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      aria-label="Cantidad mínima"
+                      title="Desde cuántas unidades"
+                      type="number"
+                      min="1"
+                      step="0.001"
+                      value={groupForm.min_quantity}
+                      onChange={(e) => setGroupForm({ ...groupForm, min_quantity: e.target.value })}
+                    />
+                    <input
+                      aria-label="Descuento porcentual"
+                      placeholder="Descuento %"
+                      type="number"
+                      min="0.01"
+                      max="100"
+                      step="0.01"
+                      required
+                      value={groupForm.discount_percent}
+                      onChange={(e) => setGroupForm({ ...groupForm, discount_percent: e.target.value })}
+                    />
+                    <button className="settings-primary-button" disabled={busy}>
+                      <Plus size={15} />
+                      Añadir
+                    </button>
+                  </form>
+                )}
+                {groupRules.length > 0 && (
+                  <div className="pricing-table-wrap">
+                    <table className="pricing-table">
+                      <thead>
+                        <tr>
+                          <th>Marca o categoría</th>
+                          <th>Cantidad desde</th>
+                          <th>Descuento sobre el precio público</th>
+                          {canWrite && <th />}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {groupRules.map((rule) => (
+                          <tr key={rule.id}>
+                            <td>
+                              <strong>{rule.brand_name || rule.category_name}</strong>
+                              <small>{rule.brand_id ? 'Marca' : 'Categoría (incluye subcategorías)'}</small>
+                              {(rule.below_cost_count ?? 0) > 0 && (
+                                <small style={{ color: 'var(--danger-fg)' }}>
+                                  {rule.below_cost_count} {rule.below_cost_count === 1 ? 'producto queda' : 'productos quedan'} bajo el costo
+                                </small>
+                              )}
+                            </td>
+                            <td>{rule.min_quantity}</td>
+                            <td>{rule.discount_percent}%</td>
+                            {canWrite && (
+                              <td>
+                                <button type="button" className="settings-text-button" disabled={busy} onClick={() => void removeGroupRule(rule)}>
+                                  Quitar
+                                </button>
+                              </td>
+                            )}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    <p className="pricing-muted">Si un producto tiene precio propio en esta lista, ese pesa más que el descuento por marca o categoría.</p>
+                  </div>
+                )}
                 <details className="pricing-history">
                   <summary>
                     <History size={15} />

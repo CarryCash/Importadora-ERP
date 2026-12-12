@@ -7,6 +7,7 @@ import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatDateTime, formatNumber } from '@/lib/format';
 import styles from './tax.module.css';
+import { IceCard, IvaPeriodsCard, WithholdingCodesCard } from './TaxCatalogCards';
 
 /*
  * Parámetros tributarios (D15): tasas con fuente legal y vigencia que usa el sistema
@@ -163,6 +164,9 @@ export default function TaxParametersPage() {
         );
       })}
       <IvaTariffsCard />
+      <IvaPeriodsCard />
+      <IceCard />
+      <WithholdingCodesCard />
       {draft && <ParameterDialog draft={draft} codes={codes} onClose={() => setDraft(null)} onSaved={() => { setDraft(null); void data.refresh(); }} />}
     </main>
   );

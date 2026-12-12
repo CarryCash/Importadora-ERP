@@ -1,6 +1,9 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { releaseOperations } from '../pos/payment-details';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AccountingService } from '../accounting/accounting.service';
 import { DatabaseService } from '../database/database.service';
 import { addDays, refreshPayable, supplierCreditDays, upsertPayable, voidPayable } from './payables';
+import { COLLECT_LABELS, collect, creditSalesEnabled, refreshReceivable } from './receivables';
 
 /*
  * Finanzas, etapa 1 (D44, 2026-12-05, aprobado por el propietario).
@@ -9,7 +12,7 @@ import { addDays, refreshPayable, supplierCreditDays, upsertPayable, voidPayable
  *   - Por pagar: deudas con proveedores (se crean solas desde compras, importaciones y gastos), sus
  *     pagos y la antigüedad (por vencer, vencido 1–30, 31–60, más de 60 días).
  *   - Gastos del negocio con proveedor, factura, IVA (crédito), categoría y centro de costo.
- * Por cobrar (ventas a crédito) llega en la etapa 2, encendible por empresa según el tipo de negocio.
+ * Etapa 2 (D47): Por cobrar. Ventas a crédito del POS (se encienden por empresa), cobros y antigüedad.
  */
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -32,14 +35,14 @@ export const EXPENSE_CATEGORIES: Record<string, string> = {
   other: 'Otros',
 };
 export const PAYMENT_METHODS: Record<string, string> = { transfer: 'Transferencia', cash: 'Efectivo', cheque: 'Cheque', card: 'Tarjeta', other: 'Otro' };
-const SOURCE_LABEL: Record<string, string> = { purchase: 'Compra nacional', import: 'Importación', import_cost: 'Gasto de importación', expense: 'Gasto' };
+const SOURCE_LABEL: Record<string, string> = { purchase: 'Compra nacional', import: 'Importación', import_cost: 'Gasto de importación', import_customs: 'Liquidación aduanera', expense: 'Gasto', purchase_settlement: 'Liquidación de compra' };
 
 /** Hoy en Ecuador. */
 const todayEc = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guayaquil' });
 
 @Injectable()
 export class FinanceService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService, @Optional() private readonly accounting?: AccountingService) {}
 
   private period(q: any) {
     const today = todayEc();
@@ -53,7 +56,7 @@ export class FinanceService {
   async summary(companyId: string, q: any) {
     const { from, to, today } = this.period(q);
     const p = [companyId, from, to];
-    const [sales, returns, cogs, returnedCost, expenses, byCategory, ivaPurchases, payables, paid, receivables] = await Promise.all([
+    const [sales, returns, cogs, returnedCost, expenses, byCategory, ivaPurchases, payables, paid, receivables, collected] = await Promise.all([
       this.db.query(
         `SELECT COUNT(*)::int n, COALESCE(SUM(total_amount - tax), 0) base, COALESCE(SUM(tax), 0) tax, COALESCE(SUM(total_amount), 0) total
          FROM sales WHERE company_id = $1 AND status = 'completed' AND sale_date BETWEEN $2 AND $3`, p),
@@ -85,9 +88,10 @@ export class FinanceService {
          FROM payables WHERE company_id = $1 AND status IN ('open', 'partial')`, [companyId, today]),
       this.db.query(`SELECT COALESCE(SUM(amount), 0) v FROM payable_payments WHERE company_id = $1 AND voided_at IS NULL AND payment_date BETWEEN $2 AND $3`, p),
       this.db.query(
-        `SELECT COALESCE(SUM(s.total_amount - COALESCE(pp.paid, 0)), 0) v FROM sales s
-         LEFT JOIN (SELECT sale_id, SUM(amount) paid FROM sale_payments GROUP BY sale_id) pp ON pp.sale_id = s.id
-         WHERE s.company_id = $1 AND s.status = 'completed' AND s.payment_status <> 'paid'`, [companyId]),
+        `SELECT COALESCE(SUM(total - paid_amount), 0) open, COALESCE(SUM(total - paid_amount) FILTER (WHERE due_date < $2), 0) overdue, COUNT(*)::int n
+         FROM receivables WHERE company_id = $1 AND status IN ('open', 'partial')`, [companyId, today]),
+      // Cobrado a clientes en el período (sin lo que bajaron las devoluciones).
+      this.db.query(`SELECT COALESCE(SUM(amount), 0) v FROM receivable_payments WHERE company_id = $1 AND voided_at IS NULL AND method <> 'return' AND payment_date BETWEEN $2 AND $3`, p),
     ]);
     const s = sales.rows[0];
     const rt = returns.rows[0];
@@ -116,8 +120,144 @@ export class FinanceService {
       },
       payables: { open: r2(num(pay.open)), overdue: r2(num(pay.overdue)), next_7_days: r2(num(pay.next7)), documents: pay.n },
       paid_in_period: r2(num(paid.rows[0].v)),
-      receivables: r2(num(receivables.rows[0].v)),
+      receivables: { open: r2(num(receivables.rows[0].open)), overdue: r2(num(receivables.rows[0].overdue)), documents: receivables.rows[0].n },
+      collected_in_period: r2(num(collected.rows[0].v)),
+      credit_sales: await creditSalesEnabled(this.db, companyId),
     };
+  }
+
+  // ─── Por cobrar (D47) ────────────────────────────────────────────────────
+  async receivables(companyId: string, q: any) {
+    const today = todayEc();
+    const pageSize = Math.min(100, Math.max(10, Number(q?.pageSize) || 25));
+    const page = Math.max(1, Math.floor(Number(q?.page) || 1));
+    const params: unknown[] = [companyId, today];
+    const where = ['r.company_id = $1'];
+    const view = String(q?.view ?? 'open');
+    if (view === 'open') where.push(`r.status IN ('open', 'partial')`);
+    else if (view === 'overdue') where.push(`r.status IN ('open', 'partial') AND r.due_date < $2`);
+    else if (view === 'paid') where.push(`r.status = 'paid'`);
+    else if (view === 'void') where.push(`r.status = 'void'`);
+    if (UUID.test(String(q?.customer_id ?? ''))) { params.push(q.customer_id); where.push(`r.customer_id = $${params.length}`); }
+    const search = String(q?.search ?? '').trim();
+    if (search) {
+      params.push(`%${search.toLowerCase()}%`);
+      where.push(`(lower(COALESCE(c.business_name, '') || ' ' || c.name) LIKE $${params.length} OR lower(COALESCE(c.identification_number, '')) LIKE $${params.length} OR lower(r.document_number) LIKE $${params.length})`);
+    }
+    const from = `FROM receivables r JOIN customers c ON c.id = r.customer_id WHERE ${where.join(' AND ')}`;
+    const [rows, count, aging, byCustomer] = await Promise.all([
+      this.db.query(
+        `SELECT r.id, r.sale_id, r.document_number, r.document_date, r.due_date, r.total, r.paid_amount, r.total - r.paid_amount balance, r.status,
+                r.customer_id, COALESCE(NULLIF(c.business_name, ''), c.name) customer, c.identification_number, ($2::date - r.due_date) days_overdue
+         ${from} ORDER BY (r.status IN ('open', 'partial')) DESC, r.due_date, r.created_at LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+        params,
+      ),
+      this.db.query(`SELECT COUNT(*)::int n, $2::date today ${from}`, params),
+      this.db.query(
+        `SELECT COALESCE(SUM(total - paid_amount) FILTER (WHERE due_date >= $2), 0) current,
+                COALESCE(SUM(total - paid_amount) FILTER (WHERE $2::date - due_date BETWEEN 1 AND 30), 0) d30,
+                COALESCE(SUM(total - paid_amount) FILTER (WHERE $2::date - due_date BETWEEN 31 AND 60), 0) d60,
+                COALESCE(SUM(total - paid_amount) FILTER (WHERE $2::date - due_date > 60), 0) d60plus,
+                COALESCE(SUM(total - paid_amount), 0) total
+         FROM receivables WHERE company_id = $1 AND status IN ('open', 'partial')`,
+        [companyId, today],
+      ),
+      this.db.query(
+        `SELECT COALESCE(NULLIF(c.business_name, ''), c.name) customer, r.customer_id, COALESCE(c.credit_limit, 0) credit_limit,
+                COALESCE(SUM(r.total - r.paid_amount), 0) balance, COALESCE(SUM(r.total - r.paid_amount) FILTER (WHERE r.due_date < $2), 0) overdue
+         FROM receivables r JOIN customers c ON c.id = r.customer_id WHERE r.company_id = $1 AND r.status IN ('open', 'partial')
+         GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 8`,
+        [companyId, today],
+      ),
+    ]);
+    const a = aging.rows[0];
+    return {
+      items: rows.rows.map((r) => ({ ...r, total: num(r.total), paid_amount: num(r.paid_amount), balance: r2(num(r.balance)) })),
+      total: count.rows[0].n,
+      page,
+      pageSize,
+      aging: { current: r2(num(a.current)), d30: r2(num(a.d30)), d60: r2(num(a.d60)), d60plus: r2(num(a.d60plus)), total: r2(num(a.total)) },
+      by_customer: byCustomer.rows.map((r) => ({ ...r, credit_limit: num(r.credit_limit), balance: r2(num(r.balance)), overdue: r2(num(r.overdue)) })),
+      methods: Object.fromEntries(Object.entries(COLLECT_LABELS).filter(([k]) => !['credit_note', 'return'].includes(k))),
+      credit_sales: await creditSalesEnabled(this.db, companyId),
+    };
+  }
+
+  async receivable(companyId: string, id: string) {
+    const r = (await this.db.query(
+      `SELECT r.*, r.total - r.paid_amount balance, COALESCE(NULLIF(c.business_name, ''), c.name) customer, c.identification_number, c.phone, c.email,
+              s.total_amount sale_total, u.full_name authorized_by_name, cu.full_name created_by_name
+       FROM receivables r JOIN customers c ON c.id = r.customer_id LEFT JOIN sales s ON s.id = r.sale_id
+       LEFT JOIN users u ON u.id = r.authorized_by LEFT JOIN users cu ON cu.id = r.created_by
+       WHERE r.id = $1 AND r.company_id = $2`,
+      [id, companyId],
+    )).rows[0];
+    if (!r) throw new NotFoundException('Deuda no encontrada.');
+    const payments = (await this.db.query(
+      `SELECT p.id, p.payment_number, p.payment_date, p.amount, p.method, COALESCE(pm.name, p.method) method_name, p.reference, p.notes, p.created_at,
+              p.voided_at, p.void_reason, (p.cash_session_id IS NOT NULL) at_register, u.full_name created_by
+       FROM receivable_payments p LEFT JOIN payment_methods pm ON pm.id = p.payment_method_id LEFT JOIN users u ON u.id = p.created_by
+       WHERE p.receivable_id = $1 ORDER BY p.payment_date, p.created_at`,
+      [id],
+    )).rows.map((p) => ({ ...p, amount: num(p.amount), method_label: COLLECT_LABELS[p.method] ?? p.method }));
+    return { ...r, total: num(r.total), paid_amount: num(r.paid_amount), balance: r2(num(r.balance)), sale_total: num(r.sale_total), payments, methods: Object.fromEntries(Object.entries(COLLECT_LABELS).filter(([k]) => !['credit_note', 'return'].includes(k))) };
+  }
+
+  /** Cobro registrado desde la oficina (transferencia, cheque, depósito…). El efectivo de la caja se cobra en el POS. */
+  async collectReceivable(companyId: string, userId: string, id: string, body: any) {
+    const client = await this.db.getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const result = await collect(client, {
+        companyId, userId, receivableId: id, amount: String(body?.amount ?? '').replace(',', '.'), method: body?.method,
+        paymentMethodId: body?.payment_method_id, reference: body?.reference, notes: body?.notes, date: body?.payment_date, details: body,
+      });
+      await this.accounting?.recordReceivablePayment(client, companyId, result.payment_id, userId);
+      await client.query(
+        `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'receivable.pay', 'receivables', $3, 200, $4::jsonb)`,
+        [companyId, userId, id, JSON.stringify({ payment_number: result.payment_number, amount: result.amount, method: result.method })],
+      );
+      await client.query('COMMIT');
+      return { ...(await this.receivable(companyId, id)), payment_id: result.payment_id, payment_number: result.payment_number };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  /** Anula un cobro registrado por error en la oficina. Los de la caja y las devoluciones no se anulan aquí. */
+  async voidCollection(companyId: string, userId: string, paymentId: string, body: any) {
+    const reason = String(body?.reason ?? '').trim().slice(0, 300);
+    if (reason.length < 5) throw new BadRequestException('Explica por qué se anula el cobro.');
+    const client = await this.db.getPool().connect();
+    try {
+      await client.query('BEGIN');
+      const pay = (await client.query(
+        'SELECT id, receivable_id, amount, method, cash_session_id, voided_at FROM receivable_payments WHERE id = $1 AND company_id = $2 FOR UPDATE',
+        [paymentId, companyId],
+      )).rows[0];
+      if (!pay || pay.voided_at) throw new NotFoundException('Cobro no encontrado o ya anulado.');
+      if (pay.method === 'return') throw new ConflictException('Lo que bajó una devolución no se anula.');
+      if (pay.method === 'withholding') throw new ConflictException('Es una retención del cliente: se anula desde SRI → Retenciones recibidas.');
+      if (pay.cash_session_id) throw new ConflictException('El cobro se hizo en la caja y ya está en su arqueo: no se anula desde aquí.');
+      await client.query('UPDATE receivable_payments SET voided_at = now(), voided_by = $2, void_reason = $3 WHERE id = $1', [paymentId, userId, reason]);
+      await releaseOperations(client, paymentId);
+      await refreshReceivable(client, pay.receivable_id);
+      await this.accounting?.reverseSource(client, companyId, 'receivable_payment', paymentId, userId, reason);
+      await client.query(
+        `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'receivable.void', 'receivables', $3, 200, $4::jsonb)`,
+        [companyId, userId, pay.receivable_id, JSON.stringify({ payment_id: paymentId, amount: num(pay.amount), reason })],
+      );
+      await client.query('COMMIT');
+      return this.receivable(companyId, pay.receivable_id);
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
   }
 
   // ─── Por pagar ───────────────────────────────────────────────────────────
@@ -133,7 +273,7 @@ export class FinanceService {
     else if (view === 'paid') where.push(`p.status = 'paid'`);
     else if (view === 'void') where.push(`p.status = 'void'`);
     if (UUID.test(String(q?.supplier_id ?? ''))) { params.push(q.supplier_id); where.push(`p.supplier_id = $${params.length}`); }
-    if (['purchase', 'import', 'import_cost', 'expense'].includes(String(q?.source))) { params.push(q.source); where.push(`p.source_type = $${params.length}`); }
+    if (['purchase', 'import', 'import_cost', 'import_customs', 'expense', 'purchase_settlement'].includes(String(q?.source))) { params.push(q.source); where.push(`p.source_type = $${params.length}`); }
     const search = String(q?.search ?? '').trim();
     if (search) { params.push(`%${search.toLowerCase()}%`); where.push(`(lower(COALESCE(s.name, p.supplier_name, '')) LIKE $${params.length} OR lower(COALESCE(p.document_number, '')) LIKE $${params.length} OR lower(COALESCE(p.description, '')) LIKE $${params.length})`); }
     const from = `FROM payables p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE ${where.join(' AND ')}`;
@@ -144,7 +284,8 @@ export class FinanceService {
          ${from} ORDER BY (p.status IN ('open', 'partial')) DESC, p.due_date, p.created_at LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
         params,
       ),
-      this.db.query(`SELECT COUNT(*)::int n ${from}`, params),
+      // $2 (hoy) solo lo usa la vista «vencidas»; se referencia siempre para que la consulta acepte los mismos parámetros.
+      this.db.query(`SELECT COUNT(*)::int n, MAX($2::date) _today ${from}`, params),
       this.db.query(
         `SELECT COALESCE(SUM(total - paid_amount) FILTER (WHERE due_date >= $2), 0) current,
                 COALESCE(SUM(total - paid_amount) FILTER (WHERE $2::date - due_date BETWEEN 1 AND 30), 0) d30,
@@ -178,9 +319,10 @@ export class FinanceService {
     const p = (await this.db.query(
       `SELECT p.*, p.total - p.paid_amount balance, COALESCE(s.name, p.supplier_name) supplier,
               CASE p.source_type WHEN 'import' THEN (SELECT bl_number FROM imports WHERE id = p.source_id)
+                                 WHEN 'import_customs' THEN (SELECT bl_number FROM imports WHERE id = p.source_id)
                                  WHEN 'import_cost' THEN (SELECT i.bl_number FROM import_costs c JOIN imports i ON i.id = c.import_id WHERE c.id = p.source_id)
                                  WHEN 'purchase' THEN (SELECT receipt_number FROM goods_receipts WHERE id = p.source_id) END reference,
-              CASE p.source_type WHEN 'import_cost' THEN (SELECT import_id FROM import_costs WHERE id = p.source_id) WHEN 'import' THEN p.source_id END import_id
+              CASE p.source_type WHEN 'import_cost' THEN (SELECT import_id FROM import_costs WHERE id = p.source_id) WHEN 'import' THEN p.source_id WHEN 'import_customs' THEN p.source_id END import_id
        FROM payables p LEFT JOIN suppliers s ON s.id = p.supplier_id WHERE p.id = $1 AND p.company_id = $2`,
       [id, companyId],
     )).rows[0];
@@ -213,10 +355,12 @@ export class FinanceService {
       const balance = r2(num(p.total) - num(p.paid_amount));
       if (amount > balance + 0.005) throw new ConflictException(`El saldo de la deuda es $${balance.toFixed(2)}.`);
       const row = (await client.query(
-        `INSERT INTO payable_payments(company_id, payable_id, payment_date, amount, method, reference, notes, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
-        [companyId, id, date, amount, method, reference, String(body?.notes ?? '').trim().slice(0, 300) || null, userId],
+        `INSERT INTO payable_payments(company_id, payable_id, payment_date, amount, method, reference, notes, created_by, payment_method_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, (SELECT id FROM payment_methods WHERE id = $9::uuid AND company_id = $1)) RETURNING id`,
+        [companyId, id, date, amount, method, reference, String(body?.notes ?? '').trim().slice(0, 300) || null, userId, UUID.test(String(body?.payment_method_id ?? '')) ? body.payment_method_id : null],
       )).rows[0];
       await refreshPayable(client, id);
+      await this.accounting?.recordPayablePayment(client, companyId, row.id, userId);
       await client.query(
         `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'payable.pay', 'payables', $3, 200, $4::jsonb)`,
         [companyId, userId, id, JSON.stringify({ amount, method, reference, payment_date: date })],
@@ -239,11 +383,12 @@ export class FinanceService {
     try {
       await client.query('BEGIN');
       const pay = (await client.query(
-        `UPDATE payable_payments SET voided_at = now(), voided_by = $3, void_reason = $4 WHERE id = $1 AND company_id = $2 AND voided_at IS NULL RETURNING payable_id, amount`,
+        `UPDATE payable_payments SET voided_at = now(), voided_by = $3, void_reason = $4 WHERE id = $1 AND company_id = $2 AND voided_at IS NULL AND withholding_id IS NULL RETURNING payable_id, amount`,
         [paymentId, companyId, userId, reason],
       )).rows[0];
-      if (!pay) throw new NotFoundException('Pago no encontrado o ya anulado.');
+      if (!pay) throw new NotFoundException('Pago no encontrado, ya anulado o es una retención (se anula desde SRI → Retenciones).');
       await refreshPayable(client, pay.payable_id);
+      await this.accounting?.reverseSource(client, companyId, 'payable_payment', paymentId, userId, reason);
       await client.query(
         `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'payable.void_pay', 'payables', $3, 200, $4::jsonb)`,
         [companyId, userId, pay.payable_id, JSON.stringify({ payment_id: paymentId, amount: num(pay.amount), reason })],
@@ -337,13 +482,15 @@ export class FinanceService {
         companyId, supplierId, supplierName, sourceType: 'expense', sourceId: exp.id, documentNumber: invoice, documentDate: date, dueDate,
         description: `${EXPENSE_CATEGORIES[category]}: ${description}`, subtotal: amount, tax: iva, total: r2(amount + iva), userId,
       });
+      await this.accounting?.recordExpense(client, companyId, exp.id, userId);
       if (paidNow) {
-        await client.query(
-          `INSERT INTO payable_payments(company_id, payable_id, payment_date, amount, method, reference, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        const payRow = (await client.query(
+          `INSERT INTO payable_payments(company_id, payable_id, payment_date, amount, method, reference, created_by) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
           [companyId, payableId, date, r2(amount + iva), method, reference, userId],
-        );
+        )).rows[0];
         await refreshPayable(client, payableId);
         await client.query(`UPDATE expenses SET payment_status = 'paid', paid_amount = $2 WHERE id = $1`, [exp.id, r2(amount + iva)]);
+        await this.accounting?.recordPayablePayment(client, companyId, payRow.id, userId);
       }
       await client.query('COMMIT');
       return { id: exp.id, payable_id: payableId };
@@ -365,6 +512,7 @@ export class FinanceService {
       const exp = (await client.query('SELECT id FROM expenses WHERE id = $1 AND company_id = $2 AND voided_at IS NULL FOR UPDATE', [id, companyId])).rows[0];
       if (!exp) throw new NotFoundException('Gasto no encontrado o ya anulado.');
       await voidPayable(client, 'expense', id, `Gasto anulado: ${reason}`);
+      await this.accounting?.reverseSource(client, companyId, 'expense', id, userId, reason);
       await client.query('UPDATE expenses SET voided_at = now(), void_reason = $2 WHERE id = $1', [id, reason]);
       await client.query(
         `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'expense.void', 'expenses', $3, 200, $4::jsonb)`,

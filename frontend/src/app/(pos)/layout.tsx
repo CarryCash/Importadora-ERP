@@ -1,4 +1,5 @@
 import styles from './pos.module.css';
+import './pos-theme.css';
 
 /**
  * Shell del punto de venta (decisión D9).
@@ -11,5 +12,5 @@ import styles from './pos.module.css';
  * no descarga el código del back-office y viceversa.
  */
 export default function PosLayout({ children }: { children: React.ReactNode }) {
-  return <div className={styles.shell}>{children}</div>;
+  return <div className={`pos-shell ${styles.shell}`}>{children}</div>;
 }

@@ -1,4 +1,5 @@
 import {
+  BarChart3,
   BookOpen,
   Building2,
   Calculator,
@@ -177,6 +178,17 @@ export const MODULES: ErpModule[] = [
     status: 'available',
   },
   {
+    id: 'reports',
+    name: 'Reportes',
+    family: 'business',
+    icon: BarChart3,
+    path: '/reports',
+    // D46: ventas, inventario, compras y cuentas; cada sección según el permiso del área.
+    access: { anyPermission: ['reports.read'] },
+    status: 'available',
+    alwaysEnabled: true,
+  },
+  {
     id: 'treasury',
     name: 'Tesorería',
     family: 'business',
@@ -192,7 +204,8 @@ export const MODULES: ErpModule[] = [
     icon: BookOpen,
     path: '/accounting',
     access: { anyPermission: ['accounting.read'] },
-    status: 'planned', // Etapa 5
+    status: 'available',
+    alwaysEnabled: true,
   },
   {
     id: 'hr',
@@ -248,7 +261,7 @@ export const MODULES: ErpModule[] = [
     status: 'planned',
   },
 
-  // ── Localización Ecuador (al final del roadmap, D14) ─────────────────
+  // ── Localización Ecuador (D14) ───────────────────────────────────────
   {
     id: 'sri',
     name: 'SRI y comprobantes electrónicos',
@@ -256,7 +269,8 @@ export const MODULES: ErpModule[] = [
     icon: FileText,
     path: '/sri',
     access: { anyPermission: ['sri.read'] },
-    status: 'planned', // Etapa 8
+    status: 'available',
+    alwaysEnabled: true,
   },
   {
     id: 'tax',

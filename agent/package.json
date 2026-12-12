@@ -1,0 +1,20 @@
+{
+  "name": "pos-agent",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Agente local del POS: ticketera ESC/POS, cajón y balanza (D62).",
+  "main": "pos-agent.js",
+  "bin": {
+    "pos-agent": "pos-agent.js"
+  },
+  "scripts": {
+    "start": "node pos-agent.js",
+    "test": "node --test test/escpos.test.js test/card.test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "serialport": "^12.0.0"
+  }
+}

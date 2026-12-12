@@ -1866,8 +1866,13 @@ body:has(.main-navbar.is-collapsed) .erp-topbar {
   text-align: left;
   cursor: pointer;
 }
-.global-search-result:hover {
+.global-search-result:hover,
+.global-search-result.is-active {
   background: var(--secondary);
+}
+/* Fila elegida con el teclado en el buscador (D66). */
+.global-search-result.is-active {
+  box-shadow: inset 3px 0 0 var(--primary);
 }
 .global-search-result > svg:last-child {
   margin-left: auto;

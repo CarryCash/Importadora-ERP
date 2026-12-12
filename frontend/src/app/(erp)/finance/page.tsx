@@ -1,6 +1,7 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { Suspense, useRef, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Ban, Banknote, Plus, Save } from 'lucide-react';
 import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Select, Tabs, useFeedback } from '@/components/ui';
@@ -10,12 +11,14 @@ import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatMoney, formatNumber } from '@/lib/format';
 import type { SupplierList } from '../suppliers/_lib/suppliers';
 import styles from '../_bodega/bodega.module.css';
+import { CashflowTab, DepositsTab, ReconciliationTab } from './TreasuryTabs';
+import { ReceivablesTab } from './ReceivablesTab';
+import { useOnChange } from '@/lib/use-on-change';
 
 /*
  * Finanzas, etapa 1 (D44): Resumen del período, Por pagar (deudas con proveedores que se crean solas
- * desde compras, importaciones y gastos) y Gastos del negocio. Por cobrar llega en la etapa 2,
- * encendible por empresa según el tipo de negocio (producto para distribuidoras, importadoras y
- * negocios pequeños).
+ * desde compras, importaciones y gastos) y Gastos del negocio. Etapa 2 (D47): Por cobrar, solo si
+ * la empresa vende a crédito (Configuración → «Vendo a crédito»).
  */
 
 interface Summary {
@@ -30,6 +33,9 @@ interface Summary {
   iva: { sales: number; purchases: number; balance: number; detail: { purchases: number; imports: number; import_costs: number; expenses: number } };
   payables: { open: number; overdue: number; next_7_days: number; documents: number };
   paid_in_period: number;
+  receivables: { open: number; overdue: number; documents: number };
+  collected_in_period: number;
+  credit_sales: boolean;
 }
 interface PayableRow { id: string; source_type: string; source_label: string; document_number: string | null; document_date: string; due_date: string; description: string | null; total: number; paid_amount: number; balance: number; status: string; supplier: string | null; days_overdue: number }
 interface PayablesList { items: PayableRow[]; total: number; aging: { current: number; d30: number; d60: number; d60plus: number; total: number }; by_supplier: Array<{ supplier: string; supplier_id: string | null; balance: number; overdue: number }>; methods: Record<string, string> }
@@ -47,28 +53,63 @@ const STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'warnin
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 const todayEc = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Guayaquil' });
 const monthStart = () => `${todayEc().slice(0, 8)}01`;
-type TabId = 'summary' | 'payables' | 'expenses';
+type TabId = 'summary' | 'payables' | 'receivables' | 'expenses' | 'reconcile' | 'deposits' | 'cashflow';
+const TAB_IDS: TabId[] = ['summary', 'payables', 'receivables', 'expenses', 'reconcile', 'deposits', 'cashflow'];
 
 export default function FinancePage() {
+  return (
+    <Suspense fallback={null}>
+      <FinanceView />
+    </Suspense>
+  );
+}
+
+function FinanceView() {
   const { user } = useAuth();
   const canWrite = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r))) || Boolean(user?.permissions?.includes('finance.write'));
-  const [tab, setTab] = useState<TabId>('summary');
-  const [from, setFrom] = useState(monthStart());
-  const [to, setTo] = useState(todayEc());
+  // Enlaces del buscador (D66): ?tab=payables&open=<id> abre la cuenta; ?tab=expenses&day=AAAA-MM-DD muestra ese día.
+  const params = useSearchParams();
+  const askedTab = params.get('tab');
+  const askedOpen = params.get('open');
+  const askedDay = params.get('day');
+  const validDay = askedDay && /^\d{4}-\d{2}-\d{2}$/.test(askedDay) ? askedDay : null;
+  const [tab, setTab] = useState<TabId>((TAB_IDS.includes(askedTab as TabId) ? askedTab : 'summary') as TabId);
+  const has = (p: string) => user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r))) || Boolean(user?.permissions?.includes(p));
+  const canTreasury = has('treasury.read');
+  const canTreasuryManage = has('treasury.manage');
+  const [from, setFrom] = useState(validDay ?? monthStart());
+  const [to, setTo] = useState(validDay ?? todayEc());
+  useOnChange(`${askedTab}|${validDay}`, () => {
+    if (TAB_IDS.includes(askedTab as TabId)) setTab(askedTab as TabId);
+    if (validDay) {
+      setFrom(validDay);
+      setTo(validDay);
+    }
+  });
+  // Por cobrar solo aparece si la empresa vende a crédito (o si quedaron deudas de antes).
+  const summary = useApiQuery<Summary>(`/api/finance/summary${toQuery({ from, to })}`, { staleTime: 0 });
+  const credit = Boolean(summary.data?.credit_sales || (summary.data?.receivables.open ?? 0) > 0 || tab === 'receivables');
+  const items = [{ id: 'summary', label: 'Resumen' }, { id: 'payables', label: 'Por pagar' }, ...(credit ? [{ id: 'receivables', label: 'Por cobrar' }] : []), { id: 'expenses', label: 'Gastos' }, ...(canTreasury ? [{ id: 'reconcile', label: 'Conciliación bancaria' }, { id: 'deposits', label: 'Depósitos' }, { id: 'cashflow', label: 'Flujo de caja' }] : [])];
   return (
     <main className={`dashboard-content ${styles.page}`}>
-      <PageHeader eyebrow="Finanzas" title="Finanzas" description="Cómo va el negocio en el período, lo que debes a proveedores y los gastos." />
-      <Tabs value={tab} onChange={(t) => setTab(t as TabId)} label="Finanzas" items={[{ id: 'summary', label: 'Resumen' }, { id: 'payables', label: 'Por pagar' }, { id: 'expenses', label: 'Gastos' }]}>
-        {(tab === 'summary' || tab === 'expenses') && (
-          <div className={styles.filters}>
-            <Field label="Desde"><Input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
-            <Field label="Hasta"><Input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
-            <Button size="sm" variant="ghost" onClick={() => { setFrom(monthStart()); setTo(todayEc()); }}>Este mes</Button>
-          </div>
-        )}
-        {tab === 'summary' && <SummaryTab from={from} to={to} goPayables={() => setTab('payables')} />}
-        {tab === 'payables' && <PayablesTab canWrite={canWrite} />}
-        {tab === 'expenses' && <ExpensesTab from={from} to={to} canWrite={canWrite} />}
+      <PageHeader eyebrow="Finanzas" title="Finanzas" description="Cómo va el negocio en el período, lo que debes a proveedores, los gastos, la conciliación bancaria y el flujo de caja." />
+      <Tabs value={tab} onChange={(t) => setTab(t as TabId)} label="Finanzas" items={items}>
+        <div className={styles.tab}>
+          {(tab === 'summary' || tab === 'expenses') && (
+            <div className={styles.filters}>
+              <Field label="Desde"><Input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></Field>
+              <Field label="Hasta"><Input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></Field>
+              <Button size="sm" variant="ghost" onClick={() => { setFrom(monthStart()); setTo(todayEc()); }}>Este mes</Button>
+            </div>
+          )}
+          {tab === 'summary' && <SummaryTab from={from} to={to} goPayables={() => setTab('payables')} goReceivables={() => setTab('receivables')} />}
+          {tab === 'payables' && <PayablesTab canWrite={canWrite} openId={askedOpen && /^[0-9a-f-]{36}$/i.test(askedOpen) ? askedOpen : null} />}
+          {tab === 'receivables' && <ReceivablesTab canWrite={canWrite} />}
+          {tab === 'expenses' && <ExpensesTab from={from} to={to} canWrite={canWrite} />}
+          {tab === 'reconcile' && canTreasury && <ReconciliationTab canManage={canTreasuryManage} />}
+          {tab === 'deposits' && canTreasury && <DepositsTab canManage={canTreasuryManage} />}
+          {tab === 'cashflow' && canTreasury && <CashflowTab canManage={canTreasuryManage} />}
+        </div>
       </Tabs>
     </main>
   );
@@ -76,7 +117,7 @@ export default function FinancePage() {
 
 // ─── Resumen ────────────────────────────────────────────────────────────────
 
-function SummaryTab({ from, to, goPayables }: { from: string; to: string; goPayables: () => void }) {
+function SummaryTab({ from, to, goPayables, goReceivables }: { from: string; to: string; goPayables: () => void; goReceivables: () => void }) {
   const q = useApiQuery<Summary>(`/api/finance/summary${toQuery({ from, to })}`, { staleTime: 0 });
   const d = q.data;
   if (!d) return <p className={styles.muted}>{q.error ? q.error.message : 'Calculando…'}</p>;
@@ -91,6 +132,9 @@ function SummaryTab({ from, to, goPayables }: { from: string; to: string; goPaya
         <div className={`${styles.kpi} ${styles.kpiStatic}`}><span>Gastos</span><strong>{formatMoney(d.expenses)}</strong></div>
         <div className={`${styles.kpi} ${styles.kpiStatic} ${d.net_profit >= 0 ? styles.tone_success : styles.tone_danger}`}><span>Utilidad</span><strong>{formatMoney(d.net_profit)}</strong><small>margen − gastos</small></div>
         <button type="button" className={`${styles.kpi} ${d.payables.overdue > 0 ? styles.tone_danger : styles.tone_neutral}`} onClick={goPayables}><span>Por pagar</span><strong>{formatMoney(d.payables.open)}</strong><small>{d.payables.overdue > 0 ? `${formatMoney(d.payables.overdue)} vencido` : `${formatMoney(d.payables.next_7_days)} vence en 7 días`}</small></button>
+        {(d.credit_sales || d.receivables.open > 0) && (
+          <button type="button" className={`${styles.kpi} ${d.receivables.overdue > 0 ? styles.tone_warning : styles.tone_neutral}`} onClick={goReceivables}><span>Por cobrar</span><strong>{formatMoney(d.receivables.open)}</strong><small>{d.receivables.overdue > 0 ? `${formatMoney(d.receivables.overdue)} vencido` : `${formatNumber(d.receivables.documents)} ventas a crédito`}</small></button>
+        )}
       </div>
       <div className={styles.columns2}>
         <section className={styles.card}>
@@ -124,6 +168,7 @@ function SummaryTab({ from, to, goPayables }: { from: string; to: string; goPaya
           <p className={styles.muted}>Referencial para la declaración mensual: no reemplaza la revisión de tu contador (retenciones, crédito de meses anteriores, proporcionalidad).</p>
           <h3>Pagos del período</h3>
           <p>{formatMoney(d.paid_in_period)} pagados a proveedores y gastos.</p>
+          {(d.credit_sales || d.collected_in_period > 0) && <p>{formatMoney(d.collected_in_period)} cobrados a clientes por ventas a crédito.</p>}
         </section>
       </div>
     </div>
@@ -132,13 +177,16 @@ function SummaryTab({ from, to, goPayables }: { from: string; to: string; goPaya
 
 // ─── Por pagar ──────────────────────────────────────────────────────────────
 
-function PayablesTab({ canWrite }: { canWrite: boolean }) {
+function PayablesTab({ canWrite, openId }: { canWrite: boolean; openId: string | null }) {
   const [view, setView] = useState('open');
   const [source, setSource] = useState('');
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [page, setPage] = useState(1);
-  const [open, setOpen] = useState<string | null>(null);
+  const [open, setOpen] = useState<string | null>(openId);
+  useOnChange(openId, (id) => {
+    if (id) setOpen(id);
+  });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const data = useApiQuery<PayablesList>(`/api/finance/payables${toQuery({ view, source, search: query, page, pageSize: 25 })}`, { staleTime: 0 });
   const a = data.data?.aging;
@@ -171,6 +219,7 @@ function PayablesTab({ canWrite }: { canWrite: boolean }) {
             <option value="purchase">Compras nacionales</option>
             <option value="import">Importaciones</option>
             <option value="import_cost">Gastos de importación</option>
+            <option value="import_customs">Liquidación aduanera</option>
             <option value="expense">Gastos del negocio</option>
           </Select>
         </Field>
@@ -218,7 +267,9 @@ function PayableDialog({ id, canWrite, onClose, onChanged }: { id: string; canWr
   const { toast } = useFeedback();
   const q = useApiQuery<PayableDetail>(`/api/finance/payables/${id}`, { staleTime: 0 });
   const d = q.data;
-  const [form, setForm] = useState({ amount: '', payment_date: todayEc(), method: 'transfer', reference: '', notes: '' });
+  const [form, setForm] = useState({ amount: '', payment_date: todayEc(), method: 'transfer', reference: '', notes: '', payment_method_id: '' });
+  // D77: forma de pago configurada (su cuenta contable define de qué banco o caja sale el dinero).
+  const configured = (useApiQuery<{ methods: Array<{ id: string; name: string; kind: string }> }>('/api/company/payment-methods', { staleTime: 60_000 }).data?.methods ?? []).filter((m) => m.kind === form.method);
   const [voiding, setVoiding] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [saving, setSaving] = useState(false);
@@ -229,7 +280,7 @@ function PayableDialog({ id, canWrite, onClose, onChanged }: { id: string; canWr
   async function pay() {
     setSaving(true);
     try {
-      await api.post(`/api/finance/payables/${id}/payments`, { ...form, amount: form.amount.replace(',', '.') });
+      await api.post(`/api/finance/payables/${id}/payments`, { ...form, amount: form.amount.replace(',', '.'), payment_method_id: form.payment_method_id || null });
       toast('Pago registrado.', 'success');
       setForm((c) => ({ ...c, amount: '', reference: '', notes: '' }));
       void q.refresh();
@@ -289,10 +340,18 @@ function PayableDialog({ id, canWrite, onClose, onChanged }: { id: string; canWr
                 </Field>
                 <Field label="Fecha"><Input type="date" value={form.payment_date} max={todayEc()} onChange={(e) => set({ payment_date: e.target.value })} /></Field>
                 <Field label="Forma de pago">
-                  <Select value={form.method} onChange={(e) => set({ method: e.target.value })}>
+                  <Select value={form.method} onChange={(e) => set({ method: e.target.value, payment_method_id: '' })}>
                     {Object.entries(d.methods).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
                   </Select>
                 </Field>
+                {configured.length > 0 && (
+                  <Field label="Pagado desde" hint="Define la cuenta contable (banco o caja) de la que sale el dinero.">
+                    <Select value={form.payment_method_id} onChange={(e) => set({ payment_method_id: e.target.value })}>
+                      <option value="">Cuenta por defecto</option>
+                      {configured.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
+                    </Select>
+                  </Field>
+                )}
                 <Field label={form.method === 'cheque' ? 'N.º de cheque' : 'Comprobante / referencia'} required={['transfer', 'cheque'].includes(form.method)}>
                   <Input value={form.reference} onChange={(e) => set({ reference: e.target.value })} />
                 </Field>

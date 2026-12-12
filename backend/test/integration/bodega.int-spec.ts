@@ -103,6 +103,8 @@ describe('Bodega', () => {
     supplierId = s.body.id;
     taxed = await product(a, 15);
     zero = await product(a, 0);
+    // El producto con IVA vence (lleva lote y fecha); el de IVA 0 no (D45).
+    await pool.query('UPDATE products SET has_expiry = true WHERE id = $1', [taxed]);
   });
 
   afterAll(async () => {
@@ -130,6 +132,17 @@ describe('Bodega', () => {
       expect(wrong.status).toBe(409);
       expect(wrong.body.message).toContain('43.00');
       expect((await asA.post('/api/bodega/receiving/national', body({ lines: [{ product_id: taxed, quantity: 1, unit_cost: 1, expiration_date: '2020-01-01' }] }))).status).toBe(400);
+    });
+
+    it('solo pide vencimiento a los productos que vencen; a los demás no se les guarda fecha (D45)', async () => {
+      const asA = api(app, a.token);
+      const missing = await asA.post('/api/bodega/receiving/national', body({ lines: [{ product_id: taxed, quantity: 1, unit_cost: 1 }] }));
+      expect(missing.status).toBe(400);
+      expect(missing.body.message).toMatch(/vence: escribe la fecha/);
+      const plain = await asA.post('/api/bodega/receiving/national', body({ lines: [{ product_id: zero, quantity: 1, unit_cost: 1, expiration_date: future(90) }] }));
+      expect(plain.status).toBe(201);
+      const note = await asA.get(`/api/bodega/receiving/${plain.body.id}/note`);
+      expect(note.body.items[0].expiration_date).toBeNull();
     });
 
     it('registra lote, vencimiento y totales de la factura; lo dañado va a cuarentena', async () => {
@@ -191,7 +204,7 @@ describe('Bodega', () => {
     it('transfiere entre bodegas con guía y se ve el detalle', async () => {
       const asA = api(app, a.token);
       const stock = await pool.query(
-        `SELECT i.id FROM inventory i JOIN product_batches b ON b.id = i.batch_id WHERE b.product_id = $1 AND i.warehouse_id = $2 AND i.stock_status = 'available' AND i.quantity > 0 LIMIT 1`,
+        `SELECT i.id FROM inventory i JOIN product_batches b ON b.id = i.batch_id WHERE b.product_id = $1 AND i.warehouse_id = $2 AND i.stock_status = 'available' AND i.quantity >= 2 ORDER BY i.quantity DESC LIMIT 1`,
         [zero, main],
       );
       const created = await asA.post('/api/bodega/transfers', { from_warehouse_id: main, to_warehouse_id: second, items: [{ inventory_id: stock.rows[0].id, quantity: 2 }] });

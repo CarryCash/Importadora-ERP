@@ -1,4 +1,5 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Injectable, NotFoundException, Optional, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
+import { AccountingService } from '../accounting/accounting.service';
 import { Permissions } from '../auth/permissions.decorator';
 import { DatabaseService } from '../database/database.service';
 
@@ -25,7 +26,10 @@ const page = (q: any, def = 25) => {
 
 @Injectable()
 export class InventoryAdminService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly accounting?: AccountingService,
+  ) {}
 
   /** Existencias por producto con su desglose. `$1` = empresa; filtro opcional de bodega en `$2`. */
   private stockCte(warehouseParam: string | null) {
@@ -310,7 +314,7 @@ export class InventoryAdminService {
     const text = (v: unknown, max: number) => String(v ?? '').trim().slice(0, max);
     const key = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
     const [products, warehouses] = await Promise.all([
-      this.db.query(`SELECT id, upper(btrim(sku)) sku, name, product_type, archived_at FROM products WHERE company_id = $1`, [companyId]),
+      this.db.query(`SELECT id, upper(btrim(sku)) sku, name, product_type, archived_at, has_expiry FROM products WHERE company_id = $1`, [companyId]),
       this.warehouses(companyId),
     ]);
     const byId = new Map(products.rows.map((p) => [p.id, p]));
@@ -355,12 +359,15 @@ export class InventoryAdminService {
       else if (cost === 0) warnings.push('Costo 0: el inventario quedará valorizado en 0.');
       const expiry = parseDate(raw?.expiration_date);
       if (expiry === 'invalid') errors.push('Fecha de vencimiento no válida (usa AAAA-MM-DD o DD/MM/AAAA).');
+      // Solo los productos que vencen llevan fecha (D45); en los demás se ignora.
+      if (product?.has_expiry && !expiry) errors.push(`${product.name} vence: escribe su fecha de vencimiento.`);
+      if (product && !product.has_expiry && expiry && expiry !== 'invalid') warnings.push('Este producto no vence: la fecha se ignora.');
       const batch = text(raw?.batch_number, 60);
       return {
-        row: line, sku: product?.sku ?? text(raw?.sku, 80), product: product?.name ?? null, product_id: product?.id ?? null,
+        row: line, sku: product?.sku ?? text(raw?.sku, 80), product: product?.name ?? null, product_id: product?.id ?? null, has_expiry: product ? Boolean(product.has_expiry) : null,
         warehouse: wh?.name ?? null, warehouse_id: wh?.id ?? null, location_id: wh?.default_location_id ?? null,
         quantity: Number.isFinite(qty) ? qty : null, unit_cost: Number.isFinite(cost) ? r2(cost) : null, value: Number.isFinite(qty) && Number.isFinite(cost) ? r2(qty * cost) : null,
-        batch_number: batch || null, expiration_date: expiry && expiry !== 'invalid' ? expiry : null,
+        batch_number: batch || null, expiration_date: product?.has_expiry && expiry && expiry !== 'invalid' ? expiry : null,
         action: errors.length ? 'error' : 'ok', errors, warnings,
       };
     });
@@ -385,10 +392,12 @@ export class InventoryAdminService {
            RETURNING id`,
           [batch.id, r.warehouse_id, r.location_id, r.quantity, code],
         )).rows[0];
-        await client.query(
-          `INSERT INTO stock_movements(inventory_id, batch_id, movement_type, quantity_change, notes, created_by) VALUES ($1, $2, 'adjustment', $3, $4, $5)`,
+        const opening = (await client.query(
+          `INSERT INTO stock_movements(inventory_id, batch_id, movement_type, quantity_change, notes, created_by) VALUES ($1, $2, 'adjustment', $3, $4, $5) RETURNING id`,
           [inv.id, batch.id, r.quantity, `Saldo inicial · ${note}`, userId],
-        );
+        )).rows[0];
+        // Asiento D73: Inventario contra Patrimonio.
+        await this.accounting?.recordStockMovement(client, companyId, opening.id, 'opening', userId);
       }
       await client.query(
         `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'inv.opening', 'inventory', NULL, 200, $3::jsonb)`,
@@ -460,10 +469,12 @@ export class InventoryAdminService {
         const change = d.counted - Number(row.quantity);
         if (change === 0) continue;
         await client.query('UPDATE inventory SET quantity = $2, last_updated = CURRENT_TIMESTAMP WHERE id = $1', [d.inventory_id, d.counted]);
-        await client.query(
-          `INSERT INTO stock_movements(inventory_id, batch_id, movement_type, quantity_change, notes, created_by) VALUES ($1, $2, 'adjustment', $3, $4, $5)`,
+        const counted = (await client.query(
+          `INSERT INTO stock_movements(inventory_id, batch_id, movement_type, quantity_change, notes, created_by) VALUES ($1, $2, 'adjustment', $3, $4, $5) RETURNING id`,
           [d.inventory_id, row.batch_id, change, `Conteo físico · ${change > 0 ? 'sobrante' : 'faltante'} · ${reference} · ${sheet.warehouse.name}`, userId],
-        );
+        )).rows[0];
+        // Asiento D73: sobrante a otros ingresos, faltante a pérdidas.
+        await this.accounting?.recordStockMovement(client, companyId, counted.id, 'count', userId);
       }
       await client.query(
         `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'inv.count', 'inventory', $3, 200, $4::jsonb)`,
@@ -513,6 +524,8 @@ export class InventoryAdminService {
         `INSERT INTO stock_movements(inventory_id, batch_id, movement_type, quantity_change, notes, created_by) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
         [row.id, row.batch_id, type, change, notes, userId],
       )).rows[0];
+      // Asiento D73 según el tipo: corrección (sobrante/faltante), baja o muestra comercial.
+      await this.accounting?.recordStockMovement(client, companyId, movement.id, type === 'write_off' ? 'write_off' : type === 'sample' ? 'sample' : 'adjust', userId);
       await client.query(
         `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'inv.adjust', 'inventory', $3, 200, $4::jsonb)`,
         [companyId, userId, row.id, JSON.stringify({ type, change, before: Number(row.quantity), after: next, reason, document: act || null, value: r2(change * Number(row.unit_cost ?? 0)) })],

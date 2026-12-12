@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { AccountingService } from '../accounting/accounting.service';
 import { DatabaseService } from '../database/database.service';
 import { ReceivingRepository } from '../receiving/receiving.repository';
 import { DispatchRepository } from '../dispatch/dispatch.repository';
@@ -45,6 +46,7 @@ export class BodegaService {
     private readonly dispatchRepo: DispatchRepository,
     private readonly transfers: TransfersRepository,
     private readonly storage: StorageRepository,
+    @Optional() private readonly accounting?: AccountingService,
   ) {}
 
   private page(q: any, def = 25) {
@@ -245,7 +247,7 @@ export class BodegaService {
     const head = (await this.db.query(`SELECT i.id, i.bl_number, i.import_date, i.liquidated_at, s.name supplier FROM imports i LEFT JOIN suppliers s ON s.id = i.supplier_id WHERE i.id = $1 AND i.company_id = $2`, [importId, companyId])).rows[0];
     if (!head) throw new NotFoundException('Importación no encontrada.');
     const lines = (await this.db.query(
-      `SELECT ii.id, p.id product_id, p.name product, p.sku, p.barcode, ii.expected_quantity - ii.received_quantity pending, ii.unit_cost, ii.batch_number,
+      `SELECT ii.id, p.id product_id, p.name product, p.sku, p.barcode, p.has_expiry, ii.expected_quantity - ii.received_quantity pending, ii.unit_cost, ii.batch_number,
               to_char(ii.expiration_date, 'YYYY-MM-DD') expiration_date
        FROM import_items ii JOIN products p ON p.id = ii.product_id WHERE ii.import_id = $1 AND ii.received_quantity < ii.expected_quantity ORDER BY p.name`,
       [importId],
@@ -286,9 +288,17 @@ export class BodegaService {
 
   /** Registra lo recibido en cada línea de una recepción ya creada y la cierra. */
   private async fillAndClose(companyId: string, userId: string, receipt: any, lines: Map<string, any>, bySource = true) {
+    const ids = [...new Set((receipt.items as any[]).map((i) => i.product_id))];
+    const expiring = new Map<string, { name: string; has_expiry: boolean }>(
+      (await this.db.query('SELECT id, name, has_expiry FROM products WHERE id = ANY($1::uuid[])', [ids])).rows.map((r) => [r.id, r]),
+    );
     for (const item of receipt.items as any[]) {
       const line = lines.get(bySource ? item.source_line_id : item.product_id);
       const received = line ? Number(line.received) : 0;
+      // Vencimiento solo en productos que vencen (D45): obligatorio si llega mercadería; en los demás se ignora.
+      const product = expiring.get(item.product_id);
+      const expiry = product?.has_expiry ? line?.expiration_date || item.expiration_date || null : null;
+      if (product?.has_expiry && received > 0 && !expiry) throw new BadRequestException(`${product.name} vence: escribe la fecha de vencimiento del lote.`);
       const damaged = line ? Number(line.damaged ?? 0) : 0;
       if (!Number.isInteger(received) || received < 0 || !Number.isInteger(damaged) || damaged < 0) throw new BadRequestException('Las cantidades deben ser números enteros desde 0.');
       if (damaged > received) throw new BadRequestException('Las unidades dañadas no pueden ser más que las recibidas.');
@@ -296,7 +306,7 @@ export class BodegaService {
         received_quantity: received,
         damaged_quantity: damaged,
         batch_number: line?.batch_number || item.batch_number || null,
-        expiration_date: line?.expiration_date || item.expiration_date || null,
+        expiration_date: expiry,
         quality_status: 'approved',
         quality_notes: damaged ? `${damaged} u. dañadas a cuarentena` : null,
         quarantine: false,
@@ -408,6 +418,8 @@ export class BodegaService {
       total,
       userId,
     });
+    // Asiento D73: tránsito + IVA pagado contra la cuenta por pagar (la recepción ya pasó tránsito a Inventario).
+    await this.accounting?.syncPayableBySource(this.db as any, companyId, 'purchase', full.id, userId);
     return { id: full.id, receipt_number: full.receipt_number, purchase_order: po.order_number, totals: { subtotal_taxed: subtotalTaxed, subtotal_zero: subtotalZero, tax, total, declared } };
   }
 
@@ -584,6 +596,8 @@ export class BodegaService {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id`,
         [companyId, row.id, row.batch_id, row.product_id, action, qty, target?.id ?? null, supplierId, document, reason, row.unit_cost, userId],
       )).rows[0];
+      // Asiento D73: baja a pérdidas; devolución al proveedor a «Devoluciones a proveedores por cobrar».
+      await this.accounting?.recordQuarantine(client, companyId, saved.id, userId);
       await client.query(
         `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, $3, 'inventory', $4, 200, $5::jsonb)`,
         [companyId, userId, `qtn.${action}`, row.id, JSON.stringify({ quantity: qty, reason, document, target_warehouse_id: target?.id ?? null, supplier_id: supplierId, value: r2(qty * Number(row.unit_cost ?? 0)) })],
@@ -693,7 +707,11 @@ export class BodegaService {
     const params: unknown[] = [companyId];
     const where = ['f.company_id = $1'];
     const status = String(q?.status ?? 'open');
-    if (status === 'open') where.push(`f.status NOT IN ('dispatched', 'cancelled')`);
+    // ?id=<uuid> (buscador D66): solo ese pedido.
+    if (typeof q?.id === 'string' && /^[0-9a-f-]{36}$/i.test(q.id)) {
+      params.push(q.id);
+      where.push(`f.id = $${params.length}`);
+    } else if (status === 'open') where.push(`f.status NOT IN ('dispatched', 'cancelled')`);
     else if (status === 'dispatched') where.push(`f.status = 'dispatched'`);
     const from = `FROM fulfillment_orders f JOIN sales s ON s.id = f.sale_id LEFT JOIN customers c ON c.id = s.customer_id WHERE ${where.join(' AND ')}`;
     const [rows, count] = await Promise.all([
@@ -874,7 +892,9 @@ export class BodegaService {
   async transfersList(companyId: string, q: any) {
     const { size, p, offset } = this.page(q);
     const status = String(q?.status ?? 'open');
-    const filter = status === 'open' ? `AND t.status IN ('requested', 'approved', 'partially_shipped', 'in_transit', 'partially_received')` : status === 'closed' ? `AND t.status IN ('received', 'cancelled')` : '';
+    // ?id=<uuid> (buscador D66): solo esa transferencia, sin importar el estado (ya validado como UUID).
+    const onlyId = typeof q?.id === 'string' && /^[0-9a-f-]{36}$/i.test(q.id) ? q.id : null;
+    const filter = onlyId ? `AND t.id = '${onlyId}'` : status === 'open' ? `AND t.status IN ('requested', 'approved', 'partially_shipped', 'in_transit', 'partially_received')` : status === 'closed' ? `AND t.status IN ('received', 'cancelled')` : '';
     const from = `FROM inventory_transfers t JOIN warehouses fw ON fw.id = t.from_warehouse_id JOIN warehouses tw ON tw.id = t.to_warehouse_id WHERE t.company_id = $1 ${filter}`;
     const [rows, count] = await Promise.all([
       this.db.query(

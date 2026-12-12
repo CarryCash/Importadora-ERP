@@ -110,3 +110,43 @@
   color: var(--danger-fg);
   font-size: var(--text-sm);
 }
+
+/* Dinero y cuadre de la forma de pago (D59). */
+.subTitle {
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-semibold);
+  color: var(--text-strong);
+}
+
+.errorText {
+  margin: 0;
+  color: var(--danger-fg);
+  font-size: var(--text-sm);
+}
+
+/* Establecimientos que trae la consulta del SRI (D65) */
+.sriEstablishments {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+  font-size: var(--text-sm);
+}
+
+.sriEstablishments table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.sriEstablishments th,
+.sriEstablishments td {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.sriEstablishments th {
+  background: var(--surface-sunken, var(--surface-page));
+  font-weight: 600;
+}

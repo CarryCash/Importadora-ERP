@@ -6,11 +6,14 @@ import { ConflictException } from '@nestjs/common';
  *   - purchase:    compra nacional recibida en Bodega (total de la factura con IVA).
  *   - import:      factura del proveedor del exterior (valor de la factura en USD).
  *   - import_cost: gasto de importación (agente, almacenaje, transporte…; con su IVA).
+ *   - import_customs: liquidación aduanera de la importación (flete y seguro internacional, aranceles, FODINFA,
+ *                  ISD, ICE, salvaguardia y gastos locales; IVA de importación como impuesto). Se crea sola (D73).
  *   - expense:     gasto del negocio (arriendo, servicios…; con su IVA).
+ *   - purchase_settlement: liquidación de compra emitida por la empresa a quien no da factura (D76).
  */
 
 type Client = { query: (sql: string, params?: unknown[]) => Promise<{ rows: any[]; rowCount: number | null }> };
-export type PayableSource = 'purchase' | 'import' | 'import_cost' | 'expense';
+export type PayableSource = 'purchase' | 'import' | 'import_cost' | 'import_customs' | 'expense' | 'purchase_settlement';
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
@@ -95,3 +98,40 @@ export const addDays = (date: string, days: number) => {
   d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 };
+
+/**
+ * Deuda de la liquidación aduanera de una importación (D73): todo lo que forma el costo de la mercadería
+ * además de la factura FOB y de los gastos de importación registrados aparte (que tienen su propia deuda).
+ * Se recalcula cada vez que cambia la liquidación; con importe cero no se crea.
+ */
+export async function upsertImportCustomsPayable(client: Client, companyId: string, importId: string, userId?: string | null) {
+  const head = (await client.query(
+    `SELECT i.id, i.status, i.import_date::text import_date, i.estimated_arrival::text estimated_arrival, i.customs_declaration_number, i.bl_number,
+            (SELECT COALESCE(SUM(landed_total - COALESCE(post_receipt_amount, 0)), 0) FROM import_items WHERE import_id = i.id) landed,
+            (SELECT COALESCE(SUM(fob_amount), 0) FROM import_items WHERE import_id = i.id) fob,
+            (SELECT COALESCE(SUM(iva_amount), 0) FROM import_items WHERE import_id = i.id) iva,
+            (SELECT COALESCE(SUM(amount), 0) FROM import_costs WHERE import_id = i.id AND NOT after_receipt) costs
+     FROM imports i WHERE i.id = $1 AND i.company_id = $2`,
+    [importId, companyId],
+  )).rows[0];
+  if (!head || head.status === 'CANCELED') return null;
+  const subtotal = r2(Number(head.landed) - Number(head.fob) - Number(head.costs));
+  const tax = r2(Number(head.iva));
+  const exists = (await client.query(`SELECT 1 FROM payables WHERE source_type = 'import_customs' AND source_id = $1`, [importId])).rowCount;
+  if (!exists && subtotal + tax <= 0) return null;
+  const date = head.import_date || new Date().toISOString().slice(0, 10);
+  return upsertPayable(client, {
+    companyId,
+    supplierName: 'SENAE · tributos, fletes y gastos de importación',
+    sourceType: 'import_customs',
+    sourceId: importId,
+    documentNumber: head.customs_declaration_number || null,
+    documentDate: date,
+    dueDate: head.estimated_arrival || date,
+    description: `Liquidación aduanera, flete, seguro y gastos locales${head.bl_number ? ` · BL ${head.bl_number}` : ''}`,
+    subtotal: Math.max(0, subtotal),
+    tax: Math.max(0, tax),
+    total: Math.max(0, r2(subtotal + tax)),
+    userId,
+  });
+}

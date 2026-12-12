@@ -52,8 +52,8 @@ export class DispatchRepository {
     const client=await this.db.getPool().connect();
     try {
       await client.query('BEGIN');
-      const sale=await client.query(`SELECT s.*,COALESCE(c.name,'Venta de mostrador') customer_name,c.phone customer_phone,c.address customer_address,c.city customer_city
-        FROM sales s LEFT JOIN customers c ON c.id=s.customer_id WHERE s.id=$1 AND s.company_id=$2 AND s.status='completed' FOR UPDATE OF s`,[data.sale_id,companyId]);
+      const sale=await client.query(`SELECT s.*,COALESCE(c.name,'Venta de mostrador') customer_name,c.phone customer_phone,COALESCE(customer_address_text(ca),c.address) customer_address,COALESCE(NULLIF(ca.city,''),c.city) customer_city
+        FROM sales s LEFT JOIN customers c ON c.id=s.customer_id LEFT JOIN customer_addresses ca ON ca.id=s.customer_address_id WHERE s.id=$1 AND s.company_id=$2 AND s.status='completed' FOR UPDATE OF s`,[data.sale_id,companyId]);
       if(!sale.rowCount) throw new NotFoundException('La venta no existe, no pertenece a esta empresa o no está completada.');
       if(!sale.rows[0].customer_name) throw new BadRequestException('No se puede preparar una venta sin destinatario.');
       const lines=await client.query(`SELECT si.id sale_item_id,si.batch_id,si.inventory_id,si.storage_location_id,si.quantity,b.product_id,p.name product_name

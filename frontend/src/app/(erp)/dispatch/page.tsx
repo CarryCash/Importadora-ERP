@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Ban, FileText, Info, PackageCheck, Plus, Truck } from 'lucide-react';
 import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Tabs, Textarea, useFeedback } from '@/components/ui';
 import { api, ApiError, toQuery } from '@/lib/api/client';
@@ -8,6 +9,7 @@ import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatDateTime, formatMoney, formatNumber } from '@/lib/format';
 import { GuideDialog, GuideView, type GuideInput } from '../_bodega/Guide';
 import styles from '../_bodega/bodega.module.css';
+import { useOnChange } from '@/lib/use-on-change';
 
 /*
  * Despacho (Bodega, 2026-12-01): ventas con entrega a domicilio o a otra ciudad.
@@ -31,8 +33,30 @@ const STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'warnin
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 type TabId = 'sales' | 'orders' | 'done';
 
+const UUID = /^[0-9a-f-]{36}$/i;
+
 export default function DispatchPage() {
-  const [tab, setTab] = useState<TabId>('orders');
+  return (
+    <Suspense fallback={null}>
+      <DispatchView />
+    </Suspense>
+  );
+}
+
+function DispatchView() {
+  // Enlaces del buscador (D66): ?tab=orders|done&open=<pedido> muestra solo ese pedido; ?guide=<id> abre la guía.
+  const params = useSearchParams();
+  const router = useRouter();
+  const askedTab = params.get('tab');
+  const openParam = params.get('open');
+  const guideParam = params.get('guide');
+  const onlyId = openParam && UUID.test(openParam) ? openParam : null;
+  const guideId = guideParam && UUID.test(guideParam) ? guideParam : null;
+  const [tab, setTab] = useState<TabId>(askedTab === 'done' || askedTab === 'sales' ? askedTab : 'orders');
+  useOnChange(askedTab, (t) => {
+    if (t === 'done' || t === 'orders' || t === 'sales') setTab(t);
+  });
+  const clear = () => router.replace('/dispatch', { scroll: false });
   const sales = useApiQuery<SaleRow[]>('/api/bodega/dispatch/sales', { staleTime: 0 });
   return (
     <main className={`dashboard-content ${styles.page}`}>
@@ -48,8 +72,8 @@ export default function DispatchPage() {
         ]}
       >
         {tab === 'sales' && <SalesTab sales={sales.data ?? []} loading={sales.loading} onCreated={() => { void sales.refresh(); setTab('orders'); }} />}
-        {tab === 'orders' && <OrdersTab status="open" />}
-        {tab === 'done' && <OrdersTab status="dispatched" />}
+        {tab === 'orders' && <OrdersTab status="open" onlyId={onlyId} guideId={guideId} onClear={clear} />}
+        {tab === 'done' && <OrdersTab status="dispatched" onlyId={onlyId} guideId={guideId} onClear={clear} />}
       </Tabs>
     </main>
   );
@@ -123,13 +147,16 @@ function SalesTab({ sales, loading, onCreated }: { sales: SaleRow[]; loading: bo
   );
 }
 
-function OrdersTab({ status }: { status: 'open' | 'dispatched' }) {
+function OrdersTab({ status, onlyId, guideId, onClear }: { status: 'open' | 'dispatched'; onlyId: string | null; guideId: string | null; onClear: () => void }) {
   const { toast } = useFeedback();
   const [page, setPage] = useState(1);
-  const data = useApiQuery<{ items: OrderRow[]; total: number }>(`/api/bodega/dispatch/orders${toQuery({ status, page, pageSize: 25 })}`, { staleTime: 0 });
+  const data = useApiQuery<{ items: OrderRow[]; total: number }>(`/api/bodega/dispatch/orders${toQuery({ status, page, pageSize: 25, id: onlyId })}`, { staleTime: 0 });
   const [busy, setBusy] = useState<string | null>(null);
   const [shipping, setShipping] = useState<OrderRow | null>(null);
-  const [guide, setGuide] = useState<string | null>(null);
+  const [guide, setGuide] = useState<string | null>(guideId);
+  useOnChange(guideId, (id) => {
+    if (id) setGuide(id);
+  });
   const [cancelling, setCancelling] = useState<OrderRow | null>(null);
   const [cancelReason, setCancelReason] = useState('');
   const warehouses = useApiQuery<Array<{ id: string; operating_type: string | null; address: string | null; branch_address: string | null }>>('/api/bodega/warehouses');
@@ -187,6 +214,11 @@ function OrdersTab({ status }: { status: 'open' | 'dispatched' }) {
   const rows = data.data?.items ?? [];
   return (
     <div className={styles.tab}>
+      {onlyId && (
+        <p className={styles.notice}>
+          Mostrando solo el pedido buscado. <Button size="sm" variant="ghost" onClick={onClear}>Ver todos</Button>
+        </p>
+      )}
       {rows.length === 0 ? <p className={styles.emptyRow}>{data.loading ? 'Cargando…' : status === 'open' ? 'No hay pedidos en curso.' : 'Aún no hay despachos.'}</p> : (
         <div className={styles.tableWrap}>
           <table className={styles.table}>

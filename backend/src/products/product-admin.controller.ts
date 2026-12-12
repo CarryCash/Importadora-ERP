@@ -90,7 +90,9 @@ export class ProductAdminService {
       WITH x AS (
         SELECT p.id, p.name, p.commercial_name, p.sku, p.barcode, p.category_id, COALESCE(c.name, p.category) category_name,
                p.iva_code, p.iva_rate, t.name iva_name, COALESCE(t.is_active, false) iva_active,
-               p.tariff_code, p.ad_valorem_rate, COALESCE(p.sale_price, p.price, 0)::numeric sale_price, p.cost_price, p.min_stock,
+               p.tariff_code, p.ad_valorem_rate, p.ice_code, COALESCE(p.sale_price, p.price, 0)::numeric sale_price, p.cost_price, p.min_stock, p.has_expiry,
+               p.allows_decimals, p.measure_unit, p.scale_plu, p.warranty_months, p.pos_quick, p.tracking_type,
+               (SELECT COUNT(*)::int FROM product_presentations pp WHERE pp.product_id = p.id AND pp.is_active) presentation_count,
                p.is_active, p.archived_at, p.created_at,
                (SELECT pm.id FROM product_media pm WHERE pm.product_id = p.id AND pm.company_id = p.company_id AND pm.is_primary AND pm.archived_at IS NULL LIMIT 1) photo_id,
                ${LAST_COST_SQL}::numeric last_cost,
@@ -184,6 +186,12 @@ export class ProductAdminService {
       out.iva_code = t.code;
       out.iva_rate = t.rate;
     }
+    if (body?.ice_code !== undefined) {
+      // ICE (D76): código de 4 dígitos de la tabla del SRI; la tarifa se configura en Impuestos → ICE.
+      const ice = String(body.ice_code ?? '').trim();
+      if (ice && !/^\d{4}$/.test(ice)) throw new BadRequestException('El código ICE tiene 4 dígitos (tabla del SRI).');
+      out.ice_code = ice || null;
+    }
     if (body?.tariff_code !== undefined) {
       const tc = str('tariff_code', 13);
       if (tc && !/^\d{4}(\.?\d{2}){0,3}(\.?\d{2,4})?$/.test(tc.replace(/\s/g, ''))) throw new BadRequestException('La subpartida arancelaria son 10 dígitos (por ejemplo 8421.23.00.00).');
@@ -204,6 +212,31 @@ export class ProductAdminService {
     for (const [key, max] of [['commercial_name', 160], ['short_description', 500], ['description', 4000], ['reference', 120]] as const) {
       const v = str(key, max);
       if (v !== undefined) out[key] = v;
+    }
+    // ¿Tiene fecha de vencimiento? (D45): solo entonces se pide lote y vencimiento al entrar mercadería.
+    if (body?.has_expiry !== undefined) out.has_expiry = body.has_expiry === true;
+    // Cómo se vende (D54): por unidad o fraccionable (metros, kilos, litros) con su unidad de medida.
+    if (body?.allows_decimals !== undefined) out.allows_decimals = body.allows_decimals === true;
+    if (body?.measure_unit !== undefined) {
+      const unit = String(body.measure_unit ?? '').trim().slice(0, 12);
+      if (!unit) throw new BadRequestException('Escribe la unidad de medida (u, m, kg, l…).');
+      out.measure_unit = unit;
+    }
+    if (body?.scale_plu !== undefined) {
+      const plu = String(body.scale_plu ?? '').trim();
+      if (plu && !/^\d{1,5}$/.test(plu)) throw new BadRequestException('El PLU de balanza son hasta 5 dígitos.');
+      out.scale_plu = plu ? plu.padStart(5, '0') : null;
+    }
+    // Garantía en meses (D56): se imprime en el ticket y se consulta por serie.
+    if (body?.warranty_months !== undefined) {
+      const months = Number(body.warranty_months || 0);
+      if (!Number.isInteger(months) || months < 0 || months > 120) throw new BadRequestException('La garantía va de 0 a 120 meses.');
+      out.warranty_months = months;
+    }
+    if (body?.pos_quick !== undefined) out.pos_quick = body.pos_quick === true;
+    if (body?.tracking_type !== undefined) {
+      if (!['none', 'lot', 'serial', 'lot_and_serial'].includes(body.tracking_type)) throw new BadRequestException('Tipo de control no válido.');
+      out.tracking_type = body.tracking_type;
     }
     if (body?.product_type !== undefined) {
       if (!['physical', 'service', 'combo', 'sample'].includes(body.product_type)) throw new BadRequestException('Tipo de artículo no válido.');
@@ -231,7 +264,7 @@ export class ProductAdminService {
   private conflict(error: unknown): never {
     if ((error as { code?: string }).code === '23505') {
       const c = String((error as { constraint?: string }).constraint ?? '');
-      throw new ConflictException(c.includes('barcode') ? 'Ese código de barras ya lo tiene otro producto.' : 'Ese código (SKU) ya lo tiene otro producto.');
+      throw new ConflictException(c.includes('scale_plu') ? 'Ese PLU de balanza ya lo tiene otro producto.' : c.includes('barcode') ? 'Ese código de barras ya lo tiene otro producto.' : 'Ese código (SKU) ya lo tiene otro producto.');
     }
     throw error;
   }

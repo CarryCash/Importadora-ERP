@@ -1,8 +1,14 @@
 /**
- * Utility to validate Ecuadorian Identity Documents (Cédula and RUC)
+ * Validación de cédula y RUC de Ecuador; misma regla que backend/src/tax/identification.ts (D65).
+ * Provincias 01–24 y 30 (ecuatorianos en el exterior). Un RUC de sociedad o entidad pública que no
+ * cuadra el dígito verificador se deja pasar con `unverified`: el servidor lo acepta solo si el SRI
+ * confirma que existe.
  */
 
-export const validateEcuadorianID = (id: string): { isValid: boolean; error?: string } => {
+type IdResult = { isValid: boolean; error?: string; unverified?: boolean };
+const validProvince = (code: number) => (code >= 1 && code <= 24) || code === 30;
+
+export const validateEcuadorianID = (id: string): IdResult => {
   if (!/^\d+$/.test(id)) {
     return { isValid: false, error: 'Debe contener solo números' };
   }
@@ -16,11 +22,11 @@ export const validateEcuadorianID = (id: string): { isValid: boolean; error?: st
   }
 };
 
-const validateCedula = (cedula: string): { isValid: boolean; error?: string } => {
+const validateCedula = (cedula: string): IdResult => {
   if (cedula.length !== 10) return { isValid: false, error: 'Cédula debe tener 10 dígitos' };
 
   const provincia = parseInt(cedula.substring(0, 2), 10);
-  if (provincia < 1 || provincia > 24) {
+  if (!validProvince(provincia)) {
     return { isValid: false, error: 'Código de provincia inválido' };
   }
 
@@ -49,12 +55,12 @@ const validateCedula = (cedula: string): { isValid: boolean; error?: string } =>
   return { isValid: true };
 };
 
-const validateRuc = (ruc: string): { isValid: boolean; error?: string } => {
+const validateRuc = (ruc: string): IdResult => {
   if (ruc.length !== 13) return { isValid: false, error: 'RUC debe tener 13 dígitos' };
   if (!ruc.endsWith('001')) return { isValid: false, error: 'RUC debe terminar en 001' };
 
   const provincia = parseInt(ruc.substring(0, 2), 10);
-  if (provincia < 1 || provincia > 24) {
+  if (!validProvince(provincia)) {
     return { isValid: false, error: 'Código de provincia inválido' };
   }
 
@@ -75,7 +81,7 @@ const validateRuc = (ruc: string): { isValid: boolean; error?: string } => {
     const resultado = residuo === 11 ? 0 : residuo;
     return resultado === digitoVerificador
       ? { isValid: true }
-      : { isValid: false, error: 'RUC Público inválido' };
+      : { isValid: true, unverified: true };
   } else if (tercerDigito === 9) {
     // Persona Jurídica / Privada
     const coeficientes = [4, 3, 2, 7, 6, 5, 4, 3, 2];
@@ -88,7 +94,7 @@ const validateRuc = (ruc: string): { isValid: boolean; error?: string } => {
     const resultado = residuo === 11 ? 0 : residuo;
     return resultado === digitoVerificador
       ? { isValid: true }
-      : { isValid: false, error: 'RUC Jurídico inválido' };
+      : { isValid: true, unverified: true };
   }
 
   return { isValid: false, error: 'Tercer dígito inválido' };

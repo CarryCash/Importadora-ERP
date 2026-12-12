@@ -12,42 +12,39 @@ export class CustomersRepository {
       SELECT 
         c.*,
         (SELECT MAX(sale_date) FROM sales WHERE customer_id = c.id AND company_id=c.company_id AND status != 'cancelled') as last_order_date,
-        COALESCE((
-          SELECT SUM(GREATEST(s.total_amount-COALESCE(p.paid_amount,0),0)) FROM sales s
-          LEFT JOIN (SELECT sale_id,SUM(amount) paid_amount FROM sale_payments GROUP BY sale_id) p ON p.sale_id=s.id
-          WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.status!='cancelled'
-        ),0)::numeric(14,2) as balance,
-        COALESCE((SELECT COUNT(*) FROM sales s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.status!='cancelled' AND s.payment_status!='paid' AND s.sale_date<CURRENT_DATE),0)::int overdue_count
+        COALESCE((SELECT SUM(r.total-r.paid_amount) FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial')),0)::numeric(14,2) as balance,
+        COALESCE((SELECT COUNT(*) FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial') AND r.due_date<(now() AT TIME ZONE 'America/Guayaquil')::date),0)::int overdue_count
       FROM customers c 
       WHERE c.company_id=$1 AND ($2='' OR CONCAT_WS(' ',c.code,c.name,c.business_name,c.trade_name,c.identification_number,c.phone,c.email) ILIKE '%'||$2||'%')
         AND ($3='all' OR c.is_active=($3='active')) AND ($4='all' OR c.customer_type=$4)
         AND ($5='all' OR c.province=$5) AND ($6='all' OR c.city=$6)
-        AND ($7='all' OR ($7='debt' AND EXISTS(SELECT 1 FROM sales s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.payment_status!='paid' AND s.status!='cancelled'))
-          OR ($7='overdue' AND EXISTS(SELECT 1 FROM sales s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.payment_status!='paid' AND s.sale_date<CURRENT_DATE AND s.status!='cancelled'))
-          OR ($7='clear' AND NOT EXISTS(SELECT 1 FROM sales s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.payment_status!='paid' AND s.status!='cancelled')))
+        AND ($7='all' OR ($7='debt' AND EXISTS(SELECT 1 FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial')))
+          OR ($7='overdue' AND EXISTS(SELECT 1 FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial') AND r.due_date<(now() AT TIME ZONE 'America/Guayaquil')::date))
+          OR ($7='clear' AND NOT EXISTS(SELECT 1 FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial'))))
       ORDER BY c.created_at DESC LIMIT $8 OFFSET $9
     `,params);
     const count=await this.db.query(`SELECT COUNT(*)::int total FROM customers c WHERE c.company_id=$1 AND ($2='' OR CONCAT_WS(' ',c.code,c.name,c.business_name,c.trade_name,c.identification_number,c.phone,c.email) ILIKE '%'||$2||'%') AND ($3='all' OR c.is_active=($3='active')) AND ($4='all' OR c.customer_type=$4) AND ($5='all' OR c.province=$5) AND ($6='all' OR c.city=$6)
-      AND ($7='all' OR ($7='debt' AND EXISTS(SELECT 1 FROM sales s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.payment_status!='paid' AND s.status!='cancelled')) OR ($7='overdue' AND EXISTS(SELECT 1 FROM sales s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.payment_status!='paid' AND s.sale_date<CURRENT_DATE AND s.status!='cancelled')) OR ($7='clear' AND NOT EXISTS(SELECT 1 FROM sales s WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.payment_status!='paid' AND s.status!='cancelled')))`,params.slice(0,7));
+      AND ($7='all' OR ($7='debt' AND EXISTS(SELECT 1 FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial'))) OR ($7='overdue' AND EXISTS(SELECT 1 FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial') AND r.due_date<(now() AT TIME ZONE 'America/Guayaquil')::date)) OR ($7='clear' AND NOT EXISTS(SELECT 1 FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial'))))`,params.slice(0,7));
     return {items:res.rows,total:count.rows[0].total,page,pageSize};
   }
 
   async getStatement(companyId:string,id: string) {
     const res = await this.db.query(`
       SELECT 
-        s.id, s.sale_number, s.sale_date, s.total_amount, s.payment_status,
-        COALESCE((SELECT SUM(amount) FROM sale_payments WHERE sale_id = s.id), 0) as paid_amount
-      FROM sales s
-      WHERE s.customer_id = $1 AND s.company_id=$2 AND s.status != 'cancelled' AND s.payment_status != 'paid'
-      ORDER BY s.sale_date ASC
+        COALESCE(s.id, r.id) id, COALESCE(s.sale_number, r.document_number) sale_number, COALESCE(s.sale_date, r.document_date) sale_date,
+        COALESCE(s.total_amount, r.total) total_amount, COALESCE(s.payment_status, r.status) payment_status,
+        COALESCE(s.total_amount, r.total)-(r.total-r.paid_amount) as paid_amount, r.due_date, (r.total-r.paid_amount) as balance
+      FROM receivables r LEFT JOIN sales s ON s.id=r.sale_id
+      WHERE r.customer_id = $1 AND r.company_id=$2 AND r.status IN ('open','partial')
+      ORDER BY r.due_date ASC
     `, [id,companyId]);
     return res.rows;
   }
 
   async findById(companyId:string,id: string) {
     const res=await this.db.query(`SELECT c.*,
-      COALESCE((SELECT SUM(GREATEST(s.total_amount-COALESCE(p.paid,0),0)) FROM sales s LEFT JOIN (SELECT sale_id,SUM(amount) paid FROM sale_payments GROUP BY sale_id) p ON p.sale_id=s.id WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.status!='cancelled'),0)::numeric(14,2) balance,
-      COALESCE((SELECT SUM(GREATEST(s.total_amount-COALESCE(p.paid,0),0)) FROM sales s LEFT JOIN (SELECT sale_id,SUM(amount) paid FROM sale_payments GROUP BY sale_id) p ON p.sale_id=s.id WHERE s.customer_id=c.id AND s.company_id=c.company_id AND s.status!='cancelled' AND s.sale_date<CURRENT_DATE AND s.payment_status!='paid'),0)::numeric(14,2) overdue_balance,
+      COALESCE((SELECT SUM(r.total-r.paid_amount) FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial')),0)::numeric(14,2) balance,
+      COALESCE((SELECT SUM(r.total-r.paid_amount) FROM receivables r WHERE r.customer_id=c.id AND r.company_id=c.company_id AND r.status IN ('open','partial') AND r.due_date<(now() AT TIME ZONE 'America/Guayaquil')::date),0)::numeric(14,2) overdue_balance,
       COALESCE((SELECT json_agg(x ORDER BY x.is_primary DESC,x.full_name) FROM customer_contacts x WHERE x.customer_id=c.id AND x.company_id=c.company_id AND x.is_active),'[]') contacts,
       COALESCE((SELECT json_agg(x ORDER BY x.is_billing_default DESC,x.is_delivery_default DESC,x.created_at) FROM customer_addresses x WHERE x.customer_id=c.id AND x.company_id=c.company_id AND x.is_active),'[]') addresses,
       COALESCE((SELECT json_agg(x ORDER BY x.created_at DESC) FROM customer_credit_history x WHERE x.customer_id=c.id AND x.company_id=c.company_id),'[]') credit_history,

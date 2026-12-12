@@ -1,6 +1,7 @@
 import { BadRequestException, Body, Controller, Delete, Get, Injectable, Module, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Req } from '@nestjs/common';
 import { Permissions } from '../auth/permissions.decorator';
 import { DatabaseService } from '../database/database.service';
+import { TaxCatalogsController, TaxCatalogsService } from './tax-catalogs.controller';
 
 /*
  * Parámetros tributarios con vigencia (D15). El sistema trae valores base (company_id NULL);
@@ -147,7 +148,7 @@ export class TaxParametersController {
 }
 
 @Module({
-  controllers: [TaxParametersController],
-  providers: [TaxParametersService],
+  controllers: [TaxParametersController, TaxCatalogsController],
+  providers: [TaxParametersService, TaxCatalogsService],
 })
 export class TaxModule {}

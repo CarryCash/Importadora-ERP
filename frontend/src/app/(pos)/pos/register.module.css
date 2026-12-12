@@ -1,62 +1,212 @@
-/* Pantalla del punto de venta (Etapa 2.4). Usa los tokens de styles/tokens.css. */
+/* Pantalla del punto de venta. Estilo de escritorio empresarial (D63); los tokens se redefinen en (pos)/pos.module.css. */
 
-/* ─── Estructura ──────────────────────────────────────────────────────────── */
+/* ─── Estructura: título, menú, barra de botones, cuerpo y barra de atajos ─── */
 .screen {
   flex: 1;
-  display: grid;
-  grid-template-rows: auto 1fr;
-  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  min-height: 0;
+  background: var(--surface-page);
 }
 
-.topbar {
+.titlebar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--space-3);
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--line);
-  background: var(--surface-raised);
+  justify-content: space-between;
+  gap: 4px var(--space-4);
+  padding: 4px 10px;
+  background: var(--pos-navy);
+  color: #ffffff;
+  font-size: var(--text-sm);
 }
 
-.topbarInfo {
-  display: grid;
-  gap: 2px;
-  margin-right: auto;
-  min-width: 0;
+.titlebarApp {
+  font-weight: 700;
 }
 
-.topbarTitle {
-  font: var(--weight-bold) var(--text-md) / var(--leading-tight) var(--font-display);
-}
-
-.topbarMeta {
-  font-size: var(--text-xs);
-  color: var(--text-muted);
-}
-
-.topbarActions {
+.titlebarInfo {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--space-2);
+  align-items: center;
+  gap: 0;
+  font-weight: 600;
+}
+
+.titlebarInfo > span + span::before {
+  content: '|';
+  margin: 0 10px;
+  color: #8fa3c7;
+  font-weight: 400;
+}
+
+.titleStatus {
+  white-space: nowrap;
+}
+
+.titleWarn {
+  color: #ffd27a;
+}
+
+.titleBad {
+  color: #ff9c94;
+}
+
+.menubar {
+  display: flex;
+  align-items: stretch;
+  gap: 2px;
+  padding: 2px 6px;
+  background: #f7f8f9;
+  border-bottom: 1px solid var(--line);
+}
+
+.menu {
+  position: relative;
+}
+
+.menuButton {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-strong);
+  font: inherit;
+  cursor: pointer;
+}
+
+.menuButton:hover,
+.menuButtonOpen {
+  background: var(--pos-navy);
+  color: #ffffff;
+}
+
+.menuList {
+  position: absolute;
+  z-index: var(--z-dropdown);
+  top: 100%;
+  left: 0;
+  min-width: 240px;
+  margin: 0;
+  padding: 3px;
+  list-style: none;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-raised);
+  box-shadow: var(--elevation-2);
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+  width: 100%;
+  padding: 5px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text-strong);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.menuItem:hover:not(:disabled),
+.menuItem:focus-visible {
+  outline: none;
+  background: var(--pos-navy);
+  color: #ffffff;
+}
+
+.menuItem:hover:not(:disabled) kbd,
+.menuItem:focus-visible kbd {
+  border-color: transparent;
+  color: #d5deec;
+}
+
+.menuItem:disabled {
+  color: var(--line-strong);
+  cursor: default;
+}
+
+.menuSeparator {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--line);
+}
+
+.toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  padding: 5px 6px;
+  background: #f7f8f9;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.spacer {
+  flex: 1;
+}
+
+/* Botón clásico: gris claro con borde, sin íconos. */
+.tool {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: linear-gradient(#ffffff, #eef0f3);
+  color: var(--text-strong);
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tool:hover:not(:disabled) {
+  border-color: #7d8899;
+  background: #e8ecf2;
+}
+
+.tool:active:not(:disabled),
+.tool[aria-pressed='true'] {
+  background: #dde3ec;
+}
+
+.tool:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.tool:disabled {
+  color: #9aa2ad;
+  cursor: default;
+}
+
+.toolDanger {
+  color: var(--danger-fg);
 }
 
 .body {
+  flex: 1;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 8px;
   min-height: 0;
+  padding: 8px;
 }
 
 @media (max-width: 960px) {
   .body {
     grid-template-columns: 1fr;
+    overflow: auto;
   }
 }
 
 .main {
   display: grid;
-  grid-template-rows: auto 1fr;
-  gap: var(--space-4);
-  padding: var(--space-4);
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+  gap: 8px;
   min-width: 0;
   min-height: 0;
 }
@@ -64,74 +214,156 @@
 .side {
   display: flex;
   flex-direction: column;
-  gap: var(--space-4);
-  padding: var(--space-4);
-  border-left: 1px solid var(--line);
+  gap: 8px;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* Recuadro con título (groupbox). */
+.group {
+  min-width: 0;
+  margin: 0;
+  padding: 6px 10px 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
   background: var(--surface-raised);
 }
 
-@media (max-width: 960px) {
-  .side {
-    border-left: 0;
-    border-top: 1px solid var(--line);
+.group > legend {
+  padding: 0 4px;
+  color: var(--pos-navy);
+  font-weight: 700;
+}
+
+.saleFields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px 12px;
+}
+
+@media (max-width: 760px) {
+  .saleFields {
+    grid-template-columns: 1fr;
   }
 }
 
+.field {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.field input,
+.field select {
+  width: 100%;
+  min-width: 0;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--text-strong);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+
+.field input:focus,
+.field select:focus {
+  outline: none;
+  border-color: var(--pos-navy);
+  box-shadow: var(--focus-ring);
+}
+
+.field input[readonly] {
+  cursor: pointer;
+}
+
+.field select:disabled {
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+}
+
+.pickRow {
+  display: flex;
+  gap: 4px;
+}
+
+.pickRow .tool {
+  height: 26px;
+  padding: 0 8px;
+}
+
 /* ─── Búsqueda ────────────────────────────────────────────────────────────── */
+.searchBar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--pos-navy);
+  border-radius: var(--radius-md);
+  background: #f4f7fb;
+}
+
+.searchLabel {
+  font-weight: 700;
+  white-space: nowrap;
+}
+
 .search {
   position: relative;
+  flex: 1;
+  min-width: 0;
 }
 
 .searchInput {
   width: 100%;
-  min-height: var(--control-height-lg);
-  padding: 0 var(--space-4) 0 calc(var(--space-4) + 24px);
+  height: 30px;
+  padding: 0 8px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
   color: var(--text-strong);
-  font: var(--weight-medium) var(--text-md) / 1 var(--font-body);
+  font: inherit;
+  font-size: var(--text-md);
 }
 
 .searchInput:focus {
   outline: none;
+  border-color: var(--pos-navy);
   box-shadow: var(--focus-ring);
 }
 
-.searchIcon {
-  position: absolute;
-  left: var(--space-3);
-  top: 50%;
-  transform: translateY(-50%);
-  color: var(--text-muted);
-  pointer-events: none;
+.searchBar .tool {
+  height: 30px;
 }
 
 .results {
   position: absolute;
   z-index: var(--z-dropdown);
-  top: calc(100% + var(--space-1));
+  top: calc(100% + 2px);
   left: 0;
   right: 0;
-  max-height: 360px;
+  max-height: 380px;
   overflow: auto;
   margin: 0;
-  padding: var(--space-1);
+  padding: 0;
   list-style: none;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
+  border: 1px solid var(--line-strong);
   background: var(--surface-raised);
-  box-shadow: var(--shadow-md);
+  box-shadow: var(--elevation-2);
 }
 
 .result {
   display: grid;
   grid-template-columns: 1fr auto;
-  gap: var(--space-1) var(--space-3);
+  gap: 2px var(--space-3);
   width: 100%;
-  padding: var(--space-2) var(--space-3);
+  padding: 5px 8px;
   border: 0;
-  border-radius: var(--radius-sm);
+  border-bottom: 1px solid var(--surface-sunken);
   background: transparent;
   color: inherit;
   text-align: left;
@@ -141,14 +373,14 @@
 
 .result:hover,
 .resultActive {
-  background: var(--surface-sunken);
+  background: var(--pos-select);
 }
 
 .resultName {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  font-weight: var(--weight-semibold);
+  font-weight: 600;
 }
 
 .resultMeta {
@@ -159,7 +391,8 @@
 .resultPrice {
   grid-row: span 2;
   align-self: center;
-  font-weight: var(--weight-bold);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 .hint {
@@ -594,6 +827,20 @@
     width: 72mm;
   }
 
+  /* Rollo de 58 mm (D56). */
+  .printArea58 {
+    width: 52mm;
+  }
+
+  .printArea58 .ticket {
+    font-size: 10px;
+  }
+
+  /* Cada copia del ticket empieza en su propia hoja. */
+  .printCopy {
+    break-before: page;
+  }
+
   .printArea .ticket {
     width: 100%;
     border: 0;
@@ -830,4 +1077,1041 @@
 
 .returnTable input {
   max-width: 90px;
+}
+
+/* ─── Pantalla nueva (D48): carrito en tabla, línea elegida, pie de atajos ── */
+.cartTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.cartTable th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-raised);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  text-align: left;
+}
+
+.cartTable td {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+
+.cartTable tbody tr {
+  cursor: pointer;
+}
+
+.cartTable tbody tr:hover {
+  background: var(--surface-sunken);
+}
+
+.cartRowSelected,
+.cartTable tbody tr.cartRowSelected:hover {
+  background: var(--info-bg);
+  box-shadow: inset 3px 0 0 var(--info-fg);
+}
+
+.cartTable .lineOld {
+  display: block;
+}
+
+.stepperValue {
+  min-width: 40px;
+  text-align: center;
+  font-weight: var(--weight-semibold);
+}
+
+.lineEditor {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+}
+
+.lineEditorHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.lineEditorFields {
+  display: grid;
+  grid-template-columns: 90px 120px 120px minmax(0, 1fr);
+  gap: var(--space-2);
+}
+
+@media (max-width: 760px) {
+  .lineEditorFields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.lineEditorFields label {
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.lineEditorFields label span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.lineEditorFields input,
+.lineEditorFields select,
+.lineEditorAuth input {
+  min-height: 34px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-page);
+  color: var(--text-strong);
+  font: var(--weight-medium) var(--text-sm) / 1 var(--font-body);
+}
+
+.lineEditorFields input:focus,
+.lineEditorAuth input:focus {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.lineEditorFields input[readonly] {
+  background: var(--surface-sunken);
+  cursor: pointer;
+}
+
+.lineEditorFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.lineEditorActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.lineEditorAuth {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.lineEditorAuth input {
+  width: 150px;
+}
+
+.footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-4);
+  border-top: 1px solid var(--line);
+  background: var(--surface-raised);
+}
+
+.footerActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.shortcuts {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.screen kbd {
+  display: inline-block;
+  margin: 0 2px 0 var(--space-1);
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  font: var(--weight-medium) 11px / 16px var(--font-mono, monospace);
+  color: var(--text-muted);
+}
+
+.onlineChip {
+  color: var(--success-fg);
+  background: var(--success-bg);
+}
+
+.bad {
+  color: var(--danger-fg);
+}
+
+.good {
+  color: var(--success-fg);
+}
+
+.productCard {
+  display: grid;
+  grid-template-columns: 200px minmax(0, 1fr);
+  gap: var(--space-4);
+}
+
+@media (max-width: 640px) {
+  .productCard {
+    grid-template-columns: 1fr;
+  }
+}
+
+.productPhotos {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: var(--space-2);
+}
+
+/* ─── Buscador inteligente (D49) ─────────────────────────────────────────── */
+.resultsHeader {
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  border-bottom: 1px solid var(--line);
+}
+
+.tag {
+  display: inline-block;
+  margin-left: var(--space-1);
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+  font: var(--weight-medium) 11px / 18px var(--font-body);
+  white-space: nowrap;
+}
+
+button.tag {
+  cursor: pointer;
+}
+
+button.tag:hover {
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+.lineEditorSerials {
+  display: grid;
+  grid-template-columns: 260px minmax(0, 1fr);
+  align-items: end;
+  gap: var(--space-2);
+}
+
+.lineEditorSerials label {
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.lineEditorSerials input {
+  min-height: 34px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-md);
+  background: var(--surface-page);
+  color: var(--text-strong);
+  font: var(--weight-medium) var(--text-sm) / 1 var(--font-body);
+}
+
+.lineEditorSerials input:focus {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.serialChips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.advancedFilters {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr);
+  align-items: end;
+  gap: var(--space-2) var(--space-3);
+}
+
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+
+.serialPick {
+  display: grid;
+  gap: 2px;
+  font-size: var(--text-sm);
+}
+
+.serialPick label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* Motor de precios (D50): de dónde sale el precio de la línea y el siguiente escalón por cantidad. */
+.promoTag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--success-bg);
+  color: var(--success-fg);
+}
+
+.tierHint {
+  display: block;
+  font-size: 11px;
+  color: var(--info-fg);
+}
+
+/* Venta bajo costo (D51): el cobro marca la línea; venderla así pide autorización. */
+.belowCostTag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--danger-bg);
+  color: var(--danger-fg);
+}
+
+/* Datos del pago (D52): banco, referencia, voucher y comprobante. */
+.detailsGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-left: 3px solid var(--border);
+  margin-top: calc(-1 * var(--space-1));
+}
+
+.attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: 0.875rem;
+}
+
+.paymentBlock {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.internalLabel {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border: 1px dashed var(--border);
+  font-size: 0.75rem;
+  text-align: center;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* ─── D54–D56: unidades, modo táctil ─────────────────────────────────────── */
+
+.unitHint {
+  color: var(--text-muted);
+  font-weight: var(--weight-medium);
+  font-size: 11px;
+}
+
+/* Modo táctil: botones grandes de los productos rápidos, sobre el carrito. */
+.quickGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+  gap: var(--space-2);
+  max-height: 260px;
+  overflow: auto;
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface-sunken);
+}
+
+.quickButton {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  min-height: 112px;
+  padding: var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--text);
+  cursor: pointer;
+  text-align: center;
+  touch-action: manipulation;
+}
+
+.quickButton:hover,
+.quickButton:focus-visible {
+  border-color: var(--info-fg);
+}
+
+.quickButton:active {
+  transform: scale(0.97);
+}
+
+.quickName {
+  font-weight: var(--weight-semibold);
+  font-size: 13px;
+  line-height: 1.2;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.quickPrice {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.inlineForm {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.inlineForm > :first-child {
+  flex: 1;
+}
+
+/* ─── Fase A (D57): pantalla en tres niveles ─────────────────────────────── */
+
+/* Encabezado del carrito: resumen y «Cancelar venta» solo cuando hay productos. */
+.cartHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* Nivel 2: acciones secundarias bajo «Cobrar». */
+.secondaryActions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.pricingBox {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px dashed var(--line);
+}
+
+/* Menú «Más». */
+.moreGroups {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.moreTitle {
+  margin: 0 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.moreItems {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-2);
+}
+
+.moreItem {
+  display: grid;
+  justify-items: start;
+  gap: 4px;
+  min-height: 72px;
+  padding: var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  font: var(--weight-semibold) var(--text-sm) / 1.2 var(--font-body);
+  text-align: left;
+  cursor: pointer;
+}
+
+.moreItem small {
+  color: var(--text-muted);
+  font-weight: var(--weight-medium);
+}
+
+.moreItem:hover,
+.moreItem:focus-visible {
+  border-color: var(--info-fg);
+  outline: none;
+}
+
+.moreDanger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-top: var(--space-5, 24px);
+  padding: var(--space-3);
+  border: 1px solid var(--danger-fg);
+  border-radius: var(--radius-lg);
+  background: var(--danger-bg);
+}
+
+.moreDanger span {
+  display: grid;
+  gap: 2px;
+}
+
+.moreDanger small {
+  color: var(--text-muted);
+}
+
+/* Ayuda de atajos. */
+.helpList {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+
+.helpList > div {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: var(--space-2);
+  align-items: baseline;
+}
+
+.helpList dd {
+  margin: 0;
+}
+
+/* Catálogo táctil: pestañas y grilla. */
+.touchCatalog {
+  display: grid;
+  gap: var(--space-2);
+  min-height: 0;
+}
+
+.touchTabs {
+  display: flex;
+  gap: var(--space-1);
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+
+.touchTab {
+  flex: none;
+  min-height: 40px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--surface-raised);
+  color: var(--text-strong);
+  font: var(--weight-medium) var(--text-sm) / 1 var(--font-body);
+  cursor: pointer;
+}
+
+.touchTabActive {
+  border-color: var(--info-fg);
+  background: var(--info-bg);
+  color: var(--info-fg);
+}
+
+/* Modo táctil: el catálogo entra entre el buscador y el carrito; todo más grande. */
+.touchMode .main {
+  grid-template-rows: auto auto minmax(0, 1fr) auto;
+}
+
+.touchMode .stepper button {
+  width: 48px;
+  height: 48px;
+}
+
+.touchMode .cartTable td {
+  padding-block: var(--space-3);
+}
+
+.touchMode .secondaryActions :global(button) {
+  min-height: 52px;
+}
+
+/* Cuadre por forma de pago al cerrar (D59). */
+.declareBox {
+  display: grid;
+  gap: var(--space-3);
+  margin: 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.declareBox legend {
+  padding: 0 var(--space-2);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.declareRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+/* Posventa y comercial (D60): cupón, combos, vale de cambio e historial del cliente. */
+.customerActions {
+  display: inline-flex;
+  gap: var(--space-1);
+}
+
+.rowSaving,
+.rowSaving dt,
+.rowSaving dd {
+  color: var(--success-fg);
+}
+
+.promoHint {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--success-bg);
+  color: var(--success-fg);
+  font-size: var(--text-sm);
+}
+
+.couponRow,
+.voucherRow {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+}
+
+.couponRow > :first-child,
+.voucherRow > :first-child {
+  flex: 1;
+}
+
+.historyStats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: var(--space-2);
+}
+
+.historyStat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+
+.historyStat span {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+}
+
+.historyStat strong {
+  font-size: var(--text-lg);
+  color: var(--text-strong);
+}
+
+/* ─── D63: estilo de escritorio para la tabla, el panel derecho y los atajos ─ */
+.cart {
+  border: 1px solid var(--line-strong);
+  border-radius: 0;
+  background: #ffffff;
+}
+
+.cartTable {
+  border-collapse: collapse;
+  table-layout: auto;
+}
+
+.cartTable th {
+  padding: 5px 8px;
+  background: var(--pos-grid-head);
+  border-bottom: 1px solid var(--line-strong);
+  border-right: 1px solid var(--line);
+  color: #3c4654;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.cartTable td {
+  height: 24px;
+  padding: 3px 8px;
+  border-bottom: 1px solid #e6e9ed;
+  border-right: 1px solid #e6e9ed;
+  vertical-align: top;
+}
+
+.cartTable th:last-child,
+.cartTable td:last-child {
+  border-right: 0;
+}
+
+.cartTable .num {
+  text-align: right;
+  white-space: nowrap;
+}
+
+.cartTable tbody tr:hover {
+  background: #f3f6fa;
+}
+
+.cartRowSelected,
+.cartTable tbody tr.cartRowSelected:hover {
+  background: var(--pos-select);
+  box-shadow: none;
+}
+
+.colNo {
+  width: 32px;
+  color: var(--text-muted);
+}
+
+.colCode {
+  white-space: nowrap;
+}
+
+.cartTable .lineName {
+  font-weight: 400;
+}
+
+.cartTable .lineMeta:empty {
+  display: none;
+}
+
+.cartTable .lineTotal {
+  min-width: 0;
+  font-weight: 700;
+}
+
+.fillerRow,
+.cartTable tbody tr.fillerRow:hover {
+  background: transparent;
+  cursor: default;
+}
+
+.emptyRow td {
+  padding: 10px 8px;
+  color: var(--text-muted);
+  cursor: default;
+}
+
+.cartTable tbody tr.emptyRow:hover {
+  background: transparent;
+}
+
+.gridActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+}
+
+.gridCount {
+  margin-right: 8px;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.stepper {
+  border-radius: var(--radius-sm);
+}
+
+/* Cantidad editada en la misma celda (D64: doble clic o Enter). */
+.qtyEdit {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.qtyEdit input {
+  width: 72px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--pos-navy);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  color: var(--text-strong);
+  font: inherit;
+  text-align: right;
+}
+
+.qtyEdit input:focus {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.qtyEdit .tool {
+  height: 22px;
+  padding: 0 6px;
+}
+
+/* Totales. */
+.rows {
+  gap: 0;
+}
+
+.row {
+  padding: 3px 0;
+  border-bottom: 1px dotted var(--line);
+}
+
+.row dt {
+  color: var(--text-strong);
+}
+
+.rowMargin dt {
+  color: var(--success-fg);
+}
+
+.totalBox {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin: 10px 0 6px;
+  padding: 10px 12px;
+  border: 1px solid #8d97a5;
+  border-left: 4px solid #1b2330;
+  background: #ffffff;
+}
+
+.totalBox span {
+  font-weight: 700;
+}
+
+.totalBox strong {
+  font-size: 28px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+}
+
+.charge {
+  margin-top: auto;
+}
+
+.charge :global(button) {
+  min-height: 52px;
+  border-radius: var(--radius-md);
+  background: var(--pos-navy);
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.charge :global(button):hover:not(:disabled) {
+  background: var(--pos-navy-dark);
+}
+
+.footer {
+  justify-content: flex-start;
+  gap: 2px 14px;
+  padding: 3px 8px;
+  border-top: 1px solid var(--line-strong);
+  background: #f7f8f9;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+}
+
+.screen kbd {
+  margin: 0 2px 0 0;
+  padding: 0 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  background: #ffffff;
+  color: var(--text-strong);
+  font: 700 11px / 16px var(--font-body);
+}
+
+.shiftBanner {
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.notice {
+  border-radius: var(--radius-sm);
+}
+
+.tag,
+.promoTag,
+.belowCostTag {
+  border-radius: 2px;
+}
+
+.touchTab {
+  border-radius: var(--radius-sm);
+}
+
+.group .notice {
+  margin-top: 6px;
+}
+
+/* ─── D64: pantalla adaptable (sin barra horizontal) ─────────────────────── */
+.side {
+  overflow-x: hidden;
+}
+
+.screen {
+  overflow-x: hidden;
+}
+
+@media (max-width: 1280px) {
+  .body {
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+
+  .totalBox strong {
+    font-size: 24px;
+  }
+}
+
+@media (max-width: 1100px) {
+  .colOpt {
+    display: none;
+  }
+
+  .saleFields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+
+  .saleFields .fieldWide {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 960px) {
+  .screen {
+    height: auto;
+    min-height: 100dvh;
+  }
+
+  .body {
+    grid-template-columns: 1fr;
+    overflow: visible;
+  }
+
+  .main {
+    grid-template-rows: auto auto minmax(280px, auto) auto;
+  }
+
+  .cart {
+    max-height: 60dvh;
+  }
+
+  .side {
+    overflow: visible;
+  }
+
+  .titlebarInfo > span + span::before {
+    margin: 0 6px;
+  }
+}
+
+@media (max-width: 640px) {
+  .saleFields {
+    grid-template-columns: 1fr;
+  }
+
+  .searchBar {
+    flex-wrap: wrap;
+  }
+
+  .searchLabel,
+  .searchAdvanced,
+  .colCode {
+    display: none;
+  }
+
+  .search {
+    flex-basis: 100%;
+  }
+
+  .footer {
+    display: none;
+  }
+
+  .menubar {
+    overflow-x: auto;
+  }
+
+  .cartTable th,
+  .cartTable td {
+    padding-left: 4px;
+    padding-right: 4px;
+  }
+}
+
+/* Datáfono integrado (D67): cobro, espera de la tarjeta y respuesta. */
+.cardBox {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.cardControls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3);
+}
+
+.cardControls > * {
+  min-width: 160px;
+}
+
+.cardWait {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 2px solid var(--accent, var(--line));
+  background: var(--surface-sunken);
+  text-align: center;
+}
+
+.cardWait small {
+  color: var(--text-muted);
 }

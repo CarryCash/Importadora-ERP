@@ -20,7 +20,14 @@ import { AuditInterceptor } from './database/audit.interceptor';
 import { SecurityModule } from './security/security.module';
 import { PosModule } from './pos/pos.module';
 import { TaxModule } from './tax/tax-parameters.controller';
+import { SriModule } from './tax/sri-taxpayer';
+import { SearchModule } from './search/search';
 import { BodegaModule } from './bodega/bodega.controller';
+import { AccountingModule } from './accounting/accounting.module';
+import { TreasuryModule } from './treasury/treasury.module';
+import { ConfigHistoryModule } from './config-history/config-history.module';
+import { SriElectronicModule } from './sri/sri-electronic.module';
+import { PluginsModule } from './plugins/plugins.module';
 
 @Module({
   imports: [
@@ -39,7 +46,14 @@ import { BodegaModule } from './bodega/bodega.controller';
     SecurityModule,
     PosModule,
     TaxModule,
-    BodegaModule
+    SriModule,
+    SearchModule,
+    BodegaModule,
+    AccountingModule,
+    TreasuryModule,
+    ConfigHistoryModule,
+    SriElectronicModule,
+    PluginsModule
   ],
   controllers: [AppController],
   providers: [

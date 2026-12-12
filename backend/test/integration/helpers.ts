@@ -2,7 +2,7 @@ import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { json, urlencoded } from 'express';
 import { randomUUID } from 'node:crypto';
-import { Pool } from 'pg';
+import { Pool, types } from 'pg';
 import request from 'supertest';
 import * as bcrypt from 'bcryptjs';
 import { AppModule } from '../../src/app.module';
@@ -29,6 +29,9 @@ export async function createTestApp(): Promise<INestApplication> {
   await app.init();
   return app;
 }
+
+// Igual que DatabaseService (D54): NUMERIC como número.
+types.setTypeParser(1700, (value: string) => parseFloat(value));
 
 export function createPool() {
   return new Pool({
@@ -184,7 +187,7 @@ export async function createUserWithRole(
   } finally {
     client.release();
   }
-  return { userId, token: await login(app, username, password) };
+  return { userId, username, password, token: await login(app, username, password) };
 }
 
 export function api(app: INestApplication, token: string) {
@@ -208,4 +211,23 @@ export function api(app: INestApplication, token: string) {
         .set('Authorization', `Bearer ${token}`)
         .send(body ?? {}),
   };
+}
+
+/**
+ * Cuadre por forma de pago al cerrar (D59): declara lo que el sistema espera de cada forma que se cuadra,
+ * como haría el cajero con el cierre del datáfono.
+ */
+export async function declareAll(client: ReturnType<typeof api>, sessionId: string) {
+  const report = (await client.get(`/api/pos/sessions/${sessionId}/report`)).body;
+  return Object.fromEntries(
+    (report.methods ?? [])
+      .filter((m: { reconcile: boolean }) => m.reconcile)
+      .map((m: { payment_method_id: string; expected: number }) => [m.payment_method_id, m.expected]),
+  );
+}
+
+/** Empresa nueva y vacía con su admin (pruebas de carga: no comparte datos con las demás suites). */
+export async function setupFreshCompany(app: INestApplication, pool: Pool, label: string) {
+  const company = await ensureCompanyWithAdmin(pool, null, label);
+  return { ...company, token: await login(app, company.username, company.password) } as TestCompany;
 }

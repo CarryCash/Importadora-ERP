@@ -1,4 +1,5 @@
-import { BadRequestException, Body, ConflictException, Controller, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Injectable, NotFoundException, Optional, Param, ParseUUIDPipe, Patch, Post, Query, Req } from '@nestjs/common';
+import { AccountingService } from '../accounting/accounting.service';
 import { Permissions } from '../auth/permissions.decorator';
 import { DatabaseService } from '../database/database.service';
 import { ALLOCATION_BASES, allocate, basisWeights, type AllocationBasis } from './import-liquidation';
@@ -89,6 +90,7 @@ export class ImportAdminService {
   constructor(
     private readonly db: DatabaseService,
     private readonly imports: ImportsRepository,
+    @Optional() private readonly accounting?: AccountingService,
   ) {}
 
   private status(raw: unknown) {
@@ -342,8 +344,12 @@ export class ImportAdminService {
       );
       // La deuda con el proveedor se anula; si ya hay pagos (anticipo), no se anula la importación.
       await voidPayable(client, 'import', id, `Importación anulada: ${reason}`);
+      await voidPayable(client, 'import_customs', id, `Importación anulada: ${reason}`);
+      await this.accounting?.syncPayableBySource(client, companyId, 'import', id, userId);
+      await this.accounting?.syncPayableBySource(client, companyId, 'import_customs', id, userId);
       for (const c of (await client.query('SELECT id FROM import_costs WHERE import_id = $1', [id])).rows) {
         await voidPayable(client, 'import_cost', c.id, `Importación anulada: ${reason}`);
+        await this.accounting?.syncPayableBySource(client, companyId, 'import_cost', c.id, userId);
       }
       await this.event(client, companyId, userId, id, { type: 'cancelled', title: 'Importación anulada', description: reason, incident: true });
       await client.query(
@@ -470,9 +476,12 @@ export class ImportAdminService {
       if (afterReceipt) {
         const shares = allocate(amount2, weights);
         let soldShare = 0;
+        let pendingShare = 0;
         for (const [i, item] of items.entries()) {
           if (!shares[i]) continue;
           const inc = r4(shares[i] / Number(item.quantity));
+          // Lo que aún no llega entrará a bodega con este mayor costo (D73: queda en tránsito hasta recibirse).
+          pendingShare += Math.max(0, Number(item.quantity) - Number(item.received)) * inc;
           await client.query(
             `UPDATE import_items SET unit_cost = unit_cost + $2, post_receipt_amount = post_receipt_amount + $3, landed_total = landed_total + $3,
                local_costs_amount = local_costs_amount + $3 WHERE id = $1`,
@@ -488,12 +497,14 @@ export class ImportAdminService {
             soldShare += Math.max(0, Number(item.received) - onHand) * inc;
           }
         }
-        await client.query('UPDATE import_costs SET sold_share = $2 WHERE id = $1', [costId, r2(soldShare)]);
+        await client.query('UPDATE import_costs SET sold_share = $2, in_transit_share = $3 WHERE id = $1', [costId, r2(soldShare), r2(pendingShare)]);
         await client.query(
           `UPDATE imports SET total_cost = COALESCE(total_cost, 0) + $3, post_receipt_costs = post_receipt_costs + $3, updated_at = now() WHERE id = $1 AND company_id = $2`,
           [id, companyId, amount2],
         );
       }
+      // Asiento D73 del gasto: a tránsito antes de recibir; después, a Inventario / Costo de ventas / tránsito.
+      await this.accounting?.syncPayableBySource(client, companyId, 'import_cost', costId, userId);
       await this.event(client, companyId, userId, id, {
         type: 'cost',
         title: `Gasto: ${COST_CONCEPTS[concept]} ${amount2.toFixed(2)} USD${afterReceipt ? ' (ajusta el costo de lo recibido)' : ''}`,
@@ -511,8 +522,20 @@ export class ImportAdminService {
       try {
         await this.imports.updateLiquidation(companyId, id, {});
       } catch (error) {
-        await this.db.query(`DELETE FROM payables WHERE source_type = 'import_cost' AND source_id = $1 AND paid_amount = 0`, [costId]);
-        await this.db.query('DELETE FROM import_costs WHERE id = $1', [costId]);
+        // Deshace el gasto: primero su asiento (por diferencia, con la deuda anulada) y luego los registros.
+        const undo = await this.db.getPool().connect();
+        try {
+          await undo.query('BEGIN');
+          await undo.query(`UPDATE payables SET status = 'void', voided_at = now(), void_reason = 'Gasto no aplicado' WHERE source_type = 'import_cost' AND source_id = $1 AND paid_amount = 0`, [costId]);
+          await this.accounting?.syncPayableBySource(undo, companyId, 'import_cost', costId, userId);
+          await undo.query(`DELETE FROM payables WHERE source_type = 'import_cost' AND source_id = $1 AND paid_amount = 0`, [costId]);
+          await undo.query('DELETE FROM import_costs WHERE id = $1', [costId]);
+          await undo.query('COMMIT');
+        } catch {
+          await undo.query('ROLLBACK');
+        } finally {
+          undo.release();
+        }
         throw error;
       }
     }
@@ -531,6 +554,7 @@ export class ImportAdminService {
       try {
         await c.query('BEGIN');
         await voidPayable(c, 'import_cost', costId, 'Gasto quitado de la importación');
+        await this.accounting?.syncPayableBySource(c, companyId, 'import_cost', costId, userId);
         await c.query('DELETE FROM import_costs WHERE id = $1', [costId]);
         await c.query('COMMIT');
       } catch (error) {

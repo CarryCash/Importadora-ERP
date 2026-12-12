@@ -5,6 +5,7 @@
   background: var(--surface-page);
   color: var(--text-strong);
   font-family: var(--font-body);
+  font-size: var(--text-sm);
 }
 
 .placeholder {

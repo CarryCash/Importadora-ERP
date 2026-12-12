@@ -1,20 +1,25 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Pencil, Plus, Power, Save, Trash2 } from 'lucide-react';
 import { Badge, Button, DataTable, Dialog, Field, Input, PageHeader, Select, Skeleton, Tabs, useFeedback, type Column } from '@/components/ui';
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { validateEcuadorianID } from '@/lib/ecuador-id-validator';
+import { SriLookup } from '@/components/SriLookup';
+import type { SriEstablishment, SriTaxpayer } from '@/lib/sri';
 import { ecuadorData } from '@/lib/ecuador-data';
 import { useTheme } from '@/components/ThemeProvider';
 import styles from './company.module.css';
+import { useOnChange } from '@/lib/use-on-change';
 
 /*
  * Empresa (D22): el administrador configura sin programadores
  *   - datos tributarios que salen en los comprobantes,
  *   - sucursales y su código de establecimiento del SRI,
- *   - formas de pago que ofrecen el POS y las ventas.
+ *   - formas de pago que ofrecen el POS y las ventas,
+ *   - cuentas de dinero y, por forma de pago, cuenta de destino, comisión y cuadre al cierre (D59).
  */
 
 const message = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
@@ -29,15 +34,30 @@ const REGIMES = [
 
 const KINDS: Array<{ value: string; label: string; hint: string }> = [
   { value: 'cash', label: 'Efectivo', hint: 'Entra al arqueo de caja y permite vuelto.' },
-  { value: 'card', label: 'Tarjeta', hint: 'Débito o crédito; pide voucher o lote.' },
-  { value: 'transfer', label: 'Transferencia', hint: 'Depósito o transferencia bancaria.' },
+  { value: 'card', label: 'Tarjeta', hint: 'Débito o crédito: pide autorización del voucher, últimos 4 dígitos y lote (nunca el número completo).' },
+  { value: 'transfer', label: 'Transferencia', hint: 'Transferencia bancaria: pide banco y número; se puede adjuntar el comprobante.' },
+  { value: 'deposit', label: 'Depósito', hint: 'Depósito en ventanilla: pide banco y número de depósito.' },
   { value: 'mobile_payment', label: 'Pago móvil', hint: 'DeUna, Payphone, billeteras.' },
   { value: 'cheque', label: 'Cheque', hint: 'Número de cheque como referencia.' },
   { value: 'other', label: 'Otro', hint: 'Compensación, crédito comercial u otros.' },
 ];
 
 export default function CompanyPage() {
-  const [tab, setTab] = useState('profile');
+  return (
+    <Suspense fallback={null}>
+      <CompanyView />
+    </Suspense>
+  );
+}
+
+function CompanyView() {
+  // Enlace del buscador (D66): /company?tab=branches|payments|accounts.
+  const askedTab = useSearchParams().get('tab');
+  const known = ['profile', 'branches', 'payments', 'accounts'];
+  const [tab, setTab] = useState(askedTab && known.includes(askedTab) ? askedTab : 'profile');
+  useOnChange(askedTab, (t) => {
+    if (t && known.includes(t)) setTab(t);
+  });
   return (
     <main className={`dashboard-content ${styles.page}`}>
       <PageHeader eyebrow="Administración" title="Empresa" description="Datos tributarios, sucursales y formas de pago. Todo lo que cambies aquí se aplica de inmediato en el ERP y el POS." />
@@ -49,12 +69,14 @@ export default function CompanyPage() {
           { id: 'profile', label: 'Datos tributarios' },
           { id: 'branches', label: 'Sucursales' },
           { id: 'payments', label: 'Formas de pago' },
+          { id: 'accounts', label: 'Cuentas de dinero' },
         ]}
       >
         <div className={styles.tabBody}>
           {tab === 'profile' && <ProfileTab />}
           {tab === 'branches' && <BranchesTab />}
           {tab === 'payments' && <PaymentsTab />}
+          {tab === 'accounts' && <AccountsTab />}
         </div>
       </Tabs>
     </main>
@@ -97,8 +119,23 @@ function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: () => vo
   });
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
+  const [establishments, setEstablishments] = useState<{ list: SriEstablishment[]; total: number } | null>(null);
   const ruc = validateEcuadorianID(form.tax_id.trim());
   const rucError = form.tax_id.trim().length !== 13 ? 'El RUC tiene 13 dígitos.' : ruc.isValid ? null : ruc.error ?? 'RUC no válido.';
+
+  /** Copia lo que trae el SRI (D65) y muestra los establecimientos registrados. */
+  function fillFromSri(t: SriTaxpayer) {
+    const main = t.establishments.find((e) => e.main && e.open) ?? t.establishments.find((e) => e.number === '001');
+    set({
+      ...(t.legal_name ? { legal_name: t.legal_name } : {}),
+      ...(t.trade_name && !form.trade_name.trim() ? { trade_name: t.trade_name } : {}),
+      ...(t.sri_regime ? { sri_regime: t.sri_regime } : {}),
+      ...(t.accounting_required !== null ? { accounting_required: t.accounting_required } : {}),
+      ...(t.special_taxpayer !== null ? { special_taxpayer: t.special_taxpayer } : {}),
+      ...(main?.address ? { main_address: main.address } : {}),
+    });
+    setEstablishments({ list: t.establishments, total: t.establishments_total });
+  }
 
   async function save() {
     setSaving(true);
@@ -129,7 +166,7 @@ function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: () => vo
       <fieldset className={styles.fieldset}>
         <legend>Identificación (como figura en el RUC)</legend>
         <div className={styles.grid3}>
-          <Field label="RUC" error={form.tax_id && rucError ? rucError : undefined} hint={!rucError ? '✓ RUC válido' : undefined}>
+          <Field label="RUC" error={form.tax_id && rucError ? rucError : undefined} hint={!rucError ? (ruc.unverified ? '✓ Formato válido · se confirmará con el SRI al guardar' : '✓ RUC válido') : undefined}>
             <Input value={form.tax_id} inputMode="numeric" maxLength={13} onChange={(e) => set({ tax_id: e.target.value.replace(/\D/g, '') })} />
           </Field>
           <Field label="Razón social">
@@ -139,6 +176,29 @@ function ProfileForm({ initial, onSaved }: { initial: Profile; onSaved: () => vo
             <Input value={form.trade_name} onChange={(e) => set({ trade_name: e.target.value })} />
           </Field>
         </div>
+        <SriLookup key={form.tax_id} number={rucError ? '' : form.tax_id} onFound={fillFromSri} />
+        {establishments && establishments.list.length > 0 && (
+          <div className={styles.sriEstablishments}>
+            <strong>
+              Establecimientos en el SRI ({establishments.total}
+              {establishments.total > establishments.list.length ? `, se muestran ${establishments.list.length}` : ''}). Cada sucursal del ERP usará uno de estos códigos al facturar.
+            </strong>
+            <table>
+              <thead>
+                <tr><th>Código</th><th>Dirección</th><th>Estado</th></tr>
+              </thead>
+              <tbody>
+                {establishments.list.map((e) => (
+                  <tr key={e.number}>
+                    <td>{e.number}{e.main ? ' · matriz' : ''}</td>
+                    <td>{e.trade_name ? `${e.trade_name} — ` : ''}{e.address}</td>
+                    <td>{e.open ? 'Abierto' : 'Cerrado'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </fieldset>
       <fieldset className={styles.fieldset}>
         <legend>Condición tributaria</legend>
@@ -203,6 +263,7 @@ interface Branch {
   province: string | null;
   phone: string | null;
   is_active: boolean;
+  cost_center_id?: string | null;
   terminals: number;
   warehouses: number;
 }
@@ -269,15 +330,18 @@ function BranchDialog({ branch, onClose, onSaved }: { branch: Partial<Branch>; o
     city: branch.city ?? '',
     address: branch.address ?? '',
     phone: branch.phone ?? '',
+    cost_center_id: branch.cost_center_id ?? '',
   });
+  const centers = useApiQuery<Array<{ id: string; code: string; name: string }>>('/api/accounting/cost-centers', { staleTime: 60_000 }).data ?? [];
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
 
   async function save() {
     setSaving(true);
     try {
-      if (editing) await api.patch(`/api/company/branches/${branch.id}`, form);
-      else await api.post('/api/company/branches', form);
+      const body = { ...form, cost_center_id: form.cost_center_id || null };
+      if (editing) await api.patch(`/api/company/branches/${branch.id}`, body);
+      else await api.post('/api/company/branches', body);
       toast(editing ? 'Sucursal actualizada.' : 'Sucursal creada. Crea su bodega en Bodega → Bodegas y ubicaciones y su caja en Cajas y turnos.', 'success');
       onSaved();
     } catch (error) {
@@ -332,6 +396,17 @@ function BranchDialog({ branch, onClose, onSaved }: { branch: Partial<Branch>; o
         <Field label="Teléfono">
           <Input value={form.phone} onChange={(e) => set({ phone: e.target.value })} />
         </Field>
+        <Field label="Centro de costo contable" hint="Ventas y gastos de esta sucursal se asignan a este centro. Se crean en Finanzas → Centros de costo.">
+          <Select value={form.cost_center_id} onChange={(e) => set({ cost_center_id: e.target.value })}>
+            <option value="">Sin centro de costo</option>
+            {centers.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.code} · {c.name}
+              </option>
+            ))}
+            {form.cost_center_id && !centers.some((c) => c.id === form.cost_center_id) && <option value={form.cost_center_id}>Asignado</option>}
+          </Select>
+        </Field>
       </div>
       <Field label="Dirección">
         <Input value={form.address} onChange={(e) => set({ address: e.target.value })} />
@@ -351,7 +426,15 @@ interface Method {
   is_active: boolean;
   sort_order: number;
   uses: number;
+  reconcile_at_close: boolean;
+  account_id: string | null;
+  account_name: string | null;
+  commission_percent: number;
+  commission_fixed: number;
 }
+
+const commissionText = (m: Pick<Method, 'commission_percent' | 'commission_fixed'>) =>
+  [m.commission_percent > 0 ? `${m.commission_percent} %` : null, m.commission_fixed > 0 ? `$${m.commission_fixed.toFixed(2)} por operación` : null].filter(Boolean).join(' + ') || 'Sin comisión';
 
 function PaymentsTab() {
   const { toast, confirm } = useFeedback();
@@ -383,6 +466,19 @@ function PaymentsTab() {
   const columns: Column<Method>[] = [
     { key: 'name', header: 'Forma de pago', render: (m) => <><strong>{m.name}</strong><span className={styles.muted}>{KINDS.find((k) => k.value === m.kind)?.label}{m.requires_reference ? ' · pide referencia' : ''}</span></>, sortValue: (m) => m.sort_order },
     { key: 'sri_code', header: 'Forma de pago SRI', render: (m) => <><span className={styles.mono}>{m.sri_code}</span> · {sriCodes[m.sri_code] ?? ''}</> },
+    {
+      key: 'account',
+      header: 'Llega a',
+      render: (m) =>
+        m.kind === 'cash' ? (
+          <span className={styles.muted}>Arqueo de caja</span>
+        ) : (
+          <>
+            {m.account_name ?? <span className={styles.muted}>Sin cuenta</span>}
+            <span className={styles.muted}>{commissionText(m)}{m.reconcile_at_close ? ' · se cuadra al cerrar' : ''}</span>
+          </>
+        ),
+    },
     { key: 'uses', header: 'Usos', align: 'right', render: (m) => m.uses },
     { key: 'is_active', header: 'Estado', render: (m) => <Badge tone={m.is_active ? 'success' : 'neutral'}>{m.is_active ? 'Activa' : 'Inactiva'}</Badge> },
     {
@@ -423,14 +519,29 @@ function MethodDialog({ method, sriCodes, onClose, onSaved }: { method: Partial<
     sri_code: method.sri_code ?? '20',
     requires_reference: method.requires_reference ?? false,
     sort_order: String(method.sort_order ?? 100),
+    reconcile_at_close: method.reconcile_at_close ?? method.kind === 'card',
+    account_id: method.account_id ?? '',
+    commission_percent: String(method.commission_percent ?? 0),
+    commission_fixed: String(method.commission_fixed ?? 0),
   });
+  const accounts = useApiQuery<Account[]>('/api/money-accounts');
+  const pct = Number(form.commission_percent.replace(',', '.'));
+  const fixed = Number(form.commission_fixed.replace(',', '.'));
+  const badCommission = !Number.isFinite(pct) || pct < 0 || pct > 100 || !Number.isFinite(fixed) || fixed < 0;
   const [saving, setSaving] = useState(false);
   const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
   const isCash = method.kind === 'cash';
 
   async function save() {
     setSaving(true);
-    const body = { ...form, sort_order: Number.parseInt(form.sort_order, 10) || 100 };
+    const body = {
+      ...form,
+      sort_order: Number.parseInt(form.sort_order, 10) || 100,
+      account_id: form.account_id || null,
+      commission_percent: isCash ? 0 : pct,
+      commission_fixed: isCash ? 0 : fixed,
+      reconcile_at_close: isCash ? false : form.reconcile_at_close,
+    };
     try {
       if (editing) await api.patch(`/api/payment-methods/${method.id}`, body);
       else await api.post('/api/payment-methods', body);
@@ -451,7 +562,7 @@ function MethodDialog({ method, sriCodes, onClose, onSaved }: { method: Partial<
       footer={
         <>
           <Button variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button>
-          <Button loading={saving} disabled={!form.name.trim()} onClick={() => void save()}>Guardar</Button>
+          <Button loading={saving} disabled={!form.name.trim() || badCommission} onClick={() => void save()}>Guardar</Button>
         </>
       }
     >
@@ -481,6 +592,166 @@ function MethodDialog({ method, sriCodes, onClose, onSaved }: { method: Partial<
         <label className={styles.checkInline}>
           <input type="checkbox" checked={form.requires_reference} onChange={(e) => set({ requires_reference: e.target.checked })} /> Exigir referencia al cobrar (voucher, lote, n.º de transacción o de cheque)
         </label>
+        {!isCash && form.kind !== 'cash' && (
+          <>
+            <h3 className={styles.subTitle}>Dinero y cuadre</h3>
+            <div className={styles.grid2}>
+              <Field label="Cuenta a la que llega" hint="Banco, procesador de tarjetas o billetera. Se crean en «Cuentas de dinero».">
+                <Select value={form.account_id} onChange={(e) => set({ account_id: e.target.value })}>
+                  <option value="">Sin cuenta asignada</option>
+                  {(accounts.data ?? []).filter((a) => a.is_active || a.id === form.account_id).map((a) => (
+                    <option key={a.id} value={a.id}>{a.name}</option>
+                  ))}
+                </Select>
+              </Field>
+              <Field label="Comisión (%)" hint="Lo que cobra el banco o procesador sobre el monto.">
+                <Input inputMode="decimal" value={form.commission_percent} onChange={(e) => set({ commission_percent: e.target.value })} />
+              </Field>
+              <Field label="Comisión fija por operación ($)">
+                <Input inputMode="decimal" value={form.commission_fixed} onChange={(e) => set({ commission_fixed: e.target.value })} />
+              </Field>
+            </div>
+            {badCommission && <p className={styles.errorText}>La comisión debe estar entre 0 y 100 % y la fija no puede ser negativa.</p>}
+            <label className={styles.checkInline}>
+              <input type="checkbox" checked={form.reconcile_at_close} onChange={(e) => set({ reconcile_at_close: e.target.checked })} /> Se cuadra al cerrar la caja: el cajero declara el total del datáfono, la app o los comprobantes
+            </label>
+          </>
+        )}
+      </div>
+    </Dialog>
+  );
+}
+
+/* ─── Cuentas de dinero (D59) ─────────────────────────────────────────────── */
+
+interface Account {
+  id: string;
+  name: string;
+  kind: string;
+  bank_name: string | null;
+  account_number: string | null;
+  notes: string | null;
+  is_active: boolean;
+  methods: number;
+}
+
+const ACCOUNT_KINDS: Array<{ value: string; label: string }> = [
+  { value: 'bank', label: 'Cuenta bancaria' },
+  { value: 'processor', label: 'Procesador de tarjetas' },
+  { value: 'wallet', label: 'Billetera o pago móvil' },
+  { value: 'vault', label: 'Caja fuerte' },
+  { value: 'other', label: 'Otra' },
+];
+
+function AccountsTab() {
+  const { toast } = useFeedback();
+  const data = useApiQuery<Account[]>('/api/money-accounts', { staleTime: 0 });
+  const [editing, setEditing] = useState<Partial<Account> | null>(null);
+
+  async function toggle(account: Account) {
+    try {
+      await api.patch(`/api/money-accounts/${account.id}`, { is_active: !account.is_active });
+      void data.refresh();
+    } catch (error) {
+      toast(message(error, 'No se pudo cambiar.'), 'error');
+    }
+  }
+
+  const columns: Column<Account>[] = [
+    {
+      key: 'name',
+      header: 'Cuenta',
+      render: (a) => <><strong>{a.name}</strong><span className={styles.muted}>{ACCOUNT_KINDS.find((k) => k.value === a.kind)?.label}</span></>,
+      sortValue: (a) => a.name,
+    },
+    { key: 'bank', header: 'Banco y número', render: (a) => [a.bank_name, a.account_number].filter(Boolean).join(' · ') || '—' },
+    { key: 'methods', header: 'Formas de pago', align: 'right', render: (a) => a.methods },
+    { key: 'is_active', header: 'Estado', render: (a) => <Badge tone={a.is_active ? 'success' : 'neutral'}>{a.is_active ? 'Activa' : 'Inactiva'}</Badge> },
+    {
+      key: 'actions',
+      header: '',
+      render: (a) => (
+        <span className={styles.rowActions}>
+          <Button variant="ghost" size="sm" icon={<Pencil size={14} />} onClick={() => setEditing(a)}>Editar</Button>
+          <Button variant="ghost" size="sm" icon={<Power size={14} />} onClick={() => void toggle(a)}>{a.is_active ? 'Desactivar' : 'Activar'}</Button>
+        </span>
+      ),
+    },
+  ];
+
+  return (
+    <div className={styles.stack}>
+      <div className={styles.sectionHead}>
+        <p className={styles.hint}>A dónde llega lo que se cobra: la cuenta del banco, el procesador de tarjetas o la billetera. Asigna cada forma de pago a su cuenta para saber cuánto debe llegar (descontada la comisión) en cada cierre de caja.</p>
+        <Button icon={<Plus size={16} />} onClick={() => setEditing({ kind: 'bank', is_active: true })}>Nueva cuenta</Button>
+      </div>
+      {data.loading ? <Skeleton height={160} /> : <DataTable caption="Cuentas de dinero" columns={columns} rows={data.data ?? []} getRowKey={(a) => a.id} emptyTitle="Sin cuentas" emptyDescription="Crea la cuenta del banco o del procesador de tarjetas." />}
+      {editing && <AccountDialog account={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void data.refresh(); }} />}
+    </div>
+  );
+}
+
+function AccountDialog({ account, onClose, onSaved }: { account: Partial<Account>; onClose: () => void; onSaved: () => void }) {
+  const { toast } = useFeedback();
+  const editing = Boolean(account.id);
+  const [form, setForm] = useState({
+    name: account.name ?? '',
+    kind: account.kind ?? 'bank',
+    bank_name: account.bank_name ?? '',
+    account_number: account.account_number ?? '',
+    notes: account.notes ?? '',
+  });
+  const [saving, setSaving] = useState(false);
+  const set = (patch: Partial<typeof form>) => setForm((c) => ({ ...c, ...patch }));
+
+  async function save() {
+    setSaving(true);
+    try {
+      if (editing) await api.patch(`/api/money-accounts/${account.id}`, form);
+      else await api.post('/api/money-accounts', form);
+      toast('Cuenta guardada.', 'success');
+      onSaved();
+    } catch (error) {
+      toast(message(error, 'No se pudo guardar.'), 'error');
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open
+      onClose={onClose}
+      dismissible={!saving}
+      title={editing ? `Editar ${account.name}` : 'Nueva cuenta de dinero'}
+      footer={
+        <>
+          <Button variant="secondary" onClick={onClose} disabled={saving}>Cancelar</Button>
+          <Button loading={saving} disabled={!form.name.trim()} onClick={() => void save()}>Guardar</Button>
+        </>
+      }
+    >
+      <div className={styles.form}>
+        <div className={styles.grid2}>
+          <Field label="Nombre">
+            <Input value={form.name} onChange={(e) => set({ name: e.target.value })} placeholder="Banco Pichincha corriente, Datafast…" data-autofocus />
+          </Field>
+          <Field label="Tipo">
+            <Select value={form.kind} onChange={(e) => set({ kind: e.target.value })}>
+              {ACCOUNT_KINDS.map((k) => (
+                <option key={k.value} value={k.value}>{k.label}</option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Banco o entidad">
+            <Input value={form.bank_name} onChange={(e) => set({ bank_name: e.target.value })} />
+          </Field>
+          <Field label="Número de cuenta de la empresa" hint="Opcional. Solo la cuenta propia de la empresa.">
+            <Input value={form.account_number} onChange={(e) => set({ account_number: e.target.value })} maxLength={40} />
+          </Field>
+        </div>
+        <Field label="Notas">
+          <Input value={form.notes} onChange={(e) => set({ notes: e.target.value })} maxLength={300} />
+        </Field>
       </div>
     </Dialog>
   );

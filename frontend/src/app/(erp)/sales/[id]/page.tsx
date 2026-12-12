@@ -40,6 +40,7 @@ const METHOD_ICONS: Record<string, any> = {
   cash: Banknote,
   card: CreditCard,
   transfer: TrendingUp,
+  deposit: TrendingUp,
   mobile_payment: Smartphone,
   credit: CreditCard,
 };
@@ -48,6 +49,8 @@ const METHOD_LABELS: Record<string, string> = {
   cash: 'Efectivo',
   card: 'Tarjeta',
   transfer: 'Transferencia',
+  deposit: 'Depósito',
+  cheque: 'Cheque',
   mobile_payment: 'Pago Móvil',
   credit: 'Crédito',
 };

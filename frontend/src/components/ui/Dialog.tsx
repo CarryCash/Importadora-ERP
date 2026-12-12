@@ -69,7 +69,7 @@ export function Dialog({
         if (dismissible && event.target === event.currentTarget) onClose();
       }}
     >
-      <div className={styles.header}>
+      <div className={styles.header} data-part="header">
         <div>
           <h2 id={titleId} className={styles.title}>
             {title}
@@ -86,8 +86,8 @@ export function Dialog({
           </button>
         )}
       </div>
-      {children && <div className={styles.body}>{children}</div>}
-      {footer && <div className={styles.footer}>{footer}</div>}
+      {children && <div className={styles.body} data-part="body">{children}</div>}
+      {footer && <div className={styles.footer} data-part="footer">{footer}</div>}
     </dialog>
   );
 }

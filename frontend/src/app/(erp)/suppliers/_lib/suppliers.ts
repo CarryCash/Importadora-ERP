@@ -1,3 +1,4 @@
+import { validateEcuadorianID } from '@/lib/ecuador-id-validator';
 /* Proveedores reducidos y enfocados en Ecuador: contratos de /api/supplier-admin. */
 
 export type SupplierType = 'national' | 'international';
@@ -97,24 +98,10 @@ export const BANKS_EC = [
 ];
 
 /** Valida RUC ecuatoriano (13 dígitos, termina en 001, dígito verificador del SRI). */
+/** RUC con la regla compartida (D65): provincia 01–24 o 30; un RUC de sociedad que no cuadra el verificador lo confirma el SRI al guardar. */
 export function validRuc(value: string) {
   const v = value.replace(/\D/g, '');
-  if (v.length !== 13 || !v.endsWith('001')) return false;
-  const province = Number(v.slice(0, 2));
-  const third = Number(v[2]);
-  if (province < 1 || province > 24) return false;
-  if (third < 6) {
-    const sum = [2, 1, 2, 1, 2, 1, 2, 1, 2].reduce((t, c, i) => {
-      let d = Number(v[i]) * c;
-      if (d >= 10) d -= 9;
-      return t + d;
-    }, 0);
-    return (10 - (sum % 10)) % 10 === Number(v[9]);
-  }
-  const weights = third === 6 ? [3, 2, 7, 6, 5, 4, 3, 2] : third === 9 ? [4, 3, 2, 7, 6, 5, 4, 3, 2] : null;
-  if (!weights) return false;
-  const sum = weights.reduce((t, w, i) => t + Number(v[i]) * w, 0);
-  return (11 - (sum % 11)) % 11 === Number(v[third === 6 ? 8 : 9]);
+  return v.length === 13 && validateEcuadorianID(v).isValid;
 }
 
 /** Tipo de contribuyente que se deduce del tercer dígito del RUC. */

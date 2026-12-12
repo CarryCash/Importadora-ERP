@@ -22,16 +22,21 @@
     "test:cov": "jest --coverage",
     "test:debug": "node --inspect-brk -r tsconfig-paths/register -r ts-node/register node_modules/.bin/jest --runInBand",
     "test:e2e": "jest --config ./test/jest-e2e.json",
-    "test:integration": "jest --config ./test/integration/jest-integration.json --runInBand"
+    "test:integration": "jest --config ./test/integration/jest-integration.json --runInBand",
+    "test:load": "jest --config ./test/load/jest-load.json --runInBand"
   },
   "dependencies": {
     "@nestjs/common": "^11.0.1",
     "@nestjs/core": "^11.0.1",
     "@nestjs/jwt": "^11.0.2",
     "@nestjs/platform-express": "^11.0.1",
-    "express": "^5.2.1",
     "bcryptjs": "^3.0.3",
+    "bwip-js": "^4.11.4",
     "dotenv": "^17.3.1",
+    "express": "^5.2.1",
+    "node-forge": "^1.4.4",
+    "nodemailer": "^10.6.4",
+    "pdfkit": "^0.21.0",
     "pg": "^8.20.0",
     "reflect-metadata": "^0.2.2",
     "rxjs": "^7.8.1"
@@ -46,6 +51,9 @@
     "@types/express": "^5.0.0",
     "@types/jest": "^30.0.0",
     "@types/node": "^22.10.7",
+    "@types/node-forge": "^1.3.14",
+    "@types/nodemailer": "^8.0.2",
+    "@types/pdfkit": "^0.17.7",
     "@types/pg": "^8.20.0",
     "@types/supertest": "^6.0.2",
     "eslint": "^9.18.0",
@@ -72,12 +80,15 @@
     "rootDir": "src",
     "testRegex": ".*\\.spec\\.ts$",
     "transform": {
-      "^.+\\.(t|j)s$": "ts-jest"
+      "^.+.(t|j)s$": "ts-jest"
     },
     "collectCoverageFrom": [
       "**/*.(t|j)s"
     ],
     "coverageDirectory": "../coverage",
-    "testEnvironment": "node"
+    "testEnvironment": "node",
+    "moduleNameMapper": {
+      "^pdfkit$": "<rootDir>/../node_modules/pdfkit/js/pdfkit.standalone.js"
+    }
   }
 }

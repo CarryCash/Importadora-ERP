@@ -1,0 +1,97 @@
+/*
+ * Estilo del POS (D63): aplicación de escritorio empresarial. Los tokens se redefinen en <body>
+ * solo mientras la página contiene el POS (:has), así los botones, campos y ventanas de
+ * components/ui (incluidas las confirmaciones globales) toman el mismo aspecto sin tocar el
+ * back-office: esquinas casi rectas, letra del sistema, grises sobrios y un solo azul.
+ * El POS va siempre en claro, como los programas de caja.
+ */
+body:has(.pos-shell) {
+  --pos-navy: #1f3d7a;
+  --pos-navy-dark: #172f5f;
+  --pos-select: #d6e4f7;
+  --pos-grid-head: #e9ecf0;
+
+  --font-body: 'Segoe UI', Tahoma, Arial, sans-serif;
+  --font-display: 'Segoe UI', Tahoma, Arial, sans-serif;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 15px;
+  --text-xl: 18px;
+  --text-2xl: 24px;
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --control-height-sm: 26px;
+  --control-height-md: 30px;
+  --control-height-lg: 40px;
+
+  --primary: var(--pos-navy);
+  --primary-foreground: #ffffff;
+  --surface-page: #eceef1;
+  --surface-raised: #ffffff;
+  --surface-sunken: #f2f3f5;
+  --text-strong: #1b2330;
+  --text-muted: #5b6574;
+  --line: #cfd4db;
+  --line-strong: #a8b0bc;
+  --focus-ring: 0 0 0 2px rgba(31, 61, 122, 0.4);
+  --elevation-1: none;
+  --elevation-2: 0 2px 6px rgba(0, 0, 0, 0.18);
+  --elevation-3: 0 6px 18px rgba(0, 0, 0, 0.28);
+  --success-bg: #e6f2ea;
+  --success-fg: #1d6b38;
+  --warning-bg: #fdf3dc;
+  --warning-fg: #7a4a00;
+  --danger-bg: #fbe9e9;
+  --danger-fg: #a8201a;
+  --info-bg: #e7eef8;
+  --info-fg: #1f3d7a;
+  --neutral-bg: #eceef1;
+  --neutral-fg: #3c4654;
+
+  color-scheme: light;
+}
+
+/* Ventanas (incluye las confirmaciones, que viven fuera del POS): barra de título azul como en escritorio. */
+body:has(.pos-shell) dialog {
+  animation: none;
+}
+
+body:has(.pos-shell) dialog > [data-part="header"] {
+  align-items: center;
+  padding: 6px 8px 6px 14px;
+  background: var(--pos-navy);
+  color: #ffffff;
+}
+
+body:has(.pos-shell) dialog > [data-part="header"] h2 {
+  font-size: var(--text-md);
+  font-weight: 600;
+  color: #ffffff;
+}
+
+body:has(.pos-shell) dialog > [data-part="header"] p {
+  color: #d5deec;
+  font-size: var(--text-xs);
+}
+
+body:has(.pos-shell) dialog > [data-part="header"] button {
+  color: #ffffff;
+  width: 26px;
+  height: 26px;
+}
+
+body:has(.pos-shell) dialog > [data-part="header"] button:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+body:has(.pos-shell) dialog > [data-part="body"] {
+  padding-top: var(--space-4);
+}
+
+body:has(.pos-shell) dialog > [data-part="footer"] {
+  background: var(--surface-sunken);
+  padding: 10px 14px;
+}
+

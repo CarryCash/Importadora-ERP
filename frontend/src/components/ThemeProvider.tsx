@@ -14,6 +14,8 @@ export const defaultSidebarModules = [
   'suppliers',
   'imports',
   'finance',
+  'accounting',
+  'sri',
   'users',
 ];
 

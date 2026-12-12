@@ -29,6 +29,17 @@
         "BACKEND_URL": "http://localhost:3005",
         "NEXT_DIST_DIR": ".next-test"
       }
+    },
+    {
+      "name": "backend",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "backend",
+        "run",
+        "start:dev"
+      ],
+      "port": 3001
     }
   ]
 }

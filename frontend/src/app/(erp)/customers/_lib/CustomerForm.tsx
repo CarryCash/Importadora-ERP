@@ -4,6 +4,9 @@ import { useState } from 'react';
 import { Button, Dialog, Field, Input, Select, Textarea, useFeedback } from '@/components/ui';
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
+import { validateEcuadorianID } from '@/lib/ecuador-id-validator';
+import { SriLookup } from '@/components/SriLookup';
+import { splitSriAddress, type SriTaxpayer } from '@/lib/sri';
 import {
   cantonsOf,
   CUSTOMER_TYPES,
@@ -57,6 +60,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer: Custome
   const isRuc = form.identification_type === 'RUC';
   const legal = isLegalRuc(form.identification_type, form.identification_number);
   const idError = identificationError(form.identification_type, form.identification_number);
+  const idUnverified = !idError && isRuc && validateEcuadorianID(form.identification_number.trim()).unverified === true;
   const nameError = form.name.trim().length < 3 ? (legal ? 'Escribe la razón social.' : 'Escribe nombres y apellidos.') : null;
   const emailError = form.email.trim() && !/^\S+@\S+\.\S+$/.test(form.email.trim()) ? 'Correo no válido.' : null;
   const emailMissing = isRuc && !form.email.trim() ? 'Para facturar a un RUC hace falta el correo donde llega la factura electrónica.' : null;
@@ -69,6 +73,24 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer: Custome
     const patch: Partial<typeof form> = { identification_type: type, identification_number: clean };
     // Sociedades: obligadas a llevar contabilidad por defecto.
     if (isLegalRuc(type, clean) && !isLegalRuc(form.identification_type, form.identification_number)) patch.accounting_required = true;
+    set(patch);
+  }
+
+  /** Copia lo que trae el SRI (D65); el usuario puede corregir antes de guardar. */
+  function fillFromSri(t: SriTaxpayer) {
+    const place = splitSriAddress(t.address);
+    const patch: Partial<typeof form> = {};
+    if (t.legal_name) patch.name = t.legal_name;
+    if (form.identification_type === 'RUC') {
+      if (t.trade_name) patch.trade_name = t.trade_name;
+      if (t.sri_regime) patch.sri_regime = t.sri_regime;
+      if (t.accounting_required !== null) patch.accounting_required = t.accounting_required;
+      if (t.withholding_agent !== null) patch.withholding_agent = t.withholding_agent;
+      if (t.special_taxpayer !== null) patch.special_taxpayer = t.special_taxpayer;
+      if (place.province) patch.province = place.province;
+      if (place.city) patch.city = place.city;
+      if (place.street) patch.address = place.street;
+    }
     set(patch);
   }
 
@@ -152,7 +174,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer: Custome
             <Field
               label="Número"
               error={show(idError) ?? (form.identification_number.length >= (isRuc ? 13 : 10) && idError ? idError : undefined)}
-              hint={!idError ? `✓ Válido${isRuc ? (legal ? ' · sociedad' : ' · persona natural') : ''}` : undefined}
+              hint={!idError ? `✓ Válido${isRuc ? (legal ? ' · sociedad' : ' · persona natural') : ''}${idUnverified ? ' · se confirmará con el SRI al guardar' : ''}` : undefined}
             >
               <Input
                 value={form.identification_number}
@@ -170,6 +192,9 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer: Custome
               </Select>
             </Field>
           </div>
+          {(form.identification_type === 'CEDULA' || isRuc) && (
+            <SriLookup key={form.identification_number} number={idError ? '' : form.identification_number} onFound={fillFromSri} />
+          )}
           <div className={styles.grid2}>
             <Field label={legal ? 'Razón social' : 'Nombres y apellidos'} required error={show(nameError)}>
               <Input value={form.name} onChange={(e) => set({ name: e.target.value })} />

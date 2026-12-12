@@ -589,6 +589,29 @@ export default function SalesPage() {
       showToast('Error cargando datos para cotización', 'err');
     }
   };
+  // Pedido / cotización → venta + factura electrónica (D76)
+  const [convertingQuote, setConvertingQuote] = useState<string | null>(null);
+  const convertQuote = async (q: any) => {
+    if (!window.confirm(`¿Convertir la cotización ${q.quote_number} en venta y emitir su factura electrónica?`)) return;
+    setConvertingQuote(q.id);
+    try {
+      const response = await fetch(`${API}/sales/from-quote/${q.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${localStorage.getItem('token')}` },
+        body: JSON.stringify({ emit_invoice: true }),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.message || 'No se pudo convertir la cotización.');
+      const inv = data.invoice?.document_number ? ` · factura ${data.invoice.document_number}` : '';
+      showToast(`Venta ${data.sale_number} creada${inv}${data.invoice_error ? ` (factura pendiente: ${data.invoice_error})` : ''}.`, 'ok');
+      void fetchData();
+    } catch (error: any) {
+      showToast(error.message || 'No se pudo convertir la cotización.', 'err');
+    } finally {
+      setConvertingQuote(null);
+    }
+  };
+
   const saveQuote = async () => {
     if (!quoteItems.length || quoteItems.some((item) => !item.product_id || item.quantity < 1))
       return showToast('Selecciona productos y cantidades válidas', 'err');
@@ -936,7 +959,11 @@ export default function SalesPage() {
                           <StatusBadge status={q.status} />
                         </td>
                         <td>
-                          <button className="btn-detail">Convertir a Venta</button>
+                          {['draft', 'sent', 'accepted'].includes(q.status) && (
+                            <button className="btn-detail" disabled={convertingQuote === q.id} onClick={() => void convertQuote(q)}>
+                              {convertingQuote === q.id ? 'Convirtiendo…' : 'Convertir en venta y factura'}
+                            </button>
+                          )}
                         </td>
                       </tr>
                     ))}

@@ -37,11 +37,11 @@ CREATE TABLE IF NOT EXISTS customer_credit_note_uses (
 ALTER TABLE sale_payments ADD COLUMN IF NOT EXISTS credit_note_id UUID REFERENCES customer_credit_notes(id);
 ALTER TABLE sale_payments DROP CONSTRAINT IF EXISTS sale_payments_method_check;
 ALTER TABLE sale_payments ADD CONSTRAINT sale_payments_method_check
-  CHECK (method = ANY (ARRAY['cash', 'card', 'transfer', 'mobile_payment', 'cheque', 'other', 'credit', 'credit_note']));
+  CHECK (method = ANY (ARRAY['cash', 'card', 'transfer', 'mobile_payment', 'cheque', 'other', 'credit', 'credit_note'])) NOT VALID;
 
 -- El supervisor también autoriza devoluciones en la caja.
 ALTER TABLE pos_authorizations DROP CONSTRAINT IF EXISTS pos_authorizations_action_check;
-ALTER TABLE pos_authorizations ADD CONSTRAINT pos_authorizations_action_check CHECK (action IN ('discount', 'return'));
+ALTER TABLE pos_authorizations ADD CONSTRAINT pos_authorizations_action_check CHECK (action IN ('discount', 'return')) NOT VALID;
 
 -- Anulación de pedidos de despacho desde Bodega.
 ALTER TABLE fulfillment_orders

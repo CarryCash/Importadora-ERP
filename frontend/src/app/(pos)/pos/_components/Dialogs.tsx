@@ -1,28 +1,38 @@
 'use client';
 
-import { useState } from 'react';
-import { Printer } from 'lucide-react';
-import { Button, Dialog, Field, Input, Select, Skeleton, Textarea, useFeedback } from '@/components/ui';
-import { ApiError } from '@/lib/api/client';
+import { useEffect, useRef } from 'react';
+import { Button, Dialog, Skeleton, useFeedback } from '@/components/ui';
 import { useApiQuery } from '@/lib/api/query';
-import { formatMoney } from '@/lib/format';
-import { cents, DENOMINATIONS, posApi, type SessionReport, type Ticket } from '../pos-api';
-import { PrintArea, ReportView, TicketView } from './Printable';
+import type { SessionReport, Ticket } from '../pos-api';
+import { drawerOnCash, openDrawer, smartPrint } from '../hardware';
+import { PrintArea, PrintButton, ReportView, TicketView } from './Printable';
 import styles from '../register.module.css';
-
-const message = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
-
-function PrintButton() {
-  return (
-    <Button variant="secondary" icon={<Printer size={16} />} onClick={() => window.print()}>
-      Imprimir
-    </Button>
-  );
-}
 
 /** Ticket de la venta recién cobrada (o reimpresión desde el historial), listo para imprimir. */
 export function TicketDialog({ saleId, reprint = false, onClose }: { saleId: string; reprint?: boolean; onClose: () => void }) {
   const ticket = useApiQuery<Ticket>(`/api/pos/sales/${saleId}`);
+  // Impresión automática al cobrar (D56), si la caja la tiene activada: una sola vez, no en reimpresiones.
+  // D62: con agente, imprime directo en la ticketera y abre el cajón si se cobró en efectivo.
+  const { toast } = useFeedback();
+  const printed = useRef(false);
+  useEffect(() => {
+    const data = ticket.data;
+    if (reprint || printed.current || !data) return;
+    const timer = window.setTimeout(() => {
+      printed.current = true;
+      void (async () => {
+        const cash = data.payments.some((p) => p.method === 'cash') || data.change_given > 0;
+        const drawer = cash && (await drawerOnCash());
+        if (data.auto_print) {
+          const result = await smartPrint({ openDrawer: drawer, saleId });
+          if (result.error) toast(`${result.error} Se imprimió por el navegador.`, 'error');
+        } else if (drawer) {
+          await openDrawer({ kind: 'sale', saleId }).catch((error: Error) => toast(`No se abrió el cajón: ${error.message}`, 'error'));
+        }
+      })();
+    }, 300);
+    return () => window.clearTimeout(timer);
+  }, [reprint, ticket.data, saleId, toast]);
   return (
     <Dialog
       open
@@ -42,83 +52,11 @@ export function TicketDialog({ saleId, reprint = false, onClose }: { saleId: str
       {ticket.data && (
         <>
           <TicketView ticket={ticket.data} />
-          <PrintArea>
+          <PrintArea paperWidth={ticket.data.paper_width} copies={reprint ? 1 : ticket.data.print_copies}>
             <TicketView ticket={ticket.data} />
           </PrintArea>
         </>
       )}
-    </Dialog>
-  );
-}
-
-/** Ingreso o egreso manual de efectivo, con motivo obligatorio. */
-export function MovementDialog({ sessionId, onClose }: { sessionId: string; onClose: () => void }) {
-  const { toast } = useFeedback();
-  const [type, setType] = useState<'cash_in' | 'cash_out'>('cash_out');
-  const [amount, setAmount] = useState('');
-  const [reason, setReason] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const value = Number(amount.replace(',', '.'));
-  const valid = amount.trim() !== '' && Number.isFinite(value) && value > 0 && reason.trim().length > 0;
-
-  async function save() {
-    if (!valid) return;
-    setSaving(true);
-    setError(null);
-    try {
-      await posApi.addMovement(sessionId, { movement_type: type, amount: cents(value), reason: reason.trim() });
-      toast(`${type === 'cash_in' ? 'Ingreso' : 'Egreso'} de ${formatMoney(value)} registrado.`, 'success');
-      onClose();
-    } catch (err) {
-      setError(message(err, 'No se pudo registrar el movimiento.'));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open
-      onClose={onClose}
-      dismissible={!saving}
-      title="Ingreso o egreso de efectivo"
-      description="Queda registrado con tu usuario y aparece en los reportes X y Z."
-      footer={
-        <>
-          <Button variant="secondary" onClick={onClose} disabled={saving}>
-            Cancelar
-          </Button>
-          <Button onClick={save} loading={saving} disabled={!valid}>
-            Registrar
-          </Button>
-        </>
-      }
-    >
-      <form
-        className={styles.stack}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void save();
-        }}
-      >
-        <div className={styles.grid2}>
-          <Field label="Tipo">
-            <Select value={type} onChange={(e) => setType(e.target.value as 'cash_in' | 'cash_out')}>
-              <option value="cash_out">Egreso (sale dinero)</option>
-              <option value="cash_in">Ingreso (entra dinero)</option>
-            </Select>
-          </Field>
-          <Field label="Importe (USD)" required>
-            <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} data-autofocus />
-          </Field>
-        </div>
-        <Field label="Motivo" required>
-          <Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="Ej.: compra de fundas, cambio adicional" />
-        </Field>
-        {error && <p className={styles.error} role="alert">{error}</p>}
-        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
-      </form>
     </Dialog>
   );
 }
@@ -138,123 +76,6 @@ export function ReportDialog({ sessionId, onClose }: { sessionId: string; onClos
           </PrintArea>
         </>
       )}
-    </Dialog>
-  );
-}
-
-/**
- * Cierre de caja: conteo por denominación, diferencia contra lo esperado y motivo si no cuadra.
- * Al cerrar muestra la Z para imprimir; al salir de ella la pantalla vuelve a la apertura.
- */
-export function CloseSessionDialog({ sessionId, onCancel, onClosed }: { sessionId: string; onCancel: () => void; onClosed: () => void }) {
-  const report = useApiQuery<SessionReport>(`/api/pos/sessions/${sessionId}/report`, { staleTime: 0 });
-  const [counts, setCounts] = useState<Record<string, string>>({});
-  const [notes, setNotes] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [zReport, setZReport] = useState<SessionReport | null>(null);
-
-  const detail: Record<string, number> = {};
-  let invalid = false;
-  for (const denomination of DENOMINATIONS) {
-    const raw = (counts[denomination] ?? '').trim();
-    if (!raw) continue;
-    const quantity = Number(raw);
-    if (!Number.isInteger(quantity) || quantity < 0) invalid = true;
-    else if (quantity > 0) detail[denomination] = quantity;
-  }
-  const counted = Object.entries(detail).reduce((sum, [d, q]) => sum + Math.round(Number(d) * 100) * q, 0) / 100;
-  const expected = report.data?.cash.expected ?? null;
-  const difference = expected === null ? null : cents(counted - expected);
-  const needsNotes = difference !== null && difference !== 0 && !notes.trim();
-
-  async function close() {
-    if (invalid || needsNotes || saving) return;
-    setSaving(true);
-    setError(null);
-    try {
-      setZReport(await posApi.close(sessionId, { count_detail: detail, notes: notes.trim() || undefined }));
-    } catch (err) {
-      setError(message(err, 'No se pudo cerrar la caja.'));
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  if (zReport) {
-    return (
-      <Dialog open onClose={onClosed} title={`Caja cerrada · Z N.º ${zReport.session.z_number}`} footer={<><PrintButton /><Button onClick={onClosed} data-autofocus>Terminar</Button></>}>
-        <ReportView report={zReport} />
-        <PrintArea>
-          <ReportView report={zReport} />
-        </PrintArea>
-      </Dialog>
-    );
-  }
-
-  return (
-    <Dialog
-      open
-      onClose={onCancel}
-      dismissible={!saving}
-      size="wide"
-      title="Cerrar caja"
-      description="Cuenta el efectivo de la gaveta por denominación. Después del cierre la sesión no se puede modificar."
-      footer={
-        <>
-          <Button variant="secondary" onClick={onCancel} disabled={saving}>
-            Cancelar
-          </Button>
-          <Button variant="danger" onClick={close} loading={saving} disabled={invalid || needsNotes || !report.data}>
-            Cerrar caja
-          </Button>
-        </>
-      }
-    >
-      <form
-        className={styles.stack}
-        onSubmit={(event) => {
-          event.preventDefault();
-          void close();
-        }}
-      >
-        <div className={styles.denominations}>
-          {DENOMINATIONS.map((denomination) => (
-            <label key={denomination} className={styles.denomination}>
-              {formatMoney(Number(denomination))}
-              <input
-                inputMode="numeric"
-                value={counts[denomination] ?? ''}
-                onChange={(e) => setCounts((current) => ({ ...current, [denomination]: e.target.value }))}
-                placeholder="0"
-                aria-label={`Cantidad de ${formatMoney(Number(denomination))}`}
-              />
-            </label>
-          ))}
-        </div>
-        {invalid && <p className={styles.error}>Las cantidades deben ser números enteros.</p>}
-        <div className={styles.grid2}>
-          <div className={styles.status}>
-            <span>Contado</span>
-            <span>{formatMoney(counted)}</span>
-          </div>
-          <div className={styles.status}>
-            <span>Esperado</span>
-            <span>{expected === null ? '…' : formatMoney(expected)}</span>
-          </div>
-        </div>
-        {difference !== null && (
-          <div className={[styles.status, difference === 0 ? styles.statusOk : styles.statusDanger].join(' ')} role="status">
-            <span>{difference === 0 ? 'La caja cuadra' : difference > 0 ? 'Sobrante' : 'Faltante'}</span>
-            <span className={styles.bigAmount}>{formatMoney(Math.abs(difference))}</span>
-          </div>
-        )}
-        <Field label="Notas de cierre" required={difference !== null && difference !== 0} hint={difference ? 'Obligatorio cuando hay diferencia.' : undefined}>
-          <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={1000} />
-        </Field>
-        {error && <p className={styles.error} role="alert">{error}</p>}
-        <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
-      </form>
     </Dialog>
   );
 }

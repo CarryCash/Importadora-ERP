@@ -10,6 +10,7 @@ import { useApiQuery } from '@/lib/api/query';
 import { formatNumber } from '@/lib/format';
 import type { IvaTariff } from '../_lib/products';
 import styles from '../_lib/products.module.css';
+import { TemplatesTab } from './TemplatesTab';
 
 /*
  * Categorías (con subcategorías y atributos), familias, marcas, modelos y fabricantes.
@@ -70,7 +71,9 @@ function asTree(rows: CatalogRow[]) {
 
 export default function CatalogsPage() {
   const router = useRouter();
-  const [tab, setTab] = useState<CatalogType>('categories');
+  const { user } = useAuth();
+  const canWrite = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r))) || Boolean(user?.permissions?.includes('products.write'));
+  const [tab, setTab] = useState<CatalogType | 'templates'>('categories');
   return (
     <main className={`dashboard-content ${styles.page}`}>
       <Button variant="ghost" size="sm" icon={<ArrowLeft size={16} />} onClick={() => router.push('/products')}>Productos</Button>
@@ -81,11 +84,11 @@ export default function CatalogsPage() {
       />
       <Tabs
         value={tab}
-        onChange={(id) => setTab(id as CatalogType)}
+        onChange={(id) => setTab(id as CatalogType | 'templates')}
         label="Catálogos"
-        items={(Object.keys(LABEL) as CatalogType[]).map((id) => ({ id, label: LABEL[id].many }))}
+        items={[...(Object.keys(LABEL) as CatalogType[]).map((id) => ({ id, label: LABEL[id].many })), { id: 'templates', label: 'Plantillas por negocio' }]}
       >
-        <CatalogTab key={tab} type={tab} />
+        {tab === 'templates' ? <TemplatesTab canWrite={canWrite} /> : <CatalogTab key={tab} type={tab} />}
       </Tabs>
     </main>
   );

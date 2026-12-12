@@ -9,6 +9,7 @@ import {
   createUserWithRole,
   setupTwoCompanies,
   TestCompany,
+  declareAll,
 } from './helpers';
 
 /*
@@ -112,7 +113,7 @@ describe('POS: ventas (Etapa 2.3)', () => {
 
   it('un reintento con la misma clave devuelve la misma venta; con otros datos se rechaza', async () => {
     const key = randomUUID();
-    const body = { items: [unit(1)], payments: [{ method: 'card', amount: 11.5, reference: 'VOUCHER-1' }] };
+    const body = { items: [unit(1)], payments: [{ method: 'card', amount: 11.5, reference: `VOUCHER-1-${MARK}` }] };
     const first = await sell(cashier.token, body, key);
     const before = await stock();
     const retry = await sell(cashier.token, body, key);
@@ -125,7 +126,7 @@ describe('POS: ventas (Etapa 2.3)', () => {
     const changed = await sell(cashier.token, { ...body, items: [unit(2)] }, key);
     expect(changed.status).toBe(409);
     // Se anula para no alterar los totales de las pruebas siguientes.
-    expect((await api(app, a.token).post(`/api/pos/sales/${first.body.sale_id}/void`, { reason: 'Prueba de idempotencia' })).status).toBe(201);
+    expect((await api(app, a.token).post(`/api/pos/sales/${first.body.sale_id}/void`, { reason: 'Prueba de idempotencia', card_reversal_reference: 'REV-1' })).status).toBe(201);
   });
 
   it('exige el pago completo y valida el efectivo entregado; si falla no queda nada registrado', async () => {
@@ -190,7 +191,7 @@ describe('POS: ventas (Etapa 2.3)', () => {
     const before = await stock();
     expect((await api(app, cashier.token).post(`/api/pos/sales/${mixedSale}/void`, { reason: 'x' })).status).toBe(403);
     expect((await api(app, a.token).post(`/api/pos/sales/${mixedSale}/void`, {})).status).toBe(400);
-    const voided = await api(app, a.token).post(`/api/pos/sales/${mixedSale}/void`, { reason: 'Cliente desistió' });
+    const voided = await api(app, a.token).post(`/api/pos/sales/${mixedSale}/void`, { reason: 'Cliente desistió', card_reversal_reference: 'REV-2' });
     expect(voided.status).toBe(201);
     expect(await stock()).toBe(before + 1);
 
@@ -213,7 +214,7 @@ describe('POS: ventas (Etapa 2.3)', () => {
 
   it('una venta «para entregar» pasa a Despacho con su dirección; tomada por bodega ya no se anula desde la caja (D37)', async () => {
     const delivery = { address: 'Av. Amazonas N34-12 y Japón', city: 'Quito', phone: '0991234567', notes: 'Portón negro' };
-    const card = [{ method: 'card', amount: 11.5, reference: 'VOUCHER-ENTREGA' }];
+    const card = [{ method: 'card', amount: 11.5, reference: `VOUCHER-ENTREGA-${MARK}` }];
     const anonymous = await sell(cashier.token, { items: [unit(1)], payments: card, delivery });
     expect(anonymous.status).toBe(400);
     expect(anonymous.body.message).toMatch(/identifica al cliente/);
@@ -241,13 +242,16 @@ describe('POS: ventas (Etapa 2.3)', () => {
     expect(saved.rows[0]).toEqual({ shipping_address: delivery.address, shipping_city: 'Quito', shipping_phone: delivery.phone, notes: 'Portón negro' });
     expect((await api(app, a.token).get('/api/bodega/dispatch/sales')).body.some((s: { sale_id: string }) => s.sale_id === sold.body.sale_id)).toBe(false);
 
-    const voided = await api(app, a.token).post(`/api/pos/sales/${sold.body.sale_id}/void`, { reason: 'El cliente ya no quiere' });
+    const voided = await api(app, a.token).post(`/api/pos/sales/${sold.body.sale_id}/void`, { reason: 'El cliente ya no quiere', card_reversal_reference: 'REV-3' });
     expect(voided.status).toBe(409);
     expect(voided.body.message).toMatch(/Bodega ya está preparando/);
   });
 
   it('la Z cuadra con la suma de ventas por forma de pago; luego no se anula ni se vende en esa caja', async () => {
-    const closed = await api(app, cashier.token).post(`/api/pos/sessions/${session}/close`, { counted_cash: 43 });
+    const closed = await api(app, cashier.token).post(`/api/pos/sessions/${session}/close`, {
+      counted_cash: 43,
+      declared: await declareAll(api(app, cashier.token), session),
+    });
     expect(closed.status).toBe(201);
     expect(closed.body.report_type).toBe('Z');
     const byMethod = closed.body.payments_by_method.reduce((sum: number, p: { amount: number }) => sum + p.amount, 0);
@@ -350,7 +354,7 @@ describe('POS: ventas (Etapa 2.3)', () => {
       expect((await sell(cashier.token, { items: [unit(1)], payments: pay, customer_id: deliveryCustomer })).status).toBe(400);
 
       // Si esa venta se anula, el saldo vuelve a la nota.
-      expect((await api(app, a.token).post(`/api/pos/sales/${paid.body.sale_id}/void`, { reason: 'Error de caja' })).status).toBe(201);
+      expect((await api(app, a.token).post(`/api/pos/sales/${paid.body.sale_id}/void`, { reason: 'Error de caja', card_reversal_reference: 'REV-4' })).status).toBe(201);
       const restored = (await asCashier().get(`/api/pos/customers/${deliveryCustomer}/credit-notes`)).body as Array<{ balance: number }>;
       expect(restored[0].balance).toBe(11.5);
     });

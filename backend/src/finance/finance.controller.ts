@@ -22,6 +22,19 @@ export class FinanceController {
   @Post('payments/:id/void') @Permissions('finance.write')
   voidPayment(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.voidPayment(req.user.company_id, req.user.sub, id, body); }
 
+  // Por cobrar (D47)
+  @Get('receivables') @Permissions('finance.read')
+  receivables(@Req() req: any, @Query() q: unknown) { return this.service.receivables(req.user.company_id, q); }
+
+  @Get('receivables/:id') @Permissions('finance.read')
+  receivable(@Req() req: any, @Param('id', ParseUUIDPipe) id: string) { return this.service.receivable(req.user.company_id, id); }
+
+  @Post('receivables/:id/payments') @Permissions('finance.write')
+  collect(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.collectReceivable(req.user.company_id, req.user.sub, id, body); }
+
+  @Post('collections/:id/void') @Permissions('finance.write')
+  voidCollection(@Req() req: any, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) { return this.service.voidCollection(req.user.company_id, req.user.sub, id, body); }
+
   @Get('expenses') @Permissions('finance.read')
   expenses(@Req() req: any, @Query() q: unknown) { return this.service.expenses(req.user.company_id, q); }
 

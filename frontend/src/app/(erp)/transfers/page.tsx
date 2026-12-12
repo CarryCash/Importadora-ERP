@@ -1,7 +1,7 @@
 'use client';
 
 import { Suspense, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { ArrowRight, FileText, PackageCheck, Plus, RefreshCw, Search, Trash2, Truck } from 'lucide-react';
 import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Select, useFeedback } from '@/components/ui';
 import { api, ApiError, toQuery } from '@/lib/api/client';
@@ -9,6 +9,7 @@ import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatNumber } from '@/lib/format';
 import { GuideDialog, GuideView, type GuideInput } from '../_bodega/Guide';
 import styles from '../_bodega/bodega.module.css';
+import { useOnChange } from '@/lib/use-on-change';
 
 /*
  * Transferencias entre bodegas (Bodega, 2026-12-01): se piden, salen con guía de remisión
@@ -31,6 +32,8 @@ const STATUS: Record<string, { label: string; tone: 'neutral' | 'info' | 'warnin
 };
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 
+const UUID = /^[0-9a-f-]{36}$/i;
+
 export default function TransfersPage() {
   return (
     <Suspense fallback={null}>
@@ -46,15 +49,23 @@ function TransfersView() {
   const [restock, setRestock] = useState<{ to: string; from: string } | null>(() =>
     params.get('restock') ? { to: params.get('restock') ?? '', from: params.get('from') ?? '' } : null,
   );
+  // Enlaces del buscador (D66): ?open=<id> muestra solo esa transferencia; ?guide=<id> abre su guía.
+  const openParam = params.get('open');
+  const guideParam = params.get('guide');
+  const onlyId = openParam && UUID.test(openParam) ? openParam : null;
+  const router = useRouter();
   const [status, setStatus] = useState('open');
   const [page, setPage] = useState(1);
-  const data = useApiQuery<{ items: TransferRow[]; total: number }>(`/api/bodega/transfers${toQuery({ status, page, pageSize: 25 })}`, { staleTime: 0 });
+  const data = useApiQuery<{ items: TransferRow[]; total: number }>(`/api/bodega/transfers${toQuery({ status, page, pageSize: 25, id: onlyId })}`, { staleTime: 0 });
   const warehouses = useApiQuery<Warehouse[]>('/api/bodega/warehouses');
   const active = (warehouses.data ?? []).filter((w) => w.is_active);
   const [creating, setCreating] = useState(false);
   const [shipping, setShipping] = useState<TransferRow | null>(null);
   const [receiving, setReceiving] = useState<TransferRow | null>(null);
-  const [guide, setGuide] = useState<string | null>(null);
+  const [guide, setGuide] = useState<string | null>(guideParam && UUID.test(guideParam) ? guideParam : null);
+  useOnChange(guideParam, (id) => {
+    if (id && UUID.test(id)) setGuide(id);
+  });
   const [busy, setBusy] = useState(false);
   const addressOf = (name: string) => {
     const w = active.find((x) => x.name === name);
@@ -91,6 +102,12 @@ function TransfersView() {
           </>
         }
       />
+      {onlyId && (
+        <p className={styles.notice}>
+          Mostrando solo la transferencia buscada.{' '}
+          <Button size="sm" variant="ghost" onClick={() => router.replace('/transfers', { scroll: false })}>Ver todas</Button>
+        </p>
+      )}
       <div className={styles.filters}>
         <Field label="Mostrar">
           <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>

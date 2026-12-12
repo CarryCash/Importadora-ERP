@@ -1,7 +1,7 @@
 'use client';
 
-import { useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Boxes, PackagePlus } from 'lucide-react';
 import { Button, PageHeader, Tabs } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
@@ -15,6 +15,7 @@ import { CountTab } from './_lib/CountTab';
 import { KardexTab } from './_lib/KardexTab';
 import { ValuationTab } from './_lib/ValuationTab';
 import styles from './_lib/inventory.module.css';
+import { useOnChange } from '@/lib/use-on-change';
 
 /*
  * Inventario (reorganizado el 2026-12-01): existencias, reposición, ajustes, conteo físico,
@@ -25,11 +26,25 @@ import styles from './_lib/inventory.module.css';
 type TabId = 'stock' | 'reorder' | 'adjust' | 'count' | 'kardex' | 'valuation';
 
 export default function InventoryPage() {
+  return (
+    <Suspense fallback={null}>
+      <InventoryView />
+    </Suspense>
+  );
+}
+
+function InventoryView() {
   const router = useRouter();
   const { user } = useAuth();
   const isAdmin = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r)));
   const canAdjust = isAdmin || Boolean(user?.permissions?.includes('inventory.adjust'));
-  const [tab, setTab] = useState<TabId>('stock');
+  // Enlace del buscador (D66): /inventory?tab=reorder|adjust|count|kardex|valuation.
+  const askedTab = useSearchParams().get('tab') as TabId | null;
+  const knownTabs: string[] = ['stock', 'reorder', 'adjust', 'count', 'kardex', 'valuation'];
+  const [tab, setTab] = useState<TabId>(askedTab && knownTabs.includes(askedTab) ? askedTab : 'stock');
+  useOnChange(askedTab, (t) => {
+    if (t && knownTabs.includes(t)) setTab(t);
+  });
   const [stockState, setStockState] = useState('');
   const overview = useApiQuery<Overview>('/api/inventory-admin/overview', { staleTime: 0 });
   const warehouses = useApiQuery<Warehouse[]>('/api/inventory-admin/warehouses');

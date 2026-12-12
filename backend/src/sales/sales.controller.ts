@@ -27,6 +27,13 @@ export class SalesController {
     return this.salesService.create({ ...dto, user_id: req.user.sub, cashier_id: req.user.sub, company_id:req.user.company_id, branch_id:req.user.branch_id, user_roles:req.user.roles||[] });
   }
 
+  // POST /api/sales/from-quote/:quoteId — Pedido / cotización → venta + factura electrónica (D76)
+  @Post('from-quote/:quoteId')
+  @Permissions('sales.create')
+  createFromQuote(@Param('quoteId') quoteId: string, @Body() body: any, @Req() req: any) {
+    return this.salesService.createFromQuote({ company_id: req.user.company_id, branch_id: req.user.branch_id || null, user_id: req.user.sub, user_roles: req.user.roles || [] }, quoteId, body);
+  }
+
   // GET /api/sales — Listar ventas
   @Get()
   @Permissions('sales.read')

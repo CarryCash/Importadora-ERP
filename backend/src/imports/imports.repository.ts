@@ -1,13 +1,17 @@
-import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, InternalServerErrorException, NotFoundException, Optional } from '@nestjs/common';
+import { AccountingService } from '../accounting/accounting.service';
 import { DatabaseService } from '../database/database.service';
-import { upsertPayable } from '../finance/payables';
+import { upsertImportCustomsPayable, upsertPayable } from '../finance/payables';
 import { liquidate, LiquidationInput, LiquidationParams } from './import-liquidation';
 
 const r2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 
 @Injectable()
 export class ImportsRepository {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    @Optional() private readonly accounting?: AccountingService,
+  ) {}
 
   async findAll(companyId: string) {
     const res = await this.db.query(`
@@ -131,7 +135,8 @@ export class ImportsRepository {
       // Líneas esperadas con su liquidación. El inventario se genera al cerrar la recepción, con este costo unitario.
       for (const [index, item] of items.entries()) {
         const line = lines[index];
-        const product=await client.query('SELECT id FROM products WHERE id=$1 AND company_id=$2 AND archived_at IS NULL',[item.product_id,companyId]);if(!product.rowCount)throw new BadRequestException('Un producto de la importación no pertenece a esta empresa o está archivado.');
+        const product=await client.query('SELECT id, has_expiry FROM products WHERE id=$1 AND company_id=$2 AND archived_at IS NULL',[item.product_id,companyId]);
+        if (product.rowCount && !product.rows[0].has_expiry) item.expiration_date = null;if(!product.rowCount)throw new BadRequestException('Un producto de la importación no pertenece a esta empresa o está archivado.');
         const sourcing=await client.query(`SELECT id,supplier_product_code FROM product_suppliers WHERE company_id=$1 AND product_id=$2 AND supplier_id=$3 AND valid_from<=$4::date AND (valid_until IS NULL OR valid_until>=$4::date) ORDER BY is_preferred DESC,valid_from DESC LIMIT 1`,[companyId,item.product_id,supplier_id,toDate(import_date)||new Date().toISOString().slice(0,10)]);
         const classification=await client.query(`SELECT id,tariff_heading,tariff_subheading FROM product_import_classifications WHERE company_id=$1 AND product_id=$2 AND review_status='approved' AND valid_from<=$3::date AND (valid_until IS NULL OR valid_until>=$3::date) ORDER BY valid_from DESC,reviewed_at DESC LIMIT 1`,[companyId,item.product_id,toDate(import_date)||new Date().toISOString().slice(0,10)]);
         await client.query(
@@ -159,6 +164,10 @@ export class ImportsRepository {
         total: totals.fob,
         userId,
       });
+      // D73: deuda de la liquidación aduanera (fletes, tributos, gastos locales e IVA de importación) y sus asientos.
+      await upsertImportCustomsPayable(client, companyId, newImport.id, userId);
+      await this.accounting?.syncPayableBySource(client, companyId, 'import', newImport.id, userId);
+      await this.accounting?.syncPayableBySource(client, companyId, 'import_customs', newImport.id, userId);
 
       await client.query('COMMIT');
       return newImport;
@@ -252,6 +261,10 @@ export class ImportsRepository {
            line.weight_kg, line.volume_m3, line.specific_duty_unit, line.specific_duty_amount, line.safeguard_rate, line.safeguard_amount, line.ice_amount],
         );
       }
+      // D73: la reliquidación actualiza la deuda aduanera y los asientos registran solo la diferencia.
+      await upsertImportCustomsPayable(client, companyId, id);
+      await this.accounting?.syncPayableBySource(client, companyId, 'import', id);
+      await this.accounting?.syncPayableBySource(client, companyId, 'import_customs', id);
       await client.query('COMMIT');
       return this.getImportDetail(companyId, id);
     } catch (error) {

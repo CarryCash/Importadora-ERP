@@ -1,6 +1,7 @@
 'use client';
 
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { ArrowRightLeft, Lock, Pencil, Plus, Printer, Tag, Unlock } from 'lucide-react';
 import { Barcode } from '@/components/Barcode';
 import { Badge, Button, Dialog, Field, Input, PageHeader, Pagination, Select, useFeedback } from '@/components/ui';
@@ -9,6 +10,7 @@ import { useApiQuery } from '@/lib/api/query';
 import { formatMoney, formatNumber } from '@/lib/format';
 import { WAREHOUSE_TYPE } from '../inventory/_lib/inventory';
 import styles from '../_bodega/bodega.module.css';
+import { useOnChange } from '@/lib/use-on-change';
 
 /*
  * Bodegas y ubicaciones (Bodega, 2026-12-01): datos de cada bodega (tipo, sucursal y dirección,
@@ -26,8 +28,22 @@ const LOCATION_TYPE: Record<string, string> = { storage: 'Almacenamiento', dispa
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 
 export default function WarehousesPage() {
+  return (
+    <Suspense fallback={null}>
+      <WarehousesView />
+    </Suspense>
+  );
+}
+
+function WarehousesView() {
   const list = useApiQuery<Warehouse[]>('/api/bodega/warehouses', { staleTime: 0 });
-  const [selected, setSelected] = useState<string | null>(null);
+  // Enlace del buscador (D66): /warehouses?open=<id> selecciona esa bodega.
+  const openParam = useSearchParams().get('open');
+  const validOpen = openParam && /^[0-9a-f-]{36}$/i.test(openParam) ? openParam : null;
+  const [selected, setSelected] = useState<string | null>(validOpen);
+  useOnChange(validOpen, (id) => {
+    if (id) setSelected(id);
+  });
   const [editing, setEditing] = useState<Partial<Warehouse> | null>(null);
   const [showInactive, setShowInactive] = useState(false);
   const rows = (list.data ?? []).filter((w) => showInactive || w.is_active);

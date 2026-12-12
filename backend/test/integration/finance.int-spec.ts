@@ -56,7 +56,7 @@ describe('Finanzas', () => {
     const r = await asA.post('/api/bodega/receiving/national', { supplier_id: s.body.id, invoice_number: invoice(), invoice_date: date, warehouse_id: warehouse, lines: [{ product_id: product, quantity: 10, unit_cost: 10 }] });
     expect(r.status).toBe(201);
     const debt = await payable('purchase', r.body.id);
-    expect(debt).toMatchObject({ total: '115.00', status: 'open', due: addDays(date, 30) });
+    expect(debt).toMatchObject({ total: 115.00, status: 'open', due: addDays(date, 30) });
 
     expect((await asA.post(`/api/finance/payables/${debt.id}/payments`, { amount: 50, method: 'transfer' })).status).toBe(400); // sin comprobante
     expect((await asA.post(`/api/finance/payables/${debt.id}/payments`, { amount: 500, method: 'cash' })).status).toBe(409);
@@ -77,18 +77,18 @@ describe('Finanzas', () => {
     const imp = await asA.post('/api/imports', { supplier_id: sup.body.id, import_date: today(), incoterm: 'FOB', items: [{ product_id: product, quantity: 10, fob_unit_price: 20 }] });
     expect(imp.status).toBe(201);
     const id = imp.body.id as string;
-    expect(await payable('import', id)).toMatchObject({ total: '200.00', status: 'open' });
+    expect(await payable('import', id)).toMatchObject({ total: 200.00, status: 'open' });
 
     // Reliquidación con otro precio: la deuda cambia.
     const items = (await asA.get(`/api/imports/${id}`)).body.items as Array<{ id: string }>;
     expect((await asA.put(`/api/imports/${id}/liquidation`, { items: [{ id: items[0].id, fob_unit_price: 25 }] })).status).toBe(200);
-    expect((await payable('import', id)).total).toBe('250.00');
+    expect((await payable('import', id)).total).toBe(250.00);
 
     // Gasto de importación: su deuda; al quitarlo, la deuda se anula.
     const cost = await asA.post(`/api/import-admin/imports/${id}/costs`, { concept: 'customs_broker', amount: 100, iva_rate: 15, supplier_name: 'Agente XYZ' });
     expect(cost.status).toBe(201);
     const costId = cost.body.costs[0].id as string;
-    expect(await payable('import_cost', costId)).toMatchObject({ total: '115.00', status: 'open' });
+    expect(await payable('import_cost', costId)).toMatchObject({ total: 115.00, status: 'open' });
     expect((await asA.post(`/api/import-admin/imports/${id}/costs/${costId}/remove`, {})).status).toBe(201);
     expect((await payable('import_cost', costId)).status).toBe('void');
 
@@ -107,9 +107,9 @@ describe('Finanzas', () => {
     const before = (await asA.get(`/api/finance/summary?from=${day}&to=${day}`)).body;
     const paid = await asA.post('/api/finance/expenses', { date: day, category: 'rent', description: 'Arriendo de bodega', amount: 400, iva_rate: 15, supplier_name: 'Inmobiliaria', paid_now: true, payment_method: 'transfer', payment_reference: 'TRF-9' });
     expect(paid.status).toBe(201);
-    expect(await payable('expense', paid.body.id)).toMatchObject({ total: '460.00', status: 'paid' });
+    expect(await payable('expense', paid.body.id)).toMatchObject({ total: 460.00, status: 'paid' });
     const onCredit = await asA.post('/api/finance/expenses', { date: day, category: 'utilities', description: 'Luz', amount: 100, iva_rate: 0, paid_now: false, due_date: '2001-04-15' });
-    expect(await payable('expense', onCredit.body.id)).toMatchObject({ total: '100.00', status: 'open', due: '2001-04-15' });
+    expect(await payable('expense', onCredit.body.id)).toMatchObject({ total: 100.00, status: 'open', due: '2001-04-15' });
 
     // Con pagos no se anula; sin pagos sí.
     expect((await asA.post(`/api/finance/expenses/${paid.body.id}/void`, { reason: 'Registrado dos veces' })).status).toBe(409);

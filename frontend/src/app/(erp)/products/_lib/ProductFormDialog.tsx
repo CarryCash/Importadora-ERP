@@ -10,6 +10,7 @@ import { formatMoney, formatNumber } from '@/lib/format';
 import { priceForMargin, productApi, r2, toNum, type Category, type IvaTariff, type ProductRow } from './products';
 import { ProductPreview, type PreviewData } from './ProductPreview';
 import styles from './form.module.css';
+import { presentationBody, SaleSetup, type PresentationDraft, type ProductTemplate, type SaleForm } from './SaleSetup';
 
 /*
  * Formulario único del producto (crear y editar). Reúne lo que antes estaba repartido entre la
@@ -23,6 +24,7 @@ interface Definition { id: string; code: string; name: string; data_type: string
 interface FullProduct {
   commercial_name: string | null; short_description: string | null; description: string | null; product_type: string | null; reference: string | null;
   brand_id: string | null; manufacturer_id: string | null; model_id: string | null; family_id: string | null; primary_photo_id?: string | null;
+  has_expiry?: boolean;
 }
 type Code = { type: string; value: string };
 
@@ -40,7 +42,7 @@ const CODE_LABEL = Object.fromEntries(CODE_TYPES);
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 const active = (rows: CatalogItem[] | undefined, keep?: string | null) => (rows ?? []).filter((r) => r.is_active !== false || r.id === keep);
 
-type TabId = 'general' | 'price' | 'codes' | 'photo';
+type TabId = 'general' | 'sale' | 'price' | 'codes' | 'photo';
 
 export function ProductFormDialog({
   product,
@@ -75,6 +77,7 @@ export function ProductFormDialog({
     sku: product?.sku ?? '',
     barcode: product?.barcode ?? '',
     product_type: 'physical',
+    has_expiry: Boolean(product?.has_expiry),
     category_id: product?.category_id ?? '',
     brand_id: '',
     model_id: '',
@@ -85,6 +88,7 @@ export function ProductFormDialog({
     description: '',
     iva_code: product?.iva_code && tariffs.find((t) => t.code === product.iva_code)?.is_active ? product.iva_code : '4',
     tariff_code: product?.tariff_code ?? '',
+    ice_code: product?.ice_code ?? '',
     ad_valorem_rate: product ? String(product.ad_valorem_rate) : '0',
     price: product ? String(product.sale_price) : '',
     priceMode: 'net' as 'net' | 'gross',
@@ -92,6 +96,35 @@ export function ProductFormDialog({
     min_stock: product?.min_stock != null ? String(product.min_stock) : '',
     margin: '35',
   });
+  // Cómo se vende (D54–D56): unidad, fracciones, balanza, garantía, botón rápido, control y presentaciones.
+  const [sale, setSale] = useState<SaleForm>({
+    measure_unit: product?.measure_unit ?? 'u',
+    allows_decimals: Boolean(product?.allows_decimals),
+    scale_plu: product?.scale_plu ?? '',
+    warranty_months: String(product?.warranty_months ?? 0),
+    pos_quick: Boolean(product?.pos_quick),
+    tracking_type: product?.tracking_type ?? 'none',
+  });
+  const savedPresentations = useApiQuery<{ presentations: Array<{ id: string; name: string; factor: number; barcode: string | null; sale_price: number | null; is_active: boolean; used: boolean }> }>(
+    product ? `/api/product-admin/products/${product.id}/presentations` : null,
+    { staleTime: 0 },
+  );
+  const templates = useApiQuery<ProductTemplate[]>('/api/product-admin/templates');
+  const [presentations, setPresentations] = useState<PresentationDraft[] | null>(product ? null : []);
+  const [initialPresentations, setInitialPresentations] = useState('[]');
+  if (presentations === null && savedPresentations.data) {
+    const rows = savedPresentations.data.presentations.map((p) => ({
+      id: p.id,
+      name: p.name,
+      factor: String(p.factor),
+      barcode: p.barcode ?? '',
+      sale_price: p.sale_price !== null ? String(p.sale_price) : '',
+      is_active: p.is_active,
+      used: p.used,
+    }));
+    setPresentations(rows);
+    setInitialPresentations(JSON.stringify(presentationBody(rows)));
+  }
   const [codes, setCodes] = useState<Code[]>([]);
   const [attrs, setAttrs] = useState<Record<string, unknown>>({});
   const [loadedExtras, setLoadedExtras] = useState(!product);
@@ -114,6 +147,7 @@ export function ProductFormDialog({
     set({
       commercial_name: f.commercial_name && f.commercial_name !== product.name ? f.commercial_name : '',
       product_type: f.product_type || 'physical',
+      has_expiry: Boolean(f.has_expiry),
       brand_id: f.brand_id ?? '',
       model_id: f.model_id ?? '',
       manufacturer_id: f.manufacturer_id ?? '',
@@ -229,6 +263,7 @@ export function ProductFormDialog({
       sku: form.sku,
       barcode: form.barcode || null,
       product_type: form.product_type,
+      has_expiry: form.has_expiry,
       category_id: form.category_id || null,
       brand_id: form.brand_id || null,
       model_id: form.model_id || null,
@@ -239,11 +274,20 @@ export function ProductFormDialog({
       description: form.description,
       iva_code: form.iva_code,
       tariff_code: form.tariff_code || null,
+      ice_code: form.ice_code || null,
       ad_valorem_rate: Number.isFinite(toNum(form.ad_valorem_rate)) ? toNum(form.ad_valorem_rate) : 0,
       sale_price: net,
       cost_price: Number.isFinite(toNum(form.cost_price)) ? toNum(form.cost_price) : null,
       min_stock: Number.isFinite(toNum(form.min_stock)) ? toNum(form.min_stock) : null,
+      measure_unit: sale.measure_unit.trim() || 'u',
+      allows_decimals: sale.allows_decimals,
+      scale_plu: sale.scale_plu.trim() || null,
+      warranty_months: Number(sale.warranty_months || 0),
+      pos_quick: sale.pos_quick,
+      tracking_type: sale.tracking_type,
     };
+    const presentationRows = presentationBody(presentations ?? []);
+    const presentationsChanged = presentations !== null && JSON.stringify(presentationRows) !== initialPresentations;
     const cleanCodes = codes.filter((c) => c.value.trim()).map((c) => ({ type: c.type, value: c.value.trim(), is_primary: false }));
     const attributeValues = defs
       .filter((d) => attrText(d, attrs[d.id]) !== null)
@@ -263,6 +307,11 @@ export function ProductFormDialog({
       }
       // Los datos principales van al final: así el código de barras queda tal como se escribió.
       if (editing || codesChanged || attrsChanged) await productApi.update(id, body);
+      if (presentationsChanged) {
+        await api
+          .put(`/api/product-admin/products/${id}/presentations`, { presentations: presentationRows })
+          .catch((e) => toast(message(e, 'El producto se guardó, pero las presentaciones no.'), 'error'));
+      }
       if (photo) {
         const data = new FormData();
         data.append('file', photo.file);
@@ -337,6 +386,7 @@ export function ProductFormDialog({
           label="Secciones del formulario"
           items={[
             { id: 'general', label: 'Datos generales' },
+            { id: 'sale', label: `Cómo se vende${presentations?.length ? ` (${presentations.length})` : ''}` },
             { id: 'price', label: 'Impuestos y precio' },
             { id: 'codes', label: `Códigos y atributos${defs.length ? ` (${defs.length})` : ''}` },
             { id: 'photo', label: 'Foto' },
@@ -384,6 +434,12 @@ export function ProductFormDialog({
                         <option value="service">Servicio</option>
                         <option value="combo">Combo / kit</option>
                         <option value="sample">Muestra</option>
+                      </Select>
+                    </Field>
+                    <Field label="¿Tiene fecha de vencimiento?" hint="Alimentos, medicinas, cosméticos, químicos… Si vence, al recibirlo se pide el lote y su fecha; si no, el lote se arma solo.">
+                      <Select value={form.has_expiry ? 'yes' : 'no'} onChange={(e) => set({ has_expiry: e.target.value === 'yes' })}>
+                        <option value="no">No vence</option>
+                        <option value="yes">Sí, vence</option>
                       </Select>
                     </Field>
                   </div>
@@ -453,6 +509,9 @@ export function ProductFormDialog({
                           <option key={t.code} value={t.code} disabled={!t.is_active}>{t.name}{!t.is_active ? ' — no vigente' : ''}</option>
                         ))}
                       </Select>
+                    </Field>
+                    <Field label="Código ICE (opcional)" hint="4 dígitos; la tarifa se configura en Impuestos → ICE.">
+                      <Input inputMode="numeric" maxLength={4} value={form.ice_code} onChange={(e) => set({ ice_code: e.target.value.replace(/\D/g, '') })} />
                     </Field>
                     <Field label="Subpartida arancelaria" hint="10 dígitos, p. ej. 8421.23.00.00">
                       <Input value={form.tariff_code} onChange={(e) => set({ tariff_code: e.target.value })} />
@@ -547,6 +606,46 @@ export function ProductFormDialog({
                   )}
                 </fieldset>
               </>
+            )}
+
+            {tab === 'sale' && (
+              <SaleSetup
+                form={sale}
+                onChange={(patch) => setSale((s) => ({ ...s, ...patch }))}
+                presentations={presentations ?? []}
+                onPresentations={setPresentations}
+                unitPrice={Number.isFinite(net) ? net : 0}
+                templates={templates.data ?? []}
+                onTemplate={(t) => {
+                  const d = t.defaults;
+                  setSale((s) => ({
+                    ...s,
+                    ...(d.measure_unit !== undefined ? { measure_unit: d.measure_unit } : {}),
+                    ...(d.allows_decimals !== undefined ? { allows_decimals: d.allows_decimals } : {}),
+                    ...(d.warranty_months !== undefined ? { warranty_months: String(d.warranty_months) } : {}),
+                    ...(d.pos_quick !== undefined ? { pos_quick: d.pos_quick } : {}),
+                    ...(d.tracking_type !== undefined ? { tracking_type: d.tracking_type } : {}),
+                  }));
+                  set({
+                    ...(d.has_expiry !== undefined ? { has_expiry: d.has_expiry } : {}),
+                    ...(d.product_type ? { product_type: d.product_type } : {}),
+                    ...(d.category_id && !form.category_id ? { category_id: d.category_id } : {}),
+                    ...(d.iva_code && tariffs.some((x) => x.code === d.iva_code && x.is_active) ? { iva_code: d.iva_code } : {}),
+                  });
+                  // Agrega las presentaciones de la plantilla que el producto aún no tiene.
+                  if (d.presentations?.length) {
+                    setPresentations((cur) => {
+                      const list = cur ?? [];
+                      const names = new Set(list.map((p) => p.name.trim().toLowerCase()));
+                      return [
+                        ...list,
+                        ...d.presentations!.filter((p) => !names.has(p.name.toLowerCase())).map((p) => ({ name: p.name, factor: String(p.factor), barcode: '', sale_price: '', is_active: true })),
+                      ];
+                    });
+                  }
+                  toast(`Plantilla «${t.name}» aplicada: revisa y guarda.`, 'success');
+                }}
+              />
             )}
 
             {tab === 'photo' && (

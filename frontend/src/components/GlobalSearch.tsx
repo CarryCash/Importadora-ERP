@@ -1,87 +1,28 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Search, X, ArrowRight, Command } from 'lucide-react';
 import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
-import { retiredRoute } from '@/modules/registry';
+import { api, ApiError } from '@/lib/api/client';
+import { matchScreens, screensFor } from '@/modules/search-screens';
+import { useOnChange } from '@/lib/use-on-change';
 
-type SearchResult = { label: string; detail: string; href: string; kind: string };
+/*
+ * Buscador del ERP (D66). Encuentra pantallas y secciones (en el navegador, según el menú del
+ * usuario) y registros de todos los módulos (en el servidor, /api/search, según sus permisos).
+ * Cada resultado lleva al registro exacto. Flechas ↑ ↓ para elegir, Enter para ir, Esc para cerrar.
+ */
 
-const shortcuts = [
-  { label: 'Inicio', href: '/dashboard', words: 'dashboard inicio resumen' },
-  { label: 'Cajas y turnos', href: '/cash-registers', words: 'cajas turnos cajeros pos ventas arqueo cierre z' },
-  { label: 'Productos', href: '/products', words: 'productos catálogo sku' },
-  { label: 'Inventario', href: '/inventory', words: 'inventario stock bodega lotes' },
-  { label: 'Importaciones', href: '/imports', words: 'importaciones embarques contenedores' },
-  { label: 'Logística', href: '/logistics', words: 'logistica entregas rutas' },
-  {
-    label: 'Bodega · Bodegas y ubicaciones',
-    href: '/logistics/configuration',
-    words: 'logistica configuracion bodegas muelles',
-  },
-  {
-    label: 'Bodega · Recepción',
-    href: '/receiving',
-    words: 'recepcion compras ingreso bodega inspeccion',
-  },
-  {
-    label: 'Bodega · Almacenamiento',
-    href: '/storage',
-    words: 'ubicaciones putaway picking capacidad cuarentena bodega',
-  },
-  {
-    label: 'Bodega · Despacho',
-    href: '/dispatch',
-    words: 'despacho preparación picking empaque etiquetas oleadas envíos',
-  },
-  {
-    label: 'Bodega · Transferencias',
-    href: '/transfers',
-    words:
-      'transferencias traslados sucursales bodegas tránsito recepción diferencias daños pérdidas',
-  },
-  {
-    label: 'Bodega · Transporte y distribución',
-    href: '/tms',
-    words:
-      'tms transporte distribución transportistas flota conductores vehículos rutas viajes paradas entregas manifiesto POD gastos siniestros',
-  },
-  {
-    label: 'Bodega · Devoluciones',
-    href: '/logistics/returns',
-    words: 'devoluciones logística inversa garantías reclamos inspección reparación retorno',
-  },
-  {
-    label: 'Bodega · Inventarios y trazabilidad',
-    href: '/logistics/inventory-traceability',
-    words: 'inventario lotes series trazabilidad existencias conteos FIFO FEFO auditoría',
-  },
-  {
-    label: 'Bodega · Control de calidad',
-    href: '/logistics/quality',
-    words:
-      'calidad inspección muestreo cuarentena temperatura cadena frío vencimiento peligrosos incidentes',
-  },
-  {
-    label: 'Bodega · Costos y liquidaciones',
-    href: '/logistics/costs',
-    words:
-      'costos gastos liquidaciones tarifas presupuesto facturas conciliación finanzas centros sobrecostos',
-  },
-  { label: 'Clientes', href: '/customers', words: 'clientes cartera' },
-  { label: 'Proveedores', href: '/suppliers', words: 'proveedores fábricas' },
-  { label: 'Finanzas', href: '/finance', words: 'finanzas gastos balance' },
-  { label: 'Usuarios y permisos', href: '/users', words: 'usuarios equipo permisos' },
-  { label: 'Mi perfil', href: '/profile', words: 'perfil cuenta contraseña' },
-  {
-    label: 'Configuración del panel',
-    href: '/settings',
-    words: 'configuración logo tema apariencia menu',
-  },
-];
+type Hit = { kind: string; id: string; title: string; detail: string | null; href: string };
+type Group = { kind: string; label: string; items: Hit[] };
+type Row = { key: string; title: string; detail: string; href: string; badge: string };
+
+const BADGE: Record<string, string> = {
+  product: 'P', customer: 'C', supplier: 'Pr', sale: 'V', return: 'D', import: 'I', receipt: 'R', transfer: 'T',
+  dispatch: 'De', guide: 'G', payable: '$', expense: 'Ga', user: 'U', warehouse: 'B', terminal: 'Ca',
+};
 
 export default function GlobalSearch() {
   const { token, user } = useAuth();
@@ -89,153 +30,75 @@ export default function GlobalSearch() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
-  const [records, setRecords] = useState<SearchResult[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [active, setActive] = useState(0);
 
-  const matchingShortcuts = useMemo(() => {
-    const normalized = query.trim().toLocaleLowerCase('es');
-    const allowed = shortcuts.filter((item) => {
-      if (retiredRoute(item.href)) return false; // pantallas retiradas del menú
-      const path = item.href;
-      if (path === '/profile') return true;
-      if (path === '/settings') return user?.role === 'admin' || Boolean(user?.permissions?.includes('settings.manage'));
-      if (path === '/users') return user?.role === 'admin' || Boolean(user?.permissions?.includes('users.read'));
-      if (path === '/cash-registers') return user?.role === 'admin' || Boolean(user?.permissions?.includes('pos.reports'));
-      // Pantallas de Bodega e Importaciones: cada una con su permiso de consulta (D42).
-      const sectionPermission: Record<string, string> = {
-        '/bodega': 'inventory.read',
-        '/receiving': 'receiving.read',
-        '/dispatch': 'dispatch.read',
-        '/transfers': 'transfers.read',
-        '/quarantine': 'inventory.read',
-        '/warehouses': 'inventory.read',
-      };
-      const logisticsPermission = sectionPermission[path];
-      const isLogisticsSection = Boolean(logisticsPermission);
-      const allowedByRole =
-        user?.role === 'admin' ||
-        (isLogisticsSection && Boolean(user?.permissions?.includes(logisticsPermission))) ||
-        (path === '/dashboard' && (user?.permissions?.includes('dashboard.read') ?? true)) ||
-        Boolean(user?.permissions?.includes(`${path.slice(1)}.read`));
-      const enabled =
-        path === '/dashboard' ||
-        isLogisticsSection ||
-        preferences.enabledModules.includes(path.slice(1));
-      return allowedByRole && enabled;
-    });
-    if (!normalized) return allowed.slice(0, 5);
-    return allowed.filter((item) =>
-      `${item.label} ${item.words}`.toLocaleLowerCase('es').includes(normalized),
-    );
-  }, [query, user?.role, user?.permissions, preferences.enabledModules]);
+  const screens = useMemo(() => screensFor(user, preferences.enabledModules), [user, preferences.enabledModules]);
+  const term = query.trim();
+  const screenRows: Row[] = useMemo(
+    () =>
+      (term ? matchScreens(screens, term) : screens.filter((s) => !s.href.includes('?')).slice(0, 6)).map((s) => ({
+        key: `screen-${s.href}`,
+        title: s.label,
+        detail: s.label === s.module ? 'Pantalla' : `${s.module} › sección`,
+        href: s.href,
+        badge: '',
+      })),
+    [screens, term],
+  );
+  const recordGroups = useMemo(() => (term.length >= 2 ? groups : []), [term, groups]);
+  const flat: Row[] = useMemo(
+    () => [
+      ...screenRows,
+      ...recordGroups.flatMap((g) =>
+        g.items.map((h) => ({ key: `${h.kind}-${h.id}`, title: h.title, detail: h.detail ?? '', href: h.href, badge: BADGE[h.kind] ?? g.label.slice(0, 1) })),
+      ),
+    ],
+    [screenRows, recordGroups],
+  );
 
+  // Registros: una sola consulta al servidor, con espera corta mientras se escribe.
   useEffect(() => {
-    if (!open) return;
-    inputRef.current?.focus();
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
-
-  useEffect(() => {
-    const term = query.trim();
-    if (!open || term.length < 2 || !token) {
-      setRecords([]);
-      setLoading(false);
-      return;
-    }
-
+    if (!open || term.length < 2 || !token) return;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setLoading(true);
-      const headers = { Authorization: `Bearer ${token}` };
-      const sources = [
-        {
-          endpoint: '/api/products',
-          kind: 'Producto',
-          label: (x: any) => x.name,
-          detail: (x: any) => x.sku || x.category || 'Catálogo',
-          href: (x: any) => `/products?search=${encodeURIComponent(x.name || '')}`,
-          match: (x: any) => `${x.name} ${x.sku} ${x.brand} ${x.category}`,
-        },
-        {
-          endpoint: '/api/customers',
-          kind: 'Cliente',
-          label: (x: any) => x.name,
-          detail: (x: any) => x.identification_number || x.phone || 'Cartera',
-          href: () => '/customers',
-          match: (x: any) => `${x.name} ${x.business_name} ${x.identification_number} ${x.phone}`,
-        },
-        {
-          endpoint: `/api/supplier-admin/suppliers?pageSize=100&search=${encodeURIComponent(term)}`,
-          kind: 'Proveedor',
-          label: (x: any) => x.name,
-          detail: (x: any) => (x.supplier_type === 'national' ? `RUC ${x.tax_id ?? '—'}` : x.country || 'Del exterior'),
-          href: (x: any) => `/suppliers?open=${x.id}`,
-          match: (x: any) => `${x.name} ${x.legal_name} ${x.trade_name} ${x.tax_id} ${x.country}`,
-        },
-        {
-          endpoint: '/api/sales',
-          kind: 'Venta',
-          label: (x: any) => x.sale_number,
-          detail: (x: any) => x.customer_name || 'Punto de venta',
-          href: () => '/cash-registers',
-          match: (x: any) => `${x.sale_number} ${x.customer_name} ${x.status}`,
-        },
-        {
-          endpoint: '/api/imports',
-          kind: 'Importación',
-          label: (x: any) => x.bl_number || x.tracking_number || 'Embarque',
-          detail: (x: any) => x.supplier_name || x.country || 'Logística',
-          href: (x: any) => `/imports/${x.id}`,
-          match: (x: any) => `${x.bl_number} ${x.tracking_number} ${x.supplier_name} ${x.country}`,
-        },
-      ];
-
-      const responses = await Promise.all(
-        sources.map(async (source) => {
-          try {
-            const response = await fetch(source.endpoint, { headers, signal: controller.signal });
-            if (!response.ok) return [];
-            const json = await response.json();
-            const data: any[] = Array.isArray(json) ? json : Array.isArray(json?.items) ? json.items : [];
-            const lower = term.toLocaleLowerCase('es');
-            return data
-              .filter((item) => source.match(item).toLocaleLowerCase('es').includes(lower))
-              .slice(0, 4)
-              .map((item) => ({
-                label: source.label(item) || source.kind,
-                detail: source.detail(item),
-                href: source.href(item),
-                kind: source.kind,
-              }));
-          } catch {
-            return [];
-          }
-        }),
-      );
-
-      if (!controller.signal.aborted) {
-        setRecords(responses.flat());
-        setLoading(false);
+      try {
+        const res = await api.get<{ groups: Group[] }>(`/api/search?q=${encodeURIComponent(term)}`, { signal: controller.signal });
+        if (!controller.signal.aborted) {
+          setGroups(res.groups);
+          setError(null);
+        }
+      } catch (e) {
+        if (controller.signal.aborted) return;
+        setGroups([]);
+        setError(e instanceof ApiError ? e.message : 'No se pudo buscar.');
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
       }
-    }, 260);
-
+    }, 220);
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, open, token]);
+  }, [term, open, token]);
+
+  // Vuelve a la primera fila cuando cambia lo buscado o llegan resultados nuevos.
+  useOnChange(`${term}|${groups.map((g) => `${g.kind}${g.items.length}`).join(',')}`, () => setActive(0));
+  const showLoading = loading && term.length >= 2;
+  const showError = term.length >= 2 ? error : null;
 
   useEffect(() => {
     const onShortcut = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         setOpen(true);
+        inputRef.current?.focus();
       }
     };
     window.addEventListener('keydown', onShortcut);
@@ -250,11 +113,42 @@ export default function GlobalSearch() {
     return () => document.removeEventListener('mousedown', onPointerDown);
   }, []);
 
-  const close = () => {
+  // Mantiene visible la fila elegida con el teclado.
+  useEffect(() => {
+    listRef.current?.querySelector<HTMLElement>(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
+  }, [active]);
+
+  function go(row: Row | undefined) {
+    if (!row) return;
     setOpen(false);
     setQuery('');
-  };
+    inputRef.current?.blur();
+    router.push(row.href);
+  }
 
+  const resultRow = (row: Row, index: number) => (
+    <button
+      key={row.key}
+      type="button"
+      role="option"
+      aria-selected={index === active}
+      data-index={index}
+      className={`global-search-result${index === active ? ' is-active' : ''}`}
+      onMouseDown={(event) => event.preventDefault()}
+      onMouseEnter={() => setActive(index)}
+      onClick={() => go(row)}
+    >
+      {row.badge ? <span className="global-search-record-kind">{row.badge}</span> : <span className="global-search-kind"><Command size={15} /></span>}
+      <span className="global-search-result-copy">
+        <strong>{row.title}</strong>
+        {row.detail && <small>{row.detail}</small>}
+      </span>
+      <ArrowRight size={16} />
+    </button>
+  );
+
+  // Posición de la primera fila de cada grupo dentro de la lista completa (para el teclado).
+  const offsets = recordGroups.reduce<number[]>((acc, g, i) => [...acc, i === 0 ? screenRows.length : acc[i - 1] + recordGroups[i - 1].items.length], []);
   return (
     <div className="global-search-shell" ref={rootRef}>
       <Search size={18} aria-hidden="true" />
@@ -270,20 +164,22 @@ export default function GlobalSearch() {
           if (event.key === 'Escape') {
             setOpen(false);
             inputRef.current?.blur();
-          }
-          if (event.key === 'Enter') {
-            const firstResult = records[0];
-            if (firstResult) {
-              close();
-              router.push(firstResult.href);
-            } else if (matchingShortcuts[0]) {
-              close();
-              router.push(matchingShortcuts[0].href);
-            }
+          } else if (event.key === 'ArrowDown') {
+            event.preventDefault();
+            setOpen(true);
+            setActive((i) => Math.min(i + 1, Math.max(flat.length - 1, 0)));
+          } else if (event.key === 'ArrowUp') {
+            event.preventDefault();
+            setActive((i) => Math.max(i - 1, 0));
+          } else if (event.key === 'Enter') {
+            event.preventDefault();
+            go(flat[active] ?? flat[0]);
           }
         }}
-        placeholder="Buscar productos, clientes, ventas, importaciones..."
-        aria-label="Buscar en todas las pantallas"
+        placeholder="Buscar en todo el ERP: productos, clientes, ventas, pantallas…"
+        aria-label="Buscar en todo el ERP"
+        role="combobox"
+        aria-autocomplete="list"
         aria-expanded={open}
         aria-controls="global-search-popover"
       />
@@ -305,65 +201,27 @@ export default function GlobalSearch() {
         <Command size={12} /> K
       </kbd>
       {open && (
-        <div
-          className="global-search-popover"
-          id="global-search-popover"
-          role="listbox"
-          aria-label="Resultados de búsqueda"
-        >
-          {matchingShortcuts.length > 0 && (
-            <p className="global-search-caption">MÓDULOS Y ACCESOS</p>
+        <div className="global-search-popover" id="global-search-popover" role="listbox" aria-label="Resultados de búsqueda" ref={listRef}>
+          {screenRows.length > 0 && <p className="global-search-caption">{term ? 'PANTALLAS Y SECCIONES' : 'IR A'}</p>}
+          {screenRows.map((row, i) => resultRow(row, i))}
+          {recordGroups.map((g, gi) => (
+            <div key={g.kind}>
+              <p className="global-search-caption">{g.label.toUpperCase()}</p>
+              {g.items.map((h, i) => {
+                const at = (offsets[gi] ?? 0) + i;
+                return flat[at] ? resultRow(flat[at], at) : <span key={h.id} />;
+              })}
+            </div>
+          ))}
+          {showLoading && <p className="global-search-empty">Buscando…</p>}
+          {showError && <p className="global-search-empty">{showError}</p>}
+          {!showLoading && !showError && term.length >= 2 && flat.length === 0 && (
+            <p className="global-search-empty">No encontramos nada con «{term}».</p>
           )}
-          {matchingShortcuts.map((item) => (
-            <button
-              key={item.href}
-              className="global-search-result"
-              type="button"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={() => {
-                close();
-                router.push(item.href);
-              }}
-            >
-              <span className="global-search-kind">
-                <Command size={15} />
-              </span>
-              <span className="global-search-result-copy">
-                <strong>{item.label}</strong>
-                <small>Ir a esta sección</small>
-              </span>
-              <ArrowRight size={16} />
-            </button>
-          ))}
-          {query.trim().length >= 2 && <p className="global-search-caption">REGISTROS</p>}
-          {records.map((item, index) => (
-            <Link
-              key={`${item.kind}-${item.href}-${index}`}
-              href={item.href}
-              className="global-search-result"
-              onMouseDown={(event) => event.preventDefault()}
-              onClick={close}
-            >
-              <span className="global-search-record-kind">{item.kind.slice(0, 1)}</span>
-              <span className="global-search-result-copy">
-                <strong>{item.label}</strong>
-                <small>
-                  {item.kind} · {item.detail}
-                </small>
-              </span>
-              <ArrowRight size={16} />
-            </Link>
-          ))}
-          {loading && <p className="global-search-empty">Buscando registros…</p>}
-          {!loading &&
-            query.trim().length >= 2 &&
-            records.length === 0 &&
-            matchingShortcuts.length === 0 && (
-              <p className="global-search-empty">No encontramos resultados para “{query}”.</p>
-            )}
-          {!query.trim() && (
+          {term.length === 1 && <p className="global-search-hint">Escribe al menos 2 letras para buscar registros.</p>}
+          {!term && (
             <p className="global-search-hint">
-              Busca en módulos y registros desde cualquier pantalla.
+              Busca por nombre, código, SKU, cédula o RUC, número de venta, factura, BL, guía… ↑ ↓ para elegir y Enter para abrir.
             </p>
           )}
         </div>

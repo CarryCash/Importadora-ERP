@@ -2,7 +2,8 @@ import { BadRequestException, Body, ConflictException, Controller, Get, Injectab
 import { createCipheriv, createHash, randomBytes } from 'crypto';
 import { Permissions } from '../auth/permissions.decorator';
 import { DatabaseService } from '../database/database.service';
-import { validEcuadorIdentification } from '../customers/customers.service';
+import { checkRuc } from '../tax/identification';
+import { SriTaxpayerService } from '../tax/sri-taxpayer';
 
 /*
  * Proveedores reducidos y enfocados en Ecuador (2026-12-01, aprobado por el propietario):
@@ -21,7 +22,7 @@ const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : 
 
 @Injectable()
 export class SupplierAdminService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(private readonly db: DatabaseService, private readonly sri: SriTaxpayerService) {}
 
   private encrypt(value: string) {
     const secret = process.env.JWT_SECRET;
@@ -166,7 +167,7 @@ export class SupplierAdminService {
     const p = body?.profile ?? {};
     if (type === 'national') {
       const ruc = String(body?.tax_id ?? '').replace(/\D/g, '');
-      if (!validEcuadorIdentification('RUC', ruc)) throw new BadRequestException('El RUC no es válido: son 13 dígitos que terminan en 001 y pasan la verificación del SRI.');
+      if (checkRuc(ruc) === 'invalid') throw new BadRequestException('El RUC no es válido: son 13 dígitos que terminan en 001 y pasan la verificación del SRI.');
       if (p.taxpayer_type && !TAXPAYER.includes(p.taxpayer_type)) throw new BadRequestException('Tipo de contribuyente no válido.');
       const credit = num(p.credit_days);
       if (credit !== null && (!Number.isInteger(credit) || credit < 0 || credit > 365)) throw new BadRequestException('Los días de crédito van de 0 a 365.');
@@ -258,6 +259,7 @@ export class SupplierAdminService {
     const type = body?.supplier_type === 'international' ? 'international' : body?.supplier_type === 'national' ? 'national' : null;
     if (!type) throw new BadRequestException('Indica si el proveedor es nacional o del exterior.');
     const cols = this.data(body, type);
+    if (type === 'national' && checkRuc(String(cols.tax_id)) === 'check_digit') await this.sri.assertIdentification(companyId, userId, 'RUC', String(cols.tax_id), 'El RUC no es válido: son 13 dígitos que terminan en 001 y pasan la verificación del SRI.');
     if (type === 'national') {
       const dup = (await this.db.query('SELECT name FROM suppliers WHERE company_id = $1 AND tax_id = $2 LIMIT 1', [companyId, cols.tax_id])).rows[0];
       if (dup) throw new ConflictException(`Ese RUC ya está registrado: ${dup.name}.`);
@@ -291,6 +293,7 @@ export class SupplierAdminService {
     if (!current) throw new NotFoundException('Proveedor no encontrado.');
     const type = current.supplier_type as 'national' | 'international';
     const cols = this.data(body, type);
+    if (type === 'national' && checkRuc(String(cols.tax_id)) === 'check_digit') await this.sri.assertIdentification(companyId, userId, 'RUC', String(cols.tax_id), 'El RUC no es válido: son 13 dígitos que terminan en 001 y pasan la verificación del SRI.');
     // Conserva los datos del perfil anterior que este formulario no maneja.
     const key = type === 'national' ? 'national_profile' : 'international_profile';
     cols[key] = { ...(current[key] ?? {}), ...(cols[key] as object) };
