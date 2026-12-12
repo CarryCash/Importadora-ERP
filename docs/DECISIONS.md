@@ -6,12 +6,12 @@ Cada decisión indica estado: **propuesta** (pendiente de aprobación), **aproba
 |---|---|---|
 | D1 | Shell persistente en `app/(erp)/layout.tsx` en lugar de `<Navbar/>` en cada página | **implementada** (Etapa 1): 38 páginas sin `<Navbar/>`; el menú es el mismo nodo al navegar (verificado en navegador) |
 | D2 | Cliente HTTP único `lib/api/client.ts` sobre `fetch` (sin axios) | **implementada** (Etapa 1): token desde `lib/api/session.ts`, 401, errores, idempotencia. Las páginas se migran en la Etapa 3 |
-| D3 | Protección de rutas en el cliente (el token vive en `localStorage`; un `proxy` de Next no puede leerlo) | **implementada** parcialmente: `SessionGuard` + interceptor 401 temporal (`67eb699`) |
+| D3 | Protección de rutas en el cliente (el token vive en `localStorage`; un `proxy` de Next no puede leerlo) | **implementada** parcialmente: `SessionGuard` + interceptor 401 temporal (`6fbee13`) |
 | D4 | Sistema de diseño propio: tokens CSS + CSS Modules, sin Tailwind ni librería de componentes | **implementada** (Etapa 1): `styles/tokens.css`, `components/ui/*`, catálogo en `/design-system` (solo desarrollo) |
-| D5 | Carga diferida de librerías y componentes pesados | **implementada**: xlsx (`67eb699`), recharts (`8b5acdb`); framer-motion fuera del menú |
+| D5 | Carga diferida de librerías y componentes pesados | **implementada**: xlsx (`6fbee13`), recharts (`dd78ba8`); framer-motion fuera del menú |
 | D6 | Estado del servidor con un hook propio `useApiQuery`; TanStack Query solo si hace falta y con aprobación | **implementada** (Etapa 1): `lib/api/query.ts` sobre `useSyncExternalStore` |
-| D7 | Tema antes del primer pintado y fuentes con `next/font` | **implementada** (`67eb699`) |
-| D8 | Formatear el código comprimido en commits solo de formato | **implementada** (`c64fbf4`) |
+| D7 | Tema antes del primer pintado y fuentes con `next/font` | **implementada** (`6fbee13`) |
+| D8 | Formatear el código comprimido en commits solo de formato | **implementada** (`974ce70`) |
 | D9 | Dos aplicaciones en el mismo sistema: grupos de rutas `(erp)` y `(pos)` con layouts propios y núcleo compartido | **implementada** (Etapa 1): `/pos` es un marcador hasta la Etapa 2 |
 | D10 | Registro de módulos único (familia, rutas, permiso, icono, estado) que genera menú, Setup y activación por empresa | **implementada** para el menú (Etapa 1): `modules/registry.ts`; Setup y activación en la Etapa 3 |
 | D11 | Alcance ampliado a backend y base de datos | **aprobada** por el propietario (2026-11-22) |

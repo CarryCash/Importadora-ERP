@@ -28,7 +28,7 @@ Los módulos se organizan en las 5 familias de la especificación maestra (Plata
 
 | Área | Estado |
 |---|---|
-| Frontend | Fase 0 cerrada: auditoría, línea base, correcciones rápidas (commits `cd11be3`, `67eb699`, `8b5acdb`) |
+| Frontend | Fase 0 cerrada: auditoría, línea base, correcciones rápidas (commits `b78f5a6`, `6fbee13`, `dd78ba8`) |
 | Backend | NestJS 11 + `pg` con SQL directo; migraciones SQL versionadas en `data/migrations`; permisos por rol/empresa (`role_permissions`) |
 | Aislamiento multiempresa | **Incompleto (P0)**: `stock-movements.repository.ts` no filtra por empresa; varios repositorios lo hacen solo en parte. Corregido en Importaciones y facturas internas |
 | POS | Carrito dentro de `/sales`; varias formas de pago, vuelto, IVA por producto; genera **registro interno**, no comprobante SRI. **No existe caja** (apertura, cierre, arqueo) |
@@ -42,7 +42,7 @@ Los módulos se organizan en las 5 familias de la especificación maestra (Plata
 Cada etapa termina con: build y tipos en verde, pruebas de la etapa, verificación en la app y documentación actualizada.
 
 ### Etapa 1 — Fundaciones compartidas
-*Estado (2026-11-22): **completada**. Frontend: commits `c64fbf4`, `cbc90f0`. Backend: aislamiento multiempresa revisado en todo el inventario estático (9 fugas corregidas) con 36 pruebas de integración, y flujos de recepción, transferencias y despacho funcionando de punta a punta — ver `docs/backend/ISOLATION_AUDIT.md` §5.5. Ventas revisada para la Etapa 2.*
+*Estado (2026-11-22): **completada**. Frontend: commits `974ce70`, `f15f6d6`. Backend: aislamiento multiempresa revisado en todo el inventario estático (9 fugas corregidas) con 36 pruebas de integración, y flujos de recepción, transferencias y despacho funcionando de punta a punta — ver `docs/backend/ISOLATION_AUDIT.md` §5.5. Ventas revisada para la Etapa 2.*
 *Base para todo lo demás. Sin ella, cada módulo nuevo repetiría los problemas actuales.*
 
 Frontend
