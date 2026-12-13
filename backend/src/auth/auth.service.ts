@@ -2,6 +2,9 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { UsersService } from '../users/users.service';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
+
+/** Hash de una contraseña al azar: solo sirve para que un usuario inexistente tarde lo mismo en responder. */
+const DUMMY_HASH = bcrypt.hashSync(`no-existe-${Date.now()}`, 10);
 import { randomUUID } from 'node:crypto';
 import { SecurityService } from '../security/security.service';
 
@@ -18,27 +21,30 @@ export class AuthService {
   }
 
   async login(username: string, pass: string, request?: { ip?: string; userAgent?: string }, otp?:string) {
-    const user = await this.usersService.findByUsername(username);
+    // D83: primero se revisa la contraseña; los avisos de cuenta desactivada o sin empresa solo se dan con la
+    // contraseña correcta, para no revelar qué usuarios existen. Con usuario inexistente se compara igual
+    // contra un hash falso para que la respuesta tarde lo mismo.
+    const password = typeof pass === 'string' ? pass : '';
+    const user = typeof username === 'string' && username ? await this.usersService.findByUsername(username) : null;
     if (!user) {
-      await this.usersService.recordLoginAttempt(username,request?.ip,false);
+      await bcrypt.compare(password, DUMMY_HASH);
+      await this.usersService.recordLoginAttempt(String(username ?? '').slice(0, 100),request?.ip,false);
+      throw new UnauthorizedException('Credenciales inválidas');
+    }
+
+    const membership = await this.usersService.findDefaultMembership(user.id);
+    if (membership?.company_id && await this.usersService.isLoginLocked(username,membership.company_id)) throw new UnauthorizedException('Cuenta bloqueada temporalmente por intentos fallidos.');
+    const isMatch = await bcrypt.compare(password, user.password_hash);
+    if (!isMatch) {
+      await this.usersService.recordLoginAttempt(username,request?.ip,false,membership?.company_id);
       throw new UnauthorizedException('Credenciales inválidas');
     }
 
     if (!user.is_active) {
       throw new UnauthorizedException('La cuenta está desactivada. Contacta al administrador.');
     }
-
-    const membership = await this.usersService.findDefaultMembership(user.id);
     if (!membership?.company_id) {
-      await this.usersService.recordLoginAttempt(username,request?.ip,false,membership.company_id);
       throw new UnauthorizedException('El usuario no tiene acceso a una empresa activa.');
-    }
-
-    if (await this.usersService.isLoginLocked(username,membership.company_id)) throw new UnauthorizedException('Cuenta bloqueada temporalmente por intentos fallidos.');
-    const isMatch = await bcrypt.compare(pass, user.password_hash);
-    if (!isMatch) {
-      await this.usersService.recordLoginAttempt(username,request?.ip,false,membership.company_id);
-      throw new UnauthorizedException('Credenciales inválidas');
     }
 
     const policy=await this.usersService.getSecurityPolicy(membership.company_id);

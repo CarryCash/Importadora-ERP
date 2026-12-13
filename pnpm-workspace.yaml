@@ -1,3 +1,7 @@
 packages:
   - backend
   - frontend
+
+# D83: multer 2.4 tiene una falla conocida (GHSA-q7qp-rjg7-q26m); se fuerza la versión corregida.
+overrides:
+  multer: ">=2.5.0"

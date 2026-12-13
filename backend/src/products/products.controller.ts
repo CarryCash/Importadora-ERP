@@ -18,16 +18,19 @@ export class ProductsController {
   @UseInterceptors(FileInterceptor('file', {
     limits: { fileSize: 15 * 1024 * 1024 },
     fileFilter: (_req, file, callback) => {
-      const allowed = /^(image\/(jpeg|png|webp|gif|avif)|application\/(pdf|vnd\.openxmlformats-officedocument\.wordprocessingml\.document|vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet)|text\/plain)$/i.test(file.mimetype);
-      callback(allowed ? null : new BadRequestException('Formato no admitido. Usa imágenes, PDF, DOCX, XLSX o TXT.'), allowed);
+      // D83: esta carpeta (/uploads) se abre sin iniciar sesión, así que aquí solo van fotos. Los documentos
+      // (PDF, Word, Excel…) van por Productos → Archivos, que se guardan aparte y piden sesión y permiso.
+      const allowed = /^image\/(jpeg|png|webp|gif|avif)$/i.test(file.mimetype);
+      callback(allowed ? null : new BadRequestException('Aquí solo se suben fotos (JPG, PNG, WEBP, GIF o AVIF). Los documentos se adjuntan en la pestaña de archivos del producto.'), allowed);
     },
   }))
   async upload(@UploadedFile() file: any) {
     if (!file) throw new BadRequestException('Selecciona un archivo válido.');
     const directory = join(process.cwd(), 'uploads', 'products');
     mkdirSync(directory, { recursive: true });
-    const extension: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/avif': '.avif', 'application/pdf': '.pdf', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx', 'text/plain': '.txt' };
-    const filename = `${randomUUID()}${extension[file.mimetype] || '.bin'}`;
+    const extension: Record<string, string> = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/avif': '.avif' };
+    if (!extension[file.mimetype]) throw new BadRequestException('Aquí solo se suben fotos.');
+    const filename = `${randomUUID()}${extension[file.mimetype]}`;
     writeFileSync(join(directory, filename), file.buffer);
     return { url: `/uploads/products/${filename}`, name: file.originalname, mime_type: file.mimetype, size: file.size };
   }

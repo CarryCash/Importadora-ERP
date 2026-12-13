@@ -3,6 +3,7 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { json, urlencoded, static as serveStatic } from 'express';
 import { join } from 'path';
+import { applyHttpSecurity } from './common/http-security';
 
 async function bootstrap() {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
@@ -13,7 +14,9 @@ async function bootstrap() {
   }
 
   const app = await NestFactory.create(AppModule, { bodyParser: false });
-  app.use('/uploads', serveStatic(join(process.cwd(), 'uploads')));
+  applyHttpSecurity(app); // D83: cabeceras de seguridad y límite de peticiones
+  // Fotos públicas de productos. D83: nunca se sirven listados, archivos ocultos ni se adivina el tipo.
+  app.use('/uploads', serveStatic(join(process.cwd(), 'uploads'), { dotfiles: 'deny', index: false, setHeaders: (res) => res.setHeader('X-Content-Type-Options', 'nosniff') }));
   // Los mensajes del agente de caja sobre el datáfono (D67) se firman sobre el cuerpo exacto.
   app.use(
     json({

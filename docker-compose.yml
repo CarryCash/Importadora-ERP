@@ -10,7 +10,8 @@ services:
       POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Define DATABASE_PASSWORD en .env}
       POSTGRES_DB: importadora
     ports:
-      - "5432:5432"
+      # D83: solo desde esta computadora (antes abierto a toda la red local).
+      - "127.0.0.1:5432:5432"
     volumes:
       - importadora-db-data:/var/lib/postgresql/data
     healthcheck:
@@ -27,7 +28,7 @@ services:
       PGADMIN_DEFAULT_EMAIL: ${PGADMIN_EMAIL:-admin@importadora.com}
       PGADMIN_DEFAULT_PASSWORD: ${PGADMIN_PASSWORD:?Define PGADMIN_PASSWORD en .env}
     ports:
-      - "5050:80"
+      - "127.0.0.1:5050:80"
     depends_on:
       db:
         condition: service_healthy
@@ -46,9 +47,12 @@ services:
       DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Define DATABASE_PASSWORD en .env}
       DATABASE_NAME: importadora
       JWT_SECRET: ${JWT_SECRET:?Define JWT_SECRET en .env con al menos 32 caracteres aleatorios}
+      # D83: clave aparte para cifrar la firma electrónica del SRI.
+      SRI_CERT_SECRET: ${SRI_CERT_SECRET:-}
       CORS_ORIGINS: http://localhost:3000
     ports:
-      - "3001:3000"
+      # El navegador entra por el frontend (3000); el backend solo se usa desde esta computadora.
+      - "127.0.0.1:3001:3000"
     volumes:
       - importadora-product-uploads:/app/backend/uploads
     depends_on:
