@@ -12,6 +12,10 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // D84: compilación de la aplicación «Caja».
+    "pos-app/.next/**",
+    "pos-app/out/**",
+    "pos-app/next-env.d.ts",
   ]),
 ]);
 

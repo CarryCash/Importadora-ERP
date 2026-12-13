@@ -6,7 +6,7 @@ import { Badge, Button, DataTable, Dialog, Field, Input, Select, Skeleton, useFe
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDateTime, formatMoney, formatNumber } from '@/lib/format';
-import { PAYMENT_LABELS, type PaymentMethod } from '@/app/(pos)/pos/pos-api';
+import { PAYMENT_LABELS, type PaymentMethod } from '@pos/pos-api';
 import styles from './cash-registers.module.css';
 
 /*

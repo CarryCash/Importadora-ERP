@@ -6,8 +6,8 @@ import { Badge, Button, DataTable, Dialog, Field, Input, Select, useFeedback, ty
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDateTime } from '@/lib/format';
-import type { Terminal } from '@/app/(pos)/pos/pos-api';
-import type { CardTerminalConfig, DeviceConfig } from '@/app/(pos)/pos/hardware';
+import type { Terminal } from '@pos/pos-api';
+import type { CardTerminalConfig, DeviceConfig } from '@pos/hardware';
 import styles from './cash-registers.module.css';
 
 /*

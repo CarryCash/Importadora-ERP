@@ -6,7 +6,7 @@ import { Badge, Button, Dialog, Field, Input, Select, Skeleton, Tabs, useFeedbac
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDateTime, formatMoney, formatNumber } from '@/lib/format';
-import { CONDITION_LABELS, type PosReason, type ServerHeldSale } from '@/app/(pos)/pos/pos-api';
+import { CONDITION_LABELS, type PosReason, type ServerHeldSale } from '@pos/pos-api';
 import styles from './cash-registers.module.css';
 
 /*

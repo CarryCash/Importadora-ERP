@@ -1,6 +1,5 @@
 'use client';
 
-import { Tag } from 'lucide-react';
 import { Dialog, Button } from '@/components/ui';
 import { ProductPhoto } from '@/components/ProductPhoto';
 import { useApiQuery } from '@/lib/api/query';
@@ -15,10 +14,7 @@ export function ProductCardDialog({ productId, onClose }: { productId: string; o
   return (
     <Dialog open size="wide" onClose={onClose} title={p ? p.name : 'Producto'} footer={
         <>
-          {/* Etiquetas (D56): abre el generador del ERP con este producto (requiere permiso de productos). */}
-          <Button variant="ghost" icon={<Tag size={16} />} onClick={() => window.open(`/products/labels?ids=${productId}`, '_blank', 'noopener')}>
-            Imprimir etiqueta
-          </Button>
+          {/* D84: las etiquetas se imprimen desde el ERP (Productos → Etiquetas), no desde la caja. */}
           <Button variant="secondary" onClick={onClose}>Cerrar (Esc)</Button>
         </>
       }>

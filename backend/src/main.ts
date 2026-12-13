@@ -3,7 +3,8 @@ import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
 import { json, urlencoded, static as serveStatic } from 'express';
 import { join } from 'path';
-import { applyHttpSecurity } from './common/http-security';
+import { applyHttpSecurity, cashierPortFromEnv } from './common/http-security';
+import { createServer } from 'http';
 
 async function bootstrap() {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {
@@ -33,5 +34,12 @@ async function bootstrap() {
     .filter(Boolean);
   app.enableCors({ origin: origins, credentials: true });
   await app.listen(process.env.PORT ?? 3000);
+  // D84: entrada para las cajas de la red local (aplicación «Caja»). Solo atiende las rutas del POS.
+  const cashierPort = cashierPortFromEnv();
+  if (cashierPort > 0) {
+    const server = createServer(app.getHttpAdapter().getInstance());
+    server.on('error', (error) => console.error(`No se pudo abrir el puerto de cajas ${cashierPort}:`, error.message));
+    server.listen(cashierPort, process.env.POS_HOST || '0.0.0.0');
+  }
 }
 bootstrap();

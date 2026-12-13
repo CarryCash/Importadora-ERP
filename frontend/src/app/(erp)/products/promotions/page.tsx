@@ -8,7 +8,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { api, ApiError, toQuery } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatMoney, formatNumber } from '@/lib/format';
-import type { PosCombo, PosCoupon } from '@/app/(pos)/pos/pos-api';
+import type { PosCombo, PosCoupon } from '@pos/pos-api';
 import type { ProductList, ProductRow } from '../_lib/products';
 import styles from '../_lib/products.module.css';
 

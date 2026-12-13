@@ -2,15 +2,15 @@
 
 import { Suspense, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { ExternalLink, Pencil, Plus, Power, Printer, Save, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Power, Printer, Save, Trash2 } from 'lucide-react';
 import { Badge, Button, DataTable, Dialog, Field, Input, KpiCard, PageHeader, Select, Skeleton, Tabs, Textarea, useFeedback, type Column } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDateTime, formatMoney, formatNumber } from '@/lib/format';
-import { MOVEMENT_LABELS, PAYMENT_LABELS, type MovementType, type PaymentMethod, type SessionReport, type Terminal, type Ticket } from '@/app/(pos)/pos/pos-api';
-import { INTERNAL_NOTICE, PrintArea, ReportView, TicketView } from '@/app/(pos)/pos/_components/Printable';
-import { openAttachment } from '@/app/(pos)/pos/_components/PaymentFields';
+import { MOVEMENT_LABELS, PAYMENT_LABELS, type MovementType, type PaymentMethod, type SessionReport, type Terminal, type Ticket } from '@pos/pos-api';
+import { INTERNAL_NOTICE, PrintArea, ReportView, TicketView } from '@pos/_components/Printable';
+import { openAttachment } from '@pos/_components/PaymentFields';
 import { HoldsVoidsTab, ReasonsEditor } from './HoldsVoidsTab';
 import { OfflineSalesTab } from './OfflineSalesTab';
 import { DevicesTab } from './DevicesTab';
@@ -177,12 +177,7 @@ function CashRegistersView() {
       <PageHeader
         eyebrow="Punto de venta"
         title="Cajas y turnos"
-        description="Controla los turnos de cada caja, qué cajero usa cada una y todas las ventas del punto de venta."
-        actions={
-          <Button variant="secondary" icon={<ExternalLink size={16} />} onClick={() => window.open('/pos', '_blank', 'noopener')}>
-            Abrir el POS
-          </Button>
-        }
+        description="Controla los turnos de cada caja, qué cajero usa cada una y todas las ventas del punto de venta. Los cajeros venden desde la aplicación «Caja» instalada en cada computadora."
       />
       <Tabs items={tabs} value={tab} onChange={setTab} label="Secciones de cajas y turnos">
         {tab === 'shifts' && <ShiftsTab canSupervise={canSupervise} />}

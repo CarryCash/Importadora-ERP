@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { usePathname, useRouter } from 'next/navigation';
+import { useRouter } from 'next/navigation';
 import { setSessionToken, setUnauthorizedHandler } from '../lib/api/session';
 import { clearQueryCache } from '../lib/api/query';
 
@@ -35,10 +35,11 @@ const AuthContext = createContext<AuthContextType | undefined>(undefined);
  * otra pestaña del mismo equipo, y cerrar una sesión no cierra la otra.
  */
 type Area = 'erp' | 'pos';
-const areaOf = (pathname: string | null): Area => (pathname === '/pos' || pathname?.startsWith('/pos/') ? 'pos' : 'erp');
+// D84: la caja es una aplicación de escritorio aparte (frontend/pos-app); su compilación fija el área.
+const APP_AREA: Area = process.env.NEXT_PUBLIC_APP_AREA === 'pos' ? 'pos' : 'erp';
 const STORAGE: Record<Area, { token: string; user: string; home: string }> = {
   erp: { token: 'token', user: 'user', home: '/login' },
-  pos: { token: 'pos_token', user: 'pos_user', home: '/pos' },
+  pos: { token: 'pos_token', user: 'pos_user', home: '/' },
 };
 
 // Endpoints donde un 401 NO significa "sesión vencida":
@@ -77,7 +78,7 @@ export default function AuthProvider({ children }: { children: React.ReactNode }
   // Área cuya sesión está cargada: mientras no coincida con la ruta actual, no se expone ninguna.
   const [loadedArea, setLoadedArea] = useState<Area | null>(null);
   const router = useRouter();
-  const area = areaOf(usePathname());
+  const area = APP_AREA;
   const keys = STORAGE[area];
 
   // El token se publica a la vez en el estado de React y en lib/api/session,

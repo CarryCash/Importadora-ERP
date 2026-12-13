@@ -56,9 +56,9 @@ export class RateLimiter {
 
 export function applyHttpSecurity(app: INestApplication) {
   const http = app.getHttpAdapter().getInstance();
-  // El navegador llega a través del frontend (Next) o de Docker: la IP real viene en X-Forwarded-For
-  // solo cuando la petición entra desde esta computadora o una red privada.
-  http.set('trust proxy', ['loopback', 'linklocal', 'uniquelocal']);
+  // El navegador llega a través del frontend (Next), que corre en esta misma computadora. D84: solo se
+  // cree X-Forwarded-For si viene de aquí; antes se aceptaba de la red local y cualquiera podía falsearlo.
+  http.set('trust proxy', 'loopback');
   http.disable('x-powered-by');
   app.use(
     helmet({
@@ -67,6 +67,20 @@ export function applyHttpSecurity(app: INestApplication) {
       crossOriginResourcePolicy: { policy: 'same-site' },
     }),
   );
+  // D84: el API completo (ERP) solo atiende a esta computadora; las cajas entran por su propio puerto.
+  const cashierPort = cashierPortFromEnv();
+  const localOnly = process.env.API_LOCAL_ONLY !== 'false';
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const onCashierPort = cashierPort > 0 && req.socket.localPort === cashierPort;
+    const refused = onCashierPort
+      ? !allowedForCashiers(req.method, req.path)
+      : localOnly && !isLoopback(req.socket.remoteAddress);
+    if (!refused) return next();
+    res.status(403).json({
+      statusCode: 403,
+      message: onCashierPort ? 'Esta entrada del servidor solo atiende a las cajas.' : 'El ERP solo se usa en la computadora de la oficina.',
+    });
+  });
   const limiter = new RateLimiter();
   app.use((req: Request, res: Response, next: NextFunction) => {
     const blocked = limiter.check(req.ip || req.socket.remoteAddress || 'desconocida', req.method, req.path);
@@ -80,4 +94,36 @@ export function applyHttpSecurity(app: INestApplication) {
           : `Demasiados intentos. Espera ${Math.ceil(blocked.retryAfter / 60)} minuto(s) y vuelve a intentar.`,
     });
   });
+}
+
+/**
+ * D84: puerto por el que entran las cajas desde la red local (aplicación «Caja»). 0 lo apaga.
+ */
+export function cashierPortFromEnv() {
+  const raw = process.env.POS_PORT;
+  if (raw === undefined || raw === '') return 3002;
+  const port = Number(raw);
+  return Number.isInteger(port) && port >= 0 && port < 65536 ? port : 3002;
+}
+
+export function isLoopback(address: string | undefined) {
+  if (!address) return false;
+  return address === '::1' || address.startsWith('127.') || address.startsWith('::ffff:127.');
+}
+
+/** Lo único que la caja necesita del servidor; todo lo demás es del ERP y no se atiende por el puerto de cajas. */
+const CASHIER_ANY = ['/api/pos/'];
+const CASHIER_EXACT: Record<string, string[]> = {
+  POST: ['/api/auth/login', '/api/auth/logout'],
+  GET: ['/api/payment-methods', '/api/privacy/settings', '/api/company/settings'],
+};
+const CASHIER_GET_PREFIX = ['/api/product-hub/photos/', '/api/sri/taxpayers/', '/uploads/'];
+
+export function allowedForCashiers(method: string, path: string) {
+  const m = method.toUpperCase();
+  const p = path.length > 1 && path.endsWith('/') && !CASHIER_GET_PREFIX.includes(path) ? path.slice(0, -1) : path;
+  if (p.includes('..')) return false;
+  if (CASHIER_ANY.some((prefix) => p.startsWith(prefix))) return true;
+  if (CASHIER_EXACT[m]?.includes(p)) return true;
+  return (m === 'GET' || m === 'HEAD') && CASHIER_GET_PREFIX.some((prefix) => p.startsWith(prefix));
 }

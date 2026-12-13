@@ -103,7 +103,9 @@ export class PosDevicesService {
 
   /** Orígenes desde donde se usa el POS: el agente solo atiende a esos. */
   private static origins() {
-    return (process.env.CORS_ORIGINS || 'http://localhost:3001').split(',').map((o) => o.trim()).filter(Boolean);
+    const list = (process.env.CORS_ORIGINS || 'http://localhost:3001').split(',').map((o) => o.trim()).filter(Boolean);
+    // D84: la aplicación «Caja» sirve la pantalla del POS desde esta dirección en cada computadora.
+    return [...new Set([...list, 'http://127.0.0.1:47800'])];
   }
 
   /** Configuración completa (lo guardado sobre los valores por defecto) más la impresión de la caja. */

@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>Caja · Servidor</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #eef0f3; font: 14px/1.45 "Segoe UI", Tahoma, sans-serif; color: #1f2933; }
+  .box { width: 440px; background: #fff; border: 1px solid #c9ced6; border-radius: 4px; box-shadow: 0 1px 2px rgba(0,0,0,.06); }
+  .head { padding: 14px 18px; border-bottom: 1px solid #dde1e7; background: #f6f7f9; }
+  .head h1 { margin: 0; font-size: 16px; font-weight: 600; }
+  .body { padding: 18px; }
+  p { margin: 0 0 12px; color: #52606d; }
+  label { display: block; font-weight: 600; margin-bottom: 4px; }
+  input { width: 100%; padding: 7px 9px; font: inherit; border: 1px solid #b8bfc9; border-radius: 3px; }
+  input:focus { outline: 2px solid #2f5d8a; outline-offset: -1px; border-color: #2f5d8a; }
+  .hint { font-size: 12px; color: #7b8794; margin-top: 4px; }
+  .msg { margin-top: 12px; padding: 8px 10px; border-radius: 3px; display: none; }
+  .msg.ok { display: block; background: #e8f4ec; color: #1e6b3a; border: 1px solid #b7dcc3; }
+  .msg.err { display: block; background: #fbeaea; color: #8a1f1f; border: 1px solid #e8bcbc; }
+  .foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid #dde1e7; background: #f6f7f9; }
+  button { font: inherit; padding: 6px 14px; border-radius: 3px; border: 1px solid #b8bfc9; background: #fff; cursor: pointer; }
+  button.primary { background: #2f5d8a; border-color: #2f5d8a; color: #fff; }
+  button:disabled { opacity: .6; cursor: default; }
+</style>
+</head>
+<body>
+  <form class="box" id="form">
+    <div class="head"><h1>Conectar la caja con el servidor</h1></div>
+    <div class="body">
+      <p>Escribe la dirección de la computadora de la oficina donde está instalado el ERP.</p>
+      <label for="address">Dirección del servidor</label>
+      <input id="address" autocomplete="off" spellcheck="false" placeholder="192.168.1.10" required>
+      <div class="hint">Si el servidor usa otro puerto, agrégalo así: 192.168.1.10:3002</div>
+      <div class="msg" id="msg" role="status"></div>
+    </div>
+    <div class="foot">
+      <button type="button" id="cancel" hidden>Cancelar</button>
+      <button type="button" id="test">Probar conexión</button>
+      <button type="submit" class="primary" id="save">Guardar y abrir la caja</button>
+    </div>
+  </form>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const show = (result) => { $('msg').className = 'msg ' + (result.ok ? 'ok' : 'err'); $('msg').textContent = result.ok ? 'Conexión correcta con el servidor.' : result.message; };
+  const busy = (on) => { for (const id of ['test', 'save', 'cancel']) $(id).disabled = on; };
+  window.caja.getConfig().then((current) => { if (current) { $('address').value = current; $('cancel').hidden = false; } $('address').focus(); });
+  $('test').addEventListener('click', async () => { busy(true); show(await window.caja.test($('address').value)); busy(false); });
+  $('cancel').addEventListener('click', () => window.caja.cancel());
+  $('form').addEventListener('submit', async (event) => {
+    event.preventDefault(); busy(true);
+    const result = await window.caja.save($('address').value);
+    if (!result.ok) { show(result); busy(false); }
+  });
+</script>
+</body>
+</html>

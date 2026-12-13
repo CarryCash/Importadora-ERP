@@ -75,7 +75,7 @@ export type DisplayState =
 export type DisplayMessage = { type: 'state'; header: DisplayHeader; state: DisplayState } | { type: 'hello' };
 
 export const displayChannel = (terminalId: string) => `pos-display-${terminalId}`;
-export const displayUrl = (terminalId: string) => `/pos/display?t=${encodeURIComponent(terminalId)}`;
+export const displayUrl = (terminalId: string) => `/display/?t=${encodeURIComponent(terminalId)}`;
 
 /** Abre (o trae al frente) la ventana de la pantalla del cliente de esta caja. */
 export function openCustomerDisplay(terminalId: string) {

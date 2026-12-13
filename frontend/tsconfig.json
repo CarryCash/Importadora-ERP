@@ -25,6 +25,9 @@
     "paths": {
       "@/*": [
         "./src/*"
+      ],
+      "@pos/*": [
+        "./pos-app/src/app/*"
       ]
     }
   },
@@ -39,6 +42,8 @@
     ".next-test/dev/types/**/*.ts"
   ],
   "exclude": [
-    "node_modules"
+    "node_modules",
+    "pos-app/out",
+    "pos-app/.next"
   ]
 }

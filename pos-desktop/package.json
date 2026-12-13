@@ -1,0 +1,51 @@
+{
+  "name": "caja",
+  "productName": "Caja",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Punto de venta del ERP para Windows",
+  "author": "Isaac Quishpillo",
+  "main": "main.js",
+  "scripts": {
+    "build:web": "cd ../frontend && npx next build pos-app",
+    "start": "electron .",
+    "dist": "npm run build:web && electron-builder --win nsis"
+  },
+  "build": {
+    "appId": "ec.importadora.caja",
+    "productName": "Caja",
+    "files": [
+      "main.js",
+      "preload.js",
+      "server.js",
+      "setup.html",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "../frontend/pos-app/out",
+        "to": "web"
+      }
+    ],
+    "directories": {
+      "output": "dist"
+    },
+    "win": {
+      "target": "nsis",
+      "artifactName": "Caja-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": "always",
+      "createStartMenuShortcut": true,
+      "shortcutName": "Caja",
+      "deleteAppDataOnUninstall": false
+    }
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}

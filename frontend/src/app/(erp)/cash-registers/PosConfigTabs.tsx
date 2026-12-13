@@ -6,8 +6,8 @@ import { Badge, Button, Dialog, Field, Input, Select, Skeleton, useFeedback } fr
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatNumber } from '@/lib/format';
-import type { Terminal } from '@/app/(pos)/pos/pos-api';
-import { captureShortcut, keyLabel } from '@/app/(pos)/pos/shortcuts';
+import type { Terminal } from '@pos/pos-api';
+import { captureShortcut, keyLabel } from '@pos/shortcuts';
 import styles from './cash-registers.module.css';
 
 /*

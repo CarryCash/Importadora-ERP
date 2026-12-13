@@ -50,9 +50,14 @@ services:
       # D83: clave aparte para cifrar la firma electrónica del SRI.
       SRI_CERT_SECRET: ${SRI_CERT_SECRET:-}
       CORS_ORIGINS: http://localhost:3000
+      # D84: Docker ya limita el API completo a esta computadora (puerto publicado en 127.0.0.1).
+      API_LOCAL_ONLY: "false"
+      POS_PORT: 3002
     ports:
-      # El navegador entra por el frontend (3000); el backend solo se usa desde esta computadora.
+      # El ERP (frontend) y el API completo solo se usan desde esta computadora.
       - "127.0.0.1:3001:3000"
+      # D84: entrada de las cajas (aplicación «Caja») desde la red local; solo atiende las rutas del POS.
+      - "3002:3002"
     volumes:
       - importadora-product-uploads:/app/backend/uploads
     depends_on:
@@ -69,7 +74,8 @@ services:
       PORT: 3000
       BACKEND_URL: http://backend:3000
     ports:
-      - "3000:3000"
+      # D84: el ERP solo se abre en la computadora de la oficina (http://localhost:3000).
+      - "127.0.0.1:3000:3000"
     depends_on:
       - backend
 
