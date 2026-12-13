@@ -123,6 +123,8 @@ Se enciende en **Configuración → Funciones** (o eligiendo el tipo de negocio 
 
 Las condiciones y los días de garantía se cambian en **Servicio técnico → Condiciones y garantía**. Para buscar una orden se escanea su QR o se escribe el número, el WhatsApp o el IMEI.
 
+Guía completa de la ventana: [docs/servicio-tecnico/README.md](docs/servicio-tecnico/README.md).
+
 ### Actualizar el ERP
 
 Doble clic en **`Actualizar-ERP.bat`**: hace una copia de seguridad, descarga la última versión de GitHub y reinicia el ERP. Los datos no se tocan.
