@@ -131,7 +131,22 @@ function SettingsForm() {
     if (file.size > 1024 * 1024) return toast('El logo debe pesar menos de 1 MB.', 'error');
     if (!['image/png', 'image/jpeg', 'image/webp', 'image/svg+xml'].includes(file.type)) return toast('Usa una imagen PNG, JPG, WEBP o SVG.', 'error');
     const reader = new FileReader();
-    reader.onload = () => setLogo(String(reader.result || ''));
+    // Los PDF solo leen PNG o JPG: un WEBP o SVG se convierte a PNG aquí para que el logo salga también en los documentos.
+    reader.onload = () => {
+      const url = String(reader.result || '');
+      if (file.type === 'image/png' || file.type === 'image/jpeg') return setLogo(url);
+      const img = new Image();
+      img.onload = () => {
+        const scale = Math.min(1, 600 / Math.max(img.naturalWidth || 600, img.naturalHeight || 600));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round((img.naturalWidth || 600) * scale));
+        canvas.height = Math.max(1, Math.round((img.naturalHeight || 600) * scale));
+        canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+        setLogo(canvas.toDataURL('image/png'));
+      };
+      img.onerror = () => toast('No se pudo leer la imagen.', 'error');
+      img.src = url;
+    };
     reader.onerror = () => toast('No se pudo leer la imagen.', 'error');
     reader.readAsDataURL(file);
   }
@@ -188,7 +203,7 @@ function SettingsForm() {
               <Link href="/company" className={styles.panelMore}>Editar en Empresa</Link>
             </div>
           </Field>
-          <Field label="Logo" hint="PNG, JPG, WEBP o SVG de hasta 1 MB. Aparece en el menú.">
+          <Field label="Logo" hint="PNG, JPG, WEBP o SVG de hasta 1 MB. Aparece en el menú y en el encabezado de los documentos PDF (órdenes de servicio técnico).">
             <div className={styles.rowActions}>
               <span className={styles.logoPreview} style={{ backgroundColor: brand }}>
                 {logo ? <img src={logo} alt="Logo de la empresa" /> : <span>{preferences.companyName.trim().charAt(0).toUpperCase() || 'I'}</span>}

@@ -58,7 +58,7 @@ export default function RepairsPage() {
   }, [scanned, router]);
 
   const columns: Column<RepairListItem>[] = [
-    { key: 'number', header: 'Orden', render: (r) => (<><strong className={styles.nowrap}>{r.number}</strong><div className={`${styles.muted} ${styles.nowrap}`}>{formatDateTime(r.created_at)}</div></>), sortValue: (r) => r.number },
+    { key: 'number', header: 'Orden', render: (r) => (<><strong className={styles.nowrap}>{r.number}</strong><div className={`${styles.muted} ${styles.nowrap}`}>{formatDateTime(r.created_at)}</div>{r.intake_source === 'pos' && <Badge tone={r.intake_reviewed_at ? 'neutral' : 'warning'}>{r.intake_reviewed_at ? 'Caja' : 'Caja · revisar'}</Badge>}</>), sortValue: (r) => r.number },
     { key: 'customer_name', header: 'Cliente', render: (r) => (<><div>{r.customer_name}</div><div className={styles.muted}>{r.contact_phone}</div></>), sortValue: (r) => r.customer_name },
     { key: 'device', header: 'Equipo', render: (r) => (<><div className={styles.nowrap}>{r.brand} {r.model}</div>{r.imei && <div className={styles.muted}>{r.imei}</div>}</>), sortValue: (r) => `${r.brand} ${r.model}` },
     { key: 'issue', header: 'Falla reportada', render: (r) => (<><div className={styles.small}>{r.reported_issue.length > 60 ? `${r.reported_issue.slice(0, 60)}…` : r.reported_issue}</div>{r.technician_name && <div className={styles.muted}>Técnico: {r.technician_name}</div>}</>) },
@@ -160,7 +160,7 @@ function ConditionsDialog({ onClose }: { onClose: () => void }) {
       open
       onClose={onClose}
       size="wide"
-      title="Condiciones del servicio y garantía"
+      title="Condiciones, garantía y privacidad"
       description="Se imprimen en la orden de recepción y en el acta de entrega. Cada orden guarda las condiciones vigentes el día que se recibió el equipo."
       footer={
         <>
@@ -173,14 +173,27 @@ function ConditionsDialog({ onClose }: { onClose: () => void }) {
         <p className={styles.muted}>Cargando…</p>
       ) : (
         <div className={styles.stack}>
-          <Field label="Condiciones que firma el cliente al dejar el equipo" hint="Una condición por línea.">
+          <Field label="Condiciones del servicio" hint="Una condición por línea. Se imprimen en la orden de recepción.">
             <Textarea rows={9} value={value.conditions} onChange={(e) => setForm({ ...value, conditions: e.target.value })} />
           </Field>
-          <Field label="Días de garantía por defecto">
+          <Field label="Días de garantía por defecto" hint="Garantía comercial, contada desde la entrega del equipo.">
             <Input type="number" min={0} max={365} value={value.warrantyDays} onChange={(e) => setForm({ ...value, warrantyDays: Number(e.target.value) })} />
           </Field>
           <Field label="Qué cubre la garantía">
             <Textarea rows={4} value={value.warrantyTerms} onChange={(e) => setForm({ ...value, warrantyTerms: e.target.value })} />
+          </Field>
+          <label className={styles.checkLine} style={{ alignItems: 'flex-start' }}>
+            <input type="checkbox" checked={value.showQr !== false} onChange={(e) => setForm({ ...value, showQr: e.target.checked })} />
+            <span>
+              <strong>Imprimir el código QR en los documentos</strong>
+              <span className={styles.muted}> — Hoy el QR solo abre la orden dentro del ERP. Apáguelo si no lo usa; cuando exista la página para el cliente, el QR llevará a esa página.</span>
+            </span>
+          </label>
+          <Field label="Trabajos rápidos de la Caja" hint="Uno por línea (máximo 24). Son los botones que la cajera toca al recibir un equipo, por ejemplo «Pantalla (DP)» o «Batería (BAT)».">
+            <Textarea rows={5} value={(value.quickJobs ?? []).join('\n')} onChange={(e) => setForm({ ...value, quickJobs: e.target.value.split('\n') })} />
+          </Field>
+          <Field label="Aviso de privacidad" hint="Quién trata los datos, para qué, con qué base, cuánto tiempo y cómo ejercer los derechos. {empresa}, {ruc} y {contacto} se reemplazan al imprimir (el contacto sale de Configuración → Protección de datos).">
+            <Textarea rows={7} value={value.privacyNotice ?? ''} onChange={(e) => setForm({ ...value, privacyNotice: e.target.value })} />
           </Field>
         </div>
       )}

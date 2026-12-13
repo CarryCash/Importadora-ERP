@@ -160,6 +160,7 @@ const ROUTES: Array<{ feature: FeatureKey; prefix: string; except?: (method: str
   { feature: 'imports', prefix: '/api/bodega/receiving/import' },
   { feature: 'integrations', prefix: '/api/webhooks' },
   { feature: 'repairs', prefix: '/api/repairs' },
+  { feature: 'repairs', prefix: '/api/pos/repairs' },
 ];
 
 export function featuresForPath(method: string, rawPath: string): FeatureKey[] {

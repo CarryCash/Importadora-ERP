@@ -240,6 +240,12 @@ export function ReportView({ report }: { report: SessionReport }) {
           {report.advances_by_method!.map((p) => <Row key={p.method} label={`  ${methodLabel(p.method)} (${p.count})`} value={formatMoney(p.amount)} />)}
         </>
       )}
+      {(report.repairs_by_method?.length ?? 0) > 0 && (
+        <>
+          <Row label="Cobros de servicio técnico" value={formatMoney(report.repairs_by_method!.reduce((s, p) => s + p.amount, 0))} strong />
+          {report.repairs_by_method!.map((p) => <Row key={p.method} label={`  ${methodLabel(p.method)} (${p.count})`} value={formatMoney(p.amount)} />)}
+        </>
+      )}
       {has(report.returns?.count) && <Row label={`Devoluciones (${report.returns!.count})`} value={formatMoney(report.returns!.total)} />}
       {(report.methods ?? []).some((m) => m.operations > 0 || m.expected !== 0) && (
         <>
@@ -271,6 +277,7 @@ export function ReportView({ report }: { report: SessionReport }) {
         <>
           {has(cash.collections) && <Row label="+ Cobros de deudas" value={formatMoney(cash.collections!)} />}
           {has(cash.advances) && <Row label="+ Anticipos" value={formatMoney(cash.advances!)} />}
+          {has(cash.repairs) && <Row label="+ Servicio técnico" value={formatMoney(cash.repairs!)} />}
           {has(cash.other_in) && <Row label="+ Ingresos" value={formatMoney(cash.other_in!)} />}
           {has(cash.refunds) && <Row label="− Devoluciones" value={minus(cash.refunds!)} />}
           {has(cash.other_out) && <Row label="− Egresos" value={minus(cash.other_out!)} />}

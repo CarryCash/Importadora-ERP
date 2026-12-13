@@ -228,6 +228,9 @@ export class PosRepository {
            UNION ALL
            SELECT 'advance', a.method, pm.name, a.amount FROM customer_advances a LEFT JOIN payment_methods pm ON pm.id = a.payment_method_id
              WHERE a.cash_session_id IN (${sessions})
+           UNION ALL
+           SELECT 'repair', rp.method, pm.name, rp.amount FROM repair_payments rp LEFT JOIN payment_methods pm ON pm.id = rp.payment_method_id
+             WHERE rp.cash_session_id IN (${sessions})
          ) x GROUP BY kind, method, method_name ORDER BY kind, amount DESC`),
       q(`SELECT m.created_at, m.movement_type, m.amount::float, m.reason, m.reference, m.attachment_id, u.full_name created_by_name, au.full_name authorized_by_name, t.code terminal_code
          FROM cash_movements m JOIN cash_sessions cs ON cs.id = m.session_id JOIN pos_terminals t ON t.id = cs.terminal_id
@@ -625,6 +628,8 @@ export class PosRepository {
          UNION ALL
          SELECT payment_method_id, method, amount FROM customer_advances WHERE cash_session_id = $1 AND company_id = $2
          UNION ALL
+         SELECT payment_method_id, method, amount FROM repair_payments WHERE cash_session_id = $1 AND company_id = $2
+         UNION ALL
          SELECT NULL, refund_method, -refund_amount FROM returns
          WHERE cash_session_id = $1 AND company_id = $2 AND refund_amount > 0
        ), mapped AS (
@@ -722,7 +727,8 @@ export class PosRepository {
     const breakdown = {
       collections: sum((m) => m.movement_type === 'cash_in' && m.source === 'collection'),
       advances: sum((m) => m.movement_type === 'cash_in' && m.source === 'advance'),
-      other_in: sum((m) => m.movement_type === 'cash_in' && !['collection', 'advance'].includes(m.source)),
+      repairs: sum((m) => m.movement_type === 'cash_in' && m.source === 'repair'),
+      other_in: sum((m) => m.movement_type === 'cash_in' && !['collection', 'advance', 'repair'].includes(m.source)),
       refunds: sum((m) => m.movement_type === 'cash_out' && m.source === 'refund'),
       other_out: sum((m) => m.movement_type === 'cash_out' && m.source !== 'refund'),
       withdrawals: sum((m) => m.movement_type === 'withdrawal'),
@@ -769,7 +775,7 @@ export class PosRepository {
    * devoluciones, descuentos concedidos y ventas anuladas.
    */
   private async sessionExtras(sessionId: string, companyId: string) {
-    const [counts, incidents, people, collections, advances, returns, discounts, voided] = await Promise.all([
+    const [counts, incidents, people, collections, advances, returns, discounts, voided, repairs] = await Promise.all([
       this.db.query(
         `SELECT c.id, c.expected_cash::float, c.counted_cash::float, c.difference::float, c.notes, c.created_at, u.full_name created_by_name
          FROM cash_counts c LEFT JOIN users u ON u.id = c.created_by WHERE c.session_id = $1 AND c.company_id = $2 ORDER BY c.created_at`,
@@ -814,6 +820,11 @@ export class PosRepository {
          WHERE s.cash_session_id = $1 AND s.company_id = $2 AND s.status = 'cancelled' ORDER BY s.voided_at`,
         [sessionId, companyId],
       ),
+      this.db.query(
+        `SELECT method, COUNT(*)::int count, SUM(amount)::float amount FROM repair_payments
+         WHERE cash_session_id = $1 AND company_id = $2 GROUP BY method ORDER BY method`,
+        [sessionId, companyId],
+      ),
     ]);
     const d = discounts.rows[0];
     return {
@@ -822,6 +833,7 @@ export class PosRepository {
       handover: people.rows[0] ?? null,
       collections_by_method: collections.rows,
       advances_by_method: advances.rows,
+      repairs_by_method: repairs.rows,
       returns: returns.rows[0],
       discounts: { sales: d.count, total: round2(Number(d.lines) + Number(d.general)) },
       voided_sales: voided.rows,

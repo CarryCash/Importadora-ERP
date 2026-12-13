@@ -16,6 +16,7 @@ import {
   ShieldCheck,
   Vault,
   Wallet,
+  Wrench,
 } from 'lucide-react';
 import { Button, Dialog } from '@/components/ui';
 import styles from '../register.module.css';
@@ -28,6 +29,7 @@ import { DEFAULT_SHORTCUTS, keyLabel, type ShortcutMap } from '../shortcuts';
 
 export type MoreAction =
   | 'quote'
+  | 'repairs'
   | 'advance'
   | 'warranty'
   | 'collect'
@@ -46,11 +48,14 @@ type Item = { action: MoreAction; label: string; icon: ReactNode; hint?: string 
 
 export function MoreDialog({
   creditSales,
+  repairs = false,
   drawer = false,
   onPick,
   onClose,
 }: {
   creditSales: boolean;
+  /** La función «Servicio técnico» está encendida (D89). */
+  repairs?: boolean;
   /** La caja tiene cajón conectado al agente (D62). */
   drawer?: boolean;
   onPick: (action: MoreAction) => void;
@@ -66,7 +71,13 @@ export function MoreDialog({
         ...(creditSales ? [{ action: 'collect' as const, label: 'Cobrar deuda', icon: <HandCoins size={18} /> }] : []),
       ],
     },
-    { title: 'Posventa', items: [{ action: 'return', label: 'Devoluciones', icon: <RotateCcw size={18} />, hint: 'F10' }] },
+    {
+      title: 'Posventa',
+      items: [
+        { action: 'return', label: 'Devoluciones', icon: <RotateCcw size={18} />, hint: 'F10' },
+        ...(repairs ? [{ action: 'repairs' as const, label: 'Servicio técnico', icon: <Wrench size={18} />, hint: 'Recibir y entregar equipos' }] : []),
+      ],
+    },
     {
       title: 'Control de caja',
       items: [

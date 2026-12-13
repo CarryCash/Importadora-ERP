@@ -19,12 +19,23 @@ export class BackupsController {
 
   @Put('config') @Permissions('settings.manage')
   saveConfig(@Body() body: any) {
-    return this.backups.saveConfig({ enabled: body?.enabled, time: body?.time, keep: body?.keep });
+    return this.backups.saveConfig({ enabled: body?.enabled, time: body?.time, keep: body?.keep, testEveryDays: body?.testEveryDays });
   }
 
   @Post() @HttpCode(200) @Permissions('settings.manage')
   create() {
     return this.backups.create('manual');
+  }
+
+  /** Prueba de restauración en una base aparte (no toca la base de trabajo). */
+  @Post('restore-test') @HttpCode(200) @Permissions('settings.manage')
+  restoreTest(@Body() body: any) {
+    return this.backups.restoreTest(typeof body?.name === 'string' ? body.name : undefined);
+  }
+
+  @Post(':name/verify') @HttpCode(200) @Permissions('settings.manage')
+  verify(@Param('name') name: string) {
+    return this.backups.verify(name);
   }
 
   @Get(':name/download') @Permissions('settings.manage')

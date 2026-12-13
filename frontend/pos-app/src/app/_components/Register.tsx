@@ -42,6 +42,7 @@ import { MenuBar, type Menu } from './MenuBar';
 import { ProductCardDialog } from './ProductCardDialog';
 import { AdvancedSearchDialog, InactiveAuthDialog } from './AdvancedSearchDialog';
 import { ReportDialog, TicketDialog } from './Dialogs';
+import { RepairsDialog } from './RepairDialogs';
 import { AdvanceDialog, CloseSessionDialog, DrawerDialog, IncidentDialog, MovementDialog, PartialCountDialog } from './CashDialogs';
 import { useHardware } from '../hardware';
 import {
@@ -105,6 +106,7 @@ type Modal =
   | { kind: 'return' }
   | { kind: 'collect' }
   | { kind: 'advance' }
+  | { kind: 'repairs' }
   | { kind: 'count' }
   | { kind: 'incident' }
   | { kind: 'drawer' }
@@ -127,6 +129,7 @@ interface PosSettings {
   /** Límite de descuento de quien está en la caja, según sus puestos (D51). */
   my_discount_limit?: number;
   credit_sales?: boolean;
+  repairs?: boolean;
   /** Vender sin stock (D54): lo que falta queda pendiente de regularizar. */
   allow_negative_stock?: boolean;
   /** Mensaje de bienvenida de la pantalla del cliente (D58). */
@@ -1300,6 +1303,7 @@ export function Register({
         { label: 'Cotizaciones', onSelect: () => pickMore('quote') },
         { label: 'Devoluciones', hint: kl('return'), onSelect: () => pickMore('return') },
         { label: 'Anticipos', onSelect: () => pickMore('advance') },
+        ...(settings.data?.repairs ? [{ label: 'Servicio técnico', onSelect: () => pickMore('repairs') }] : []),
         { label: 'Garantías', onSelect: () => pickMore('warranty') },
         ...(settings.data?.credit_sales ? [{ label: 'Cobrar deuda', onSelect: () => pickMore('collect') }] : []),
         'separator',
@@ -1908,6 +1912,7 @@ export function Register({
       {modal?.kind === 'count' && <PartialCountDialog sessionId={session.id} onClose={closeModal} />}
       {modal?.kind === 'incident' && <IncidentDialog sessionId={session.id} onClose={closeModal} />}
       {modal?.kind === 'drawer' && <DrawerDialog onClose={closeModal} />}
+      {modal?.kind === 'repairs' && <RepairsDialog onClose={closeModal} />}
       {modal?.kind === 'advance' && <AdvanceDialog initialCustomer={cart.length ? null : customer ?? null} onClose={closeModal} />}
       {modal?.kind === 'return' && (
         <ReturnDialog
@@ -1971,7 +1976,7 @@ export function Register({
           }}
         />
       )}
-      {modal?.kind === 'more' && <MoreDialog creditSales={Boolean(settings.data?.credit_sales)} drawer={hwReady && Boolean(hardware.device?.config.drawer.enabled)} onPick={pickMore} onClose={closeModal} />}
+      {modal?.kind === 'more' && <MoreDialog creditSales={Boolean(settings.data?.credit_sales)} repairs={Boolean(settings.data?.repairs)} drawer={hwReady && Boolean(hardware.device?.config.drawer.enabled)} onPick={pickMore} onClose={closeModal} />}
       {modal?.kind === 'help' && <HelpDialog onClose={closeModal} keys={keys} />}
       {modal?.kind === 'quote' && <QuoteDialog onClose={closeModal} onLoad={loadQuote} />}
       {modal?.kind === 'warranty' && <WarrantyDialog onClose={closeModal} />}

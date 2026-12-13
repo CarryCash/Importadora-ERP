@@ -1,5 +1,6 @@
 import { Controller, Get, Injectable, Post, Req } from '@nestjs/common';
 import { Permissions } from '../auth/permissions.decorator';
+import { BackupsService } from '../backups/backups.service';
 import { DatabaseService } from '../database/database.service';
 
 /*
@@ -58,7 +59,10 @@ function auditDetail(action: string, changes: any): string | null {
 
 @Injectable()
 export class NotificationsService {
-  constructor(private readonly db: DatabaseService) {}
+  constructor(
+    private readonly db: DatabaseService,
+    private readonly backups: BackupsService,
+  ) {}
 
   async list(companyId: string, userId: string) {
     const q = (sql: string, params: unknown[] = [companyId]) => this.db.query(sql, params);
@@ -142,6 +146,17 @@ export class NotificationsService {
     if (c.cashiers_no_register) pending.push({ id: 'cashiers', severity: 'info', title: `${c.cashiers_no_register} cajeros sin caja asignada`, href: '/cash-registers' });
     if (c.ruc_no_email) pending.push({ id: 'ruc-email', severity: 'info', title: `${c.ruc_no_email} clientes con RUC sin correo`, detail: 'Sin correo no les llegará la factura electrónica.', href: '/customers' });
     if (c.company_incomplete) pending.push({ id: 'company', severity: 'info', title: 'Completa los datos tributarios de la empresa', href: '/company' });
+    // Copias de seguridad (D88): solo las ve quien puede administrarlas.
+    const isAdmin = (
+      await q(
+        `SELECT 1 FROM users u WHERE u.id = $2 AND (u.role IN ('admin', 'erp_admin')
+            OR EXISTS (SELECT 1 FROM company_user_roles r WHERE r.company_id = $1 AND r.user_id = u.id AND r.role_key IN ('admin', 'erp_admin')))`,
+        [companyId, userId],
+      )
+    ).rowCount;
+    if (isAdmin) {
+      for (const a of await this.backups.alerts()) pending.unshift({ id: a.id, severity: a.severity, title: a.title, detail: a.detail, href: '/settings?tab=backups' });
+    }
 
     // ── Actividad ──
     const activity: Activity[] = [];

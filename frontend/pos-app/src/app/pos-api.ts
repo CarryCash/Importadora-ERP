@@ -93,6 +93,7 @@ export interface SessionReport {
     /** Desglose (D52): cash_in y cash_out son los totales; esto dice de dónde vino y a dónde fue. */
     collections?: number;
     advances?: number;
+    repairs?: number;
     other_in?: number;
     refunds?: number;
     other_out?: number;
@@ -124,6 +125,7 @@ export interface SessionReport {
   handover?: { difference_approved_by_name: string | null; handover_to_name: string | null; handover_from_name: string | null; handover_from_amount: number | null } | null;
   collections_by_method?: Array<{ method: PaymentMethod; count: number; amount: number }>;
   advances_by_method?: Array<{ method: PaymentMethod; count: number; amount: number }>;
+  repairs_by_method?: Array<{ method: PaymentMethod; count: number; amount: number }>;
   returns?: { count: number; total: number };
   discounts?: { sales: number; total: number };
   voided_sales?: Array<{ sale_number: string; total: number; void_reason: string | null; voided_at: string }>;

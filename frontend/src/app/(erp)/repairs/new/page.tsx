@@ -6,11 +6,16 @@ import { Save, UserPlus, X } from 'lucide-react';
 import { Button, Field, Input, PageHeader, Select, Textarea, useFeedback } from '@/components/ui';
 import { api, ApiError } from '@/lib/api/client';
 import { invalidate, useApiQuery } from '@/lib/api/query';
-import { shrinkPhoto, uploadPhoto, type RepairMeta } from '../_lib/repairs';
-import { PhotoPicker, SignaturePad, type PendingPhoto } from '../_lib/RepairWidgets';
+import { containsUnlockCode, shrinkPhoto, uploadPhoto, type CheckEntry, type RepairMeta } from '../_lib/repairs';
+import { ChecklistActions, ChecklistTable, missingMethod } from '../_lib/ChecklistTable';
+import { PhotoPicker, type PendingPhoto } from '../_lib/RepairWidgets';
 import styles from '../_lib/repairs.module.css';
 
-/* Servicio técnico (D87) → Recibir equipo. Todo lo que se registra aquí queda como prueba del estado de ingreso. */
+/*
+ * Servicio técnico (D87) → Recibir equipo. Todo lo que se registra aquí queda como prueba del estado de ingreso.
+ * D88: sin firma en pantalla; la constancia lleva fecha, hora y quién recibió. Cada punto de la revisión dice
+ * cómo se revisó (a la vista o con una prueba). Nunca se pide el PIN ni el patrón.
+ */
 
 interface CustomerHit {
   id: string;
@@ -38,18 +43,17 @@ export default function NewRepairPage() {
   const [lookup, setLookup] = useState('');
   const [hits, setHits] = useState<CustomerHit[]>([]);
   const [customer, setCustomer] = useState<CustomerHit | null>(null);
-  const [newCustomer, setNewCustomer] = useState<{ name: string; phone: string; identification_number: string; privacy_notice: boolean } | null>(null);
+  const [newCustomer, setNewCustomer] = useState<{ name: string; phone: string; identification_number: string } | null>(null);
+  const [privacyInformed, setPrivacyInformed] = useState(false);
   const [contactPhone, setContactPhone] = useState('');
 
   // Equipo
-  const [device, setDevice] = useState({ device_type: 'celular', brand: '', model: '', imei: '', color: '', accessories: '' });
+  const [device, setDevice] = useState({ device_type: 'celular', brand: '', model: '', imei: '', color: '', accessories: '', test_accessories: '' });
   const [reported, setReported] = useState('');
-  const [checklist, setChecklist] = useState<Record<string, string>>({});
+  const [checklist, setChecklist] = useState<Record<string, CheckEntry>>({});
   const [notes, setNotes] = useState('');
   const [photos, setPhotos] = useState<PendingPhoto[]>([]);
   const [values, setValues] = useState({ estimated_price: '', advance: '', warranty_days: '', technician_id: '' });
-  const [signature, setSignature] = useState<string | null>(null);
-  const [signedName, setSignedName] = useState('');
   const [saving, setSaving] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -66,22 +70,24 @@ export default function NewRepairPage() {
     setCustomer(c);
     setNewCustomer(null);
     setContactPhone(c.phone ?? '');
-    setSignedName(c.name);
   };
   const startNew = () => {
     const digits = lookup.replace(/[\s+-]/g, '');
     const looksPhone = /^\d{9,13}$/.test(digits);
     setCustomer(null);
-    setNewCustomer({ name: looksPhone ? '' : lookup.trim(), phone: looksPhone ? lookup.trim() : '', identification_number: '', privacy_notice: false });
+    setNewCustomer({ name: looksPhone ? '' : lookup.trim(), phone: looksPhone ? lookup.trim() : '', identification_number: '' });
   };
-
-  const markAll = (value: string) => setChecklist(Object.fromEntries((meta.data?.checklist ?? []).map((c) => [c.key, value])));
 
   const save = async () => {
     setError(null);
     if (!customer && !newCustomer) return setError('Elija un cliente o registre uno nuevo.');
     if (!device.brand.trim() || !device.model.trim()) return setError('Indique la marca y el modelo del equipo.');
     if (!reported.trim()) return setError('Escriba la falla que reporta el cliente.');
+    const missing = missingMethod(meta.data, checklist);
+    if (missing) return setError(`Indique si «${missing.label}» se revisó a la vista o con una prueba.`);
+    if ([notes, device.accessories, device.test_accessories, reported].some(containsUnlockCode)) {
+      return setError('No registre el PIN, patrón ni contraseña del cliente. Si hace falta para probar el equipo, el cliente lo ingresa en persona.');
+    }
     setSaving('Guardando la orden…');
     try {
       const created = await api.post<{ id: string; number: string; intake_finding_id: string }>('/api/repairs', {
@@ -96,8 +102,7 @@ export default function NewRepairPage() {
         customer_id: customer?.id,
         new_customer: newCustomer ?? undefined,
         contact_phone: contactPhone || newCustomer?.phone || undefined,
-        signature,
-        signed_name: signedName || customer?.name || newCustomer?.name || null,
+        privacy_informed: privacyInformed,
       });
       let failed = 0;
       for (let i = 0; i < photos.length; i++) {
@@ -119,13 +124,19 @@ export default function NewRepairPage() {
 
   const m = meta.data;
   const conditions = (m?.settings.conditions ?? '').split('\n').filter((l) => l.trim());
+  const privacyLines = (m?.settings.privacyNotice ?? '')
+    .replace(/\{empresa\}/g, m?.privacy.company ?? '')
+    .replace(/\{ruc\}/g, m?.privacy.tax_id ?? '')
+    .replace(/\{contacto\}/g, m?.privacy.contact ?? '')
+    .split('\n')
+    .filter((l) => l.trim());
 
   return (
     <main className={`dashboard-content ${styles.page}`}>
       <PageHeader
         title="Recibir equipo"
         eyebrow="Servicio técnico"
-        description="Registre cómo llega el equipo antes de abrirlo. Las fotos, la revisión y la firma quedan guardadas con fecha y hora y no se pueden cambiar."
+        description="Registre cómo llega el equipo antes de abrirlo. Las fotos y la revisión quedan guardadas con fecha, hora y quién recibió, y no se pueden cambiar."
         actions={<Button variant="secondary" onClick={() => router.push('/repairs')}>Cancelar</Button>}
       />
 
@@ -145,17 +156,13 @@ export default function NewRepairPage() {
               <Field label="Nombre completo" required>
                 <Input value={newCustomer.name} onChange={(e) => setNewCustomer({ ...newCustomer, name: e.target.value })} autoFocus />
               </Field>
-              <Field label="WhatsApp" required hint="Ej. 0991234567">
+              <Field label="WhatsApp" hint="Opcional. Ej. 0991234567; sin número no se puede avisar por WhatsApp.">
                 <Input value={newCustomer.phone} onChange={(e) => { setNewCustomer({ ...newCustomer, phone: e.target.value }); setContactPhone(e.target.value); }} inputMode="tel" />
               </Field>
               <Field label="Cédula o RUC" hint="Opcional; necesario si se le factura.">
                 <Input value={newCustomer.identification_number} onChange={(e) => setNewCustomer({ ...newCustomer, identification_number: e.target.value })} inputMode="numeric" />
               </Field>
             </div>
-            <label className={styles.checkLine}>
-              <input type="checkbox" checked={newCustomer.privacy_notice} onChange={(e) => setNewCustomer({ ...newCustomer, privacy_notice: e.target.checked })} />
-              Se informó al cliente que sus datos se usan para el servicio y los avisos por WhatsApp
-            </label>
             <div><Button variant="ghost" size="sm" onClick={() => setNewCustomer(null)}>Buscar un cliente existente</Button></div>
           </div>
         ) : (
@@ -213,6 +220,7 @@ export default function NewRepairPage() {
             <Input value={device.accessories} onChange={(e) => setDevice({ ...device, accessories: e.target.value })} />
           </Field>
         </div>
+        <p className={styles.notice}>No pida ni anote el PIN, patrón o contraseña del equipo. Si hace falta para probarlo, el cliente lo ingresa en persona.</p>
         <Field label="Falla que reporta el cliente" required hint="Escriba con las palabras del cliente.">
           <Textarea rows={3} value={reported} onChange={(e) => setReported(e.target.value)} />
         </Field>
@@ -221,31 +229,15 @@ export default function NewRepairPage() {
       <section className={styles.panel}>
         <div className={styles.panelHead}>
           <h2>3. Revisión al recibir</h2>
-          <div className={styles.actionsRow}>
-            <Button variant="ghost" size="sm" onClick={() => markAll('no_verifica')}>No enciende: marcar todo «No se pudo revisar»</Button>
-            <Button variant="ghost" size="sm" onClick={() => setChecklist({})}>Limpiar</Button>
-          </div>
+          <ChecklistActions meta={m} onChange={setChecklist} />
         </div>
-        <table className={styles.checklist}>
-          <thead>
-            <tr>
-              <th>Punto</th>
-              {Object.entries(m?.check_values ?? {}).map(([k, label]) => <th key={k} className={styles.opt}>{label}</th>)}
-            </tr>
-          </thead>
-          <tbody>
-            {(m?.checklist ?? []).map((c) => (
-              <tr key={c.key}>
-                <td>{c.label}</td>
-                {Object.keys(m?.check_values ?? {}).map((v) => (
-                  <td key={v} className={styles.opt}>
-                    <input type="radio" name={`chk-${c.key}`} aria-label={`${c.label}: ${m?.check_values[v]}`} checked={checklist[c.key] === v} onChange={() => setChecklist({ ...checklist, [c.key]: v })} />
-                  </td>
-                ))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <p className={styles.muted}>
+          «Bien» o «Con falla» llevan cómo se revisó. La inspección visual es solo lo que se ve por fuera: por ejemplo, «sin humedad visible» no descarta humedad interna.
+        </p>
+        <ChecklistTable meta={m} value={checklist} onChange={setChecklist} />
+        <Field label="Cargador, cable o accesorio usado en las pruebas" hint="Ej. «Cargador del local 25 W, cable USB-C». Así se sabe con qué se probó la carga.">
+          <Input value={device.test_accessories} onChange={(e) => setDevice({ ...device, test_accessories: e.target.value })} />
+        </Field>
         <Field label="Observaciones del estado" hint="Rayones, golpes, tornillos faltantes, si ya fue abierto…">
           <Textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Field>
@@ -263,8 +255,8 @@ export default function NewRepairPage() {
           <Field label="Anticipo ($)" hint="Cóbrelo en la caja como venta o abono.">
             <Input type="number" min={0} step="0.01" value={values.advance} onChange={(e) => setValues({ ...values, advance: e.target.value })} />
           </Field>
-          <Field label="Días de garantía">
-            <Input type="number" min={0} max={365} value={values.warranty_days} placeholder={String(m?.settings.warrantyDays ?? 30)} onChange={(e) => setValues({ ...values, warranty_days: e.target.value })} />
+          <Field label="Días de garantía" hint="Se cuentan desde la entrega.">
+            <Input type="number" min={0} max={365} value={values.warranty_days} placeholder={String(m?.settings.warrantyDays ?? 7)} onChange={(e) => setValues({ ...values, warranty_days: e.target.value })} />
           </Field>
           <Field label="Técnico">
             <Select value={values.technician_id} onChange={(e) => setValues({ ...values, technician_id: e.target.value })}>
@@ -276,19 +268,21 @@ export default function NewRepairPage() {
       </section>
 
       <section className={styles.panel}>
-        <h2>5. Condiciones y firma del cliente</h2>
+        <h2>5. Condiciones y privacidad</h2>
         <ol className={styles.conditions}>
           {conditions.map((c, i) => <li key={i}>{c}</li>)}
         </ol>
-        <p className={styles.muted}>Las condiciones se cambian en Servicio técnico → «Condiciones y garantía».</p>
-        <div className={styles.grid2}>
-          <Field label="Firma del cliente en pantalla" hint="Opcional: también puede firmar la hoja impresa.">
-            <SignaturePad onChange={setSignature} />
-          </Field>
-          <Field label="Nombre de quien firma">
-            <Input value={signedName} onChange={(e) => setSignedName(e.target.value)} placeholder={customer?.name ?? newCustomer?.name ?? ''} />
-          </Field>
-        </div>
+        <h3 className={styles.subhead}>Aviso de privacidad</h3>
+        <ul className={styles.privacy}>
+          {privacyLines.map((l, i) => <li key={i}>{l}</li>)}
+        </ul>
+        <label className={styles.checkLine}>
+          <input type="checkbox" checked={privacyInformed} onChange={(e) => setPrivacyInformed(e.target.checked)} />
+          Se informó al cliente el aviso de privacidad (queda registrado con la fecha y la versión del aviso)
+        </label>
+        <p className={styles.muted}>
+          No se pide firma: la orden impresa lleva la constancia con la fecha, la hora y quién recibió el equipo. Las condiciones y el aviso se cambian en «Condiciones y garantía».
+        </p>
       </section>
 
       {error && <p className={styles.error} role="alert">{error}</p>}

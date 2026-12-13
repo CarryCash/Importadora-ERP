@@ -19,7 +19,7 @@ describe('D86 · copias de seguridad', () => {
 
   it('apagada no copia y la configuración se corrige', () => {
     expect(isDue({ ...cfg, enabled: false }, at(13, 20), null)).toBe(false);
-    expect(normalizeConfig({ time: '25:00', keep: 1 })).toEqual({ enabled: true, time: '19:00', keep: 30 });
+    expect(normalizeConfig({ time: '25:00', keep: 1 })).toEqual({ enabled: true, time: '19:00', keep: 30, testEveryDays: 7 });
   });
 
   it('nombres y limpieza solo de las automáticas más viejas', () => {
@@ -29,5 +29,33 @@ describe('D86 · copias de seguridad', () => {
     expect(FILE_RE.test('../erp-20261213-190500.dump')).toBe(false);
     const names = ['erp-20261210-190000-auto.dump', 'erp-20261211-190000-auto.dump', 'erp-20261212-190000-auto.dump', 'erp-20261213-190000-auto.dump', 'erp-20261201-100000.dump', 'erp-20261202-100000-antes-de-restaurar.dump'];
     expect(toPrune(names, 3)).toEqual(['erp-20261210-190000-auto.dump']);
+  });
+});
+
+import { backupAlerts, restoreTestDue } from './backup-schedule';
+
+describe('D88 · alertas de copias', () => {
+  const config = { enabled: true, time: '19:00', keep: 30, testEveryDays: 7 };
+  const now = new Date('2026-12-13T12:00:00Z');
+  const files = [{ name: 'erp-20261212-190000-auto.dump', created_at: '2026-12-13T00:00:00Z' }];
+
+  it('sin novedades cuando la copia es reciente, está verificada y se probó restaurar', () => {
+    const state = { files: { [files[0].name]: { ok: true, at: '2026-12-13T00:01:00Z' } }, restore_test: { ok: true, at: '2026-12-10T00:00:00Z', file: files[0].name } };
+    expect(backupAlerts(config, state, files, now)).toEqual([]);
+  });
+
+  it('avisa fallas, copias dañadas, copias viejas y prueba pendiente', () => {
+    const ids = (state: any, list = files) => backupAlerts(config, state, list, now).map((a) => a.id);
+    expect(ids({ files: {}, last_failure: { ok: false, at: '2026-12-13T05:00:00Z', message: 'disco lleno' } })).toContain('backup-failed');
+    expect(ids({ files: { [files[0].name]: { ok: false, at: 'x' } } })).toContain('backup-corrupt');
+    expect(ids({ files: {} }, [{ name: 'a', created_at: '2026-12-10T00:00:00Z' }])).toContain('backup-old');
+    expect(ids({ files: {} })).toContain('restore-test-due');
+    expect(ids({ files: {}, restore_test: { ok: false, at: '2026-12-12T00:00:00Z', file: 'a' } })).toContain('restore-test-failed');
+  });
+
+  it('programa la prueba de restauración cada N días', () => {
+    expect(restoreTestDue(config, null, now)).toBe(true);
+    expect(restoreTestDue(config, { ok: true, at: '2026-12-10T00:00:00Z', file: 'a' }, now)).toBe(false);
+    expect(restoreTestDue({ ...config, testEveryDays: 0 }, null, now)).toBe(false);
   });
 });

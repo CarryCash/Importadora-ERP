@@ -1,15 +1,15 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Camera } from 'lucide-react';
 import { Button, Dialog } from '@/components/ui';
-import { fetchBlob } from './repairs';
+import { fetchBlob, type RepairPhoto } from './repairs';
 import styles from './repairs.module.css';
 
-/* Piezas reutilizables del servicio técnico: fotos guardadas, fotos por subir y firma en pantalla. */
+/* Piezas reutilizables del servicio técnico: fotos guardadas (con su constancia) y fotos por subir. */
 
 /** Foto guardada en el sistema; se pide con la sesión y se amplía al hacer clic. */
-export function SavedPhoto({ id, label }: { id: string; label: string }) {
+export function SavedPhoto({ id, label, photo }: { id: string; label: string; photo?: RepairPhoto }) {
   const [url, setUrl] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
   const [open, setOpen] = useState(false);
@@ -37,6 +37,12 @@ export function SavedPhoto({ id, label }: { id: string; label: string }) {
       </button>
       <Dialog open={open} onClose={() => setOpen(false)} title={label} size="wide">
         {url && <img className={styles.bigPhoto} src={url} alt={label} />}
+        {photo && (
+          <p className={styles.muted}>
+            Subida el {new Date(photo.created_at).toLocaleString('es-EC')} por {photo.created_by_name ?? '—'} (hora del servidor).
+            {photo.sha256 && <><br /><span className={styles.hash}>Huella SHA-256: {photo.sha256}</span></>}
+          </p>
+        )}
       </Dialog>
     </>
   );
@@ -82,71 +88,6 @@ export function PhotoPicker({ photos, onChange, max = 12 }: { photos: PendingPho
           <input type="file" accept="image/*" capture="environment" multiple onChange={(e) => { add(e.target.files); e.target.value = ''; }} />
         </label>
       )}
-    </div>
-  );
-}
-
-/** Firma del cliente con el mouse, un lápiz o el dedo. Devuelve un PNG (data URL) o null si está vacía. */
-export function SignaturePad({ onChange }: { onChange: (dataUrl: string | null) => void }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const drawing = useRef(false);
-  const dirty = useRef(false);
-
-  useEffect(() => {
-    const c = canvas.current;
-    if (!c) return;
-    const ratio = window.devicePixelRatio || 1;
-    c.width = c.clientWidth * ratio;
-    c.height = c.clientHeight * ratio;
-    const ctx = c.getContext('2d')!;
-    ctx.scale(ratio, ratio);
-    ctx.lineWidth = 2.2;
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.strokeStyle = '#0F172A';
-  }, []);
-
-  const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    return { x: e.clientX - rect.left, y: e.clientY - rect.top };
-  };
-  const down = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const ctx = e.currentTarget.getContext('2d')!;
-    const { x, y } = point(e);
-    e.currentTarget.setPointerCapture(e.pointerId);
-    drawing.current = true;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-  };
-  const move = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!drawing.current) return;
-    const ctx = e.currentTarget.getContext('2d')!;
-    const { x, y } = point(e);
-    ctx.lineTo(x, y);
-    ctx.stroke();
-    dirty.current = true;
-  };
-  const up = () => {
-    if (!drawing.current) return;
-    drawing.current = false;
-    if (dirty.current && canvas.current) onChange(canvas.current.toDataURL('image/png'));
-  };
-  const clear = () => {
-    const c = canvas.current;
-    if (!c) return;
-    c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
-    dirty.current = false;
-    onChange(null);
-  };
-
-  return (
-    <div className={styles.signature}>
-      <canvas ref={canvas} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={up} aria-label="Espacio para la firma del cliente" />
-      <div>
-        <Button variant="ghost" size="sm" onClick={clear}>
-          Borrar firma
-        </Button>
-      </div>
     </div>
   );
 }

@@ -8,7 +8,7 @@ import { type Actor, RepairsService } from './repairs.service';
 
 type AuthRequest = Request & { user?: { company_id: string; sub: string; branch_id?: string | null } };
 
-/** Servicio técnico (D87). */
+/** Servicio técnico (D87, evidencia D88). */
 @Controller('api/repairs')
 export class RepairsController {
   constructor(private readonly service: RepairsService) {}
@@ -44,6 +44,16 @@ export class RepairsController {
     res.setHeader('Cache-Control', 'private, max-age=86400');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.end(p.data);
+  }
+
+  /** El PDF exacto que se envió al cliente. */
+  @Get('documents/:documentId') @Permissions('repairs.read')
+  async sentDocument(@Req() req: AuthRequest, @Param('documentId', ParseUUIDPipe) documentId: string, @Res() res: Response) {
+    const d = await this.service.document(req.user!.company_id, documentId);
+    const names: Record<string, string> = { intake: 'recepcion', report: 'informe', delivery: 'entrega' };
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${d.number}-${names[d.kind]}-v${d.version}.pdf"`);
+    res.end(d.data);
   }
 
   @Post() @Permissions('repairs.manage')
@@ -84,9 +94,22 @@ export class RepairsController {
     return this.service.addPhoto(this.actor(req), id, findingId, file);
   }
 
-  @Post(':id/findings/:findingId/notified') @Permissions('repairs.manage')
-  notified(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Param('findingId', ParseUUIDPipe) findingId: string) {
-    return this.service.markNotified(this.actor(req), id, findingId);
+  /** Aviso al cliente: guarda el documento enviado (versión y huella) y quién, cuándo y a qué número. */
+  @Post(':id/notices') @Permissions('repairs.manage')
+  notify(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.service.notify(this.actor(req), id, body);
+  }
+
+  @Post(':id/notices/:noticeId/confirm') @Permissions('repairs.manage')
+  confirmNotice(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Param('noticeId', ParseUUIDPipe) noticeId: string, @Body() body: unknown) {
+    return this.service.confirmNotice(this.actor(req), id, noticeId, body);
+  }
+
+  /** Captura del chat o de la llamada como evidencia del aviso. */
+  @Post(':id/notices/:noticeId/photos') @Permissions('repairs.manage')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: 6 * 1024 * 1024 } }))
+  noticePhoto(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Param('noticeId', ParseUUIDPipe) noticeId: string, @UploadedFile() file: any) {
+    return this.service.addPhoto(this.actor(req), id, noticeId, file, 'notice');
   }
 
   @Post(':id/status') @Permissions('repairs.manage')
@@ -97,6 +120,11 @@ export class RepairsController {
   @Post(':id/approval') @Permissions('repairs.manage')
   approval(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
     return this.service.approval(this.actor(req), id, body);
+  }
+
+  @Post(':id/intake-review') @Permissions('repairs.manage')
+  reviewIntake(@Req() req: AuthRequest, @Param('id', ParseUUIDPipe) id: string, @Body() body: unknown) {
+    return this.service.reviewIntake(this.actor(req), id, body);
   }
 
   @Post(':id/deliver') @Permissions('repairs.manage')

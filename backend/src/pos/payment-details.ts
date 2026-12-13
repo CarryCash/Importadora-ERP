@@ -92,7 +92,7 @@ export async function claimOperation(
   companyId: string,
   kind: string,
   d: PaymentDetails,
-  source: { type: 'sale' | 'collection' | 'advance'; id: string; label: string },
+  source: { type: 'sale' | 'collection' | 'advance' | 'repair'; id: string; label: string },
   methodName?: string,
 ) {
   const key = operationKey(kind, d, methodName);

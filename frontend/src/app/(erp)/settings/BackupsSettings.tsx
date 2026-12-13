@@ -1,7 +1,7 @@
 'use client';
 
 import { useState } from 'react';
-import { CloudUpload, Download, HardDriveDownload, RotateCcw, Save, Trash2 } from 'lucide-react';
+import { CloudUpload, Download, FlaskConical, HardDriveDownload, RotateCcw, Save, ShieldCheck, Trash2 } from 'lucide-react';
 import { Badge, Button, Dialog, Field, Input, Select, Skeleton, useFeedback } from '@/components/ui';
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
@@ -12,6 +12,8 @@ import styles from './privacy.module.css';
 /*
  * Configuración → Copias y nube (D86). El ERP guarda copias completas de la base en una carpeta de
  * esta computadora; Google Drive u OneDrive la sube sola a la nube. El ERP no guarda claves de la nube.
+ * D88: cada copia se verifica (huella SHA-256 y lectura completa) y se prueba restaurarla en una base
+ * aparte cada N días. Las fallas salen en las notificaciones.
  */
 
 interface BackupFile {
@@ -19,16 +21,38 @@ interface BackupFile {
   size: number;
   created_at: string;
   kind: string;
+  check: { ok: boolean; at: string; sha256?: string; message?: string } | null;
 }
+
+interface RestoreTest {
+  ok: boolean;
+  at: string;
+  file: string;
+  tables?: number;
+  rows?: Record<string, number>;
+  message?: string;
+}
+
+const ROW_LABELS: Record<string, string> = {
+  companies: 'empresas',
+  users: 'usuarios',
+  customers: 'clientes',
+  products: 'productos',
+  sales: 'ventas',
+  repair_orders: 'órdenes de servicio',
+  repair_photos: 'fotos de servicio',
+};
 
 interface BackupStatus {
   folder: string;
   writable: boolean;
   tools: boolean;
   running: boolean;
-  config: { enabled: boolean; time: string; keep: number };
+  config: { enabled: boolean; time: string; keep: number; testEveryDays: number };
   last_error: { at: string; message: string } | null;
   files: BackupFile[];
+  restore_test: RestoreTest | null;
+  alerts: Array<{ id: string; severity: 'danger' | 'warning'; title: string; detail: string }>;
 }
 
 const KIND: Record<string, { label: string; tone: 'neutral' | 'success' | 'warning' }> = {
@@ -46,13 +70,43 @@ export function BackupsSettings() {
   const data = useApiQuery<BackupStatus>('/api/backups', { staleTime: 0 });
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState<BackupFile | null>(null);
+  const [checking, setChecking] = useState<string | null>(null);
   const s = data.data;
+
+  async function verify(file: BackupFile) {
+    setChecking(file.name);
+    try {
+      const r = await api.post<{ ok: boolean; message?: string }>(`/api/backups/${encodeURIComponent(file.name)}/verify`);
+      toast(r.ok ? `Copia verificada: ${r.message ?? 'en buen estado'}` : `La copia no pasó la verificación: ${r.message ?? ''}`, r.ok ? 'success' : 'error');
+      await data.refresh();
+    } catch (error) {
+      toast(message(error, 'No se pudo verificar.'), 'error');
+    } finally {
+      setChecking(null);
+    }
+  }
+
+  async function restoreTest() {
+    setBusy(true);
+    try {
+      const r = await api.post<RestoreTest>('/api/backups/restore-test', {});
+      toast(r.ok ? 'Prueba correcta: la copia se pudo restaurar en una base aparte.' : `La prueba falló: ${r.message ?? ''}`, r.ok ? 'success' : 'error');
+      await data.refresh();
+    } catch (error) {
+      toast(message(error, 'No se pudo hacer la prueba.'), 'error');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function backupNow() {
     setBusy(true);
     try {
-      const res = await api.post<{ name: string; size: number }>('/api/backups');
-      toast(`Copia creada (${size(res.size)}). La nube la subirá en unos minutos.`, 'success');
+      const res = await api.post<{ name: string; size: number; verified: boolean }>('/api/backups');
+      toast(
+        res.verified ? `Copia creada y verificada (${size(res.size)}). La nube la subirá en unos minutos.` : 'La copia se creó pero NO pasó la verificación. Haz otra y revisa el disco.',
+        res.verified ? 'success' : 'error',
+      );
       await data.refresh();
     } catch (error) {
       toast(message(error, 'No se pudo hacer la copia.'), 'error');
@@ -99,6 +153,11 @@ export function BackupsSettings() {
         {data.error && <p className={styles.error}>{data.error.message}</p>}
         {s && (
           <>
+            {s.alerts.map((a) => (
+              <p key={a.id} className={a.severity === 'danger' ? styles.error : styles.muted} role="alert">
+                <strong>{a.title}.</strong> {a.detail}
+              </p>
+            ))}
             <table className={styles.table}>
               <tbody>
                 <tr>
@@ -120,11 +179,38 @@ export function BackupsSettings() {
                     )}
                   </td>
                 </tr>
+                <tr>
+                  <th>Prueba de restauración</th>
+                  <td>
+                    {s.restore_test ? (
+                      <>
+                        <Badge tone={s.restore_test.ok ? 'success' : 'danger'}>{s.restore_test.ok ? 'Correcta' : 'Falló'}</Badge>{' '}
+                        {formatDateTime(s.restore_test.at)} · {s.restore_test.file}
+                        <br />
+                        <span className={s.restore_test.ok ? styles.muted : styles.error}>
+                          {s.restore_test.ok && s.restore_test.rows
+                            ? `Se recuperaron ${s.restore_test.tables} tablas: ${Object.entries(s.restore_test.rows).map(([k, n]) => `${n} ${ROW_LABELS[k] ?? k}`).join(', ')}.`
+                            : s.restore_test.message}
+                        </span>
+                      </>
+                    ) : (
+                      'Todavía no se ha probado'
+                    )}
+                  </td>
+                </tr>
               </tbody>
             </table>
+            <p className={styles.muted}>
+              No basta con que diga «copia realizada»: cada copia se verifica al crearla (huella SHA-256 guardada aparte y lectura completa del archivo) y,
+              cada {s.config.testEveryDays || '—'} días, se restaura de verdad en una base de prueba aparte que luego se borra. La base de trabajo no se toca.
+              La copia queda fuera de Docker, en la carpeta de arriba: es independiente de la base.
+            </p>
             {!s.tools && <p className={styles.error}>Este servidor no tiene las herramientas de copia de PostgreSQL. En la instalación con Docker vienen incluidas.</p>}
             <div className={styles.filters}>
               <span />
+              <Button variant="secondary" icon={<FlaskConical size={16} />} loading={busy || s.running} disabled={!s.files.length || !s.tools} onClick={() => void restoreTest()}>
+                Probar restauración
+              </Button>
               <Button icon={<CloudUpload size={16} />} loading={busy || s.running} disabled={!s.writable || !s.tools} onClick={() => void backupNow()}>
                 Hacer copia ahora
               </Button>
@@ -153,13 +239,14 @@ export function BackupsSettings() {
                 <th>Fecha</th>
                 <th>Tipo</th>
                 <th>Tamaño</th>
+                <th>Verificación</th>
                 <th />
               </tr>
             </thead>
             <tbody>
               {s.files.length === 0 && (
                 <tr>
-                  <td colSpan={4} className={styles.muted}>Aún no hay copias.</td>
+                  <td colSpan={5} className={styles.muted}>Aún no hay copias.</td>
                 </tr>
               )}
               {s.files.map((f) => (
@@ -171,7 +258,19 @@ export function BackupsSettings() {
                   </td>
                   <td><Badge tone={KIND[f.kind]?.tone ?? 'neutral'}>{KIND[f.kind]?.label ?? f.kind}</Badge></td>
                   <td>{size(f.size)}</td>
+                  <td>
+                    {f.check ? (
+                      <span title={f.check.sha256 ? `SHA-256 ${f.check.sha256}` : f.check.message}>
+                        <Badge tone={f.check.ok ? 'success' : 'danger'}>{f.check.ok ? 'Verificada' : 'Dañada'}</Badge>
+                        <br />
+                        <span className={styles.muted}>{formatDateTime(f.check.at)}</span>
+                      </span>
+                    ) : (
+                      <span className={styles.muted}>Sin verificar</span>
+                    )}
+                  </td>
                   <td className={styles.actions}>
+                    <Button size="sm" variant="ghost" icon={<ShieldCheck size={14} />} loading={checking === f.name} onClick={() => void verify(f)}>Verificar</Button>
                     <Button size="sm" variant="secondary" icon={<RotateCcw size={14} />} onClick={() => setRestoring(f)}>Restaurar</Button>
                     <Button size="sm" variant="ghost" icon={<Download size={14} />} aria-label={`Descargar ${f.name}`} onClick={() => void download(f)} />
                     <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} aria-label={`Eliminar ${f.name}`} onClick={() => void remove(f)} />
@@ -193,12 +292,13 @@ function ScheduleForm({ config, onSaved }: { config: BackupStatus['config']; onS
   const [enabled, setEnabled] = useState(config.enabled);
   const [time, setTime] = useState(config.time);
   const [keep, setKeep] = useState(String(config.keep));
+  const [testEvery, setTestEvery] = useState(String(config.testEveryDays ?? 7));
   const [saving, setSaving] = useState(false);
 
   async function save() {
     setSaving(true);
     try {
-      await api.put('/api/backups/config', { enabled, time, keep: Number(keep) });
+      await api.put('/api/backups/config', { enabled, time, keep: Number(keep), testEveryDays: Number(testEvery) });
       toast('Programación guardada.', 'success');
       onSaved();
     } catch (error) {
@@ -228,6 +328,9 @@ function ScheduleForm({ config, onSaved }: { config: BackupStatus['config']; onS
         </Field>
         <Field label="Copias automáticas que se guardan" hint="Las más viejas se borran solas.">
           <Input type="number" min={3} max={365} value={keep} onChange={(e) => setKeep(e.target.value)} />
+        </Field>
+        <Field label="Probar restauración cada (días)" hint="0 = nunca. Se hace sola, en una base aparte.">
+          <Input type="number" min={0} max={90} value={testEvery} onChange={(e) => setTestEvery(e.target.value)} />
         </Field>
         <Button icon={<Save size={16} />} loading={saving} onClick={() => void save()}>Guardar</Button>
       </div>

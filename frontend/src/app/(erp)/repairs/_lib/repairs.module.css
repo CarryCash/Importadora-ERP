@@ -31,8 +31,16 @@
 .checklist { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 .checklist th, .checklist td { padding: 6px var(--space-2); border-bottom: 1px solid var(--line); text-align: left; }
 .checklist th { background: var(--surface-sunken); font-size: var(--text-xs); color: var(--text-muted); font-weight: var(--weight-semibold); }
-.checklist td.opt { width: 140px; text-align: center; }
-.checklist th.opt { width: 140px; text-align: center; white-space: nowrap; }
+.checklist td.opt { width: 92px; text-align: center; }
+.checklist th.opt { width: 92px; text-align: center; font-size: var(--text-xs); line-height: 1.2; }
+.checklist .method { width: 190px; }
+.checklist th.method { white-space: nowrap; }
+.subhead { margin: var(--space-2) 0 0; font-size: var(--text-sm); font-weight: 600; }
+.privacy { margin: 0; padding-left: 18px; display: grid; gap: 2px; font-size: var(--text-sm); color: var(--text-secondary, inherit); }
+.noticeCard { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--border-subtle, #d7dde6); border-radius: var(--radius-md); }
+.noticeHead { display: flex; justify-content: space-between; gap: var(--space-3); align-items: baseline; flex-wrap: wrap; }
+.hash { font-family: var(--font-mono, monospace); font-size: 11px; color: var(--text-muted, #64748b); word-break: break-all; }
+.correction { margin-left: var(--space-4); padding-left: var(--space-3); border-left: 3px solid var(--warning-fg, #b45309); }
 .checklist input { accent-color: var(--primary); }
 .ok { color: var(--success-fg); font-weight: var(--weight-semibold); }
 .bad { color: var(--danger-fg); font-weight: var(--weight-semibold); }
@@ -74,3 +82,4 @@
 .docList > button { width: 100%; justify-content: center; }
 .docRow { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); align-items: center; }
 .docRow > button:first-child { justify-content: flex-start; }
+.linkButton { background: none; border: 0; padding: 0; color: var(--primary, #17365d); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }

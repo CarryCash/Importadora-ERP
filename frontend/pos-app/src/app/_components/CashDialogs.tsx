@@ -519,6 +519,7 @@ export function CloseSessionDialog({
             <div className={styles.row}><span>+ Ventas en efectivo</span><span>{formatMoney(cash.cash_sales)}</span></div>
             {(cash.collections ?? 0) > 0 && <div className={styles.row}><span>+ Cobros de deudas</span><span>{formatMoney(cash.collections!)}</span></div>}
             {(cash.advances ?? 0) > 0 && <div className={styles.row}><span>+ Anticipos</span><span>{formatMoney(cash.advances!)}</span></div>}
+            {(cash.repairs ?? 0) > 0 && <div className={styles.row}><span>+ Servicio técnico</span><span>{formatMoney(cash.repairs!)}</span></div>}
             {(cash.other_in ?? 0) > 0 && <div className={styles.row}><span>+ Ingresos</span><span>{formatMoney(cash.other_in!)}</span></div>}
             {(cash.refunds ?? 0) > 0 && <div className={styles.row}><span>− Devoluciones</span><span>{formatMoney(cash.refunds!)}</span></div>}
             {(cash.other_out ?? 0) > 0 && <div className={styles.row}><span>− Egresos</span><span>{formatMoney(cash.other_out!)}</span></div>}

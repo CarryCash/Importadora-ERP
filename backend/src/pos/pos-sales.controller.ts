@@ -179,6 +179,7 @@ export class PosSalesController {
     return {
       ...base,
       credit_sales: await this.service.creditSalesEnabled(companyId),
+      repairs: await this.service.repairsEnabled(companyId),
       // D51: el límite de descuento de quien está en la caja y los límites por puesto (para Configuración).
       my_discount_limit: await this.policy.discountLimit(companyId, actor.userId, undefined, base.cashier_max_discount_percent),
       role_limits: await this.policy.roleLimits(companyId),

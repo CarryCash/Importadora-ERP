@@ -1,8 +1,26 @@
 import { BadRequestException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { spawn } from 'child_process';
+import { createHash } from 'crypto';
 import { createReadStream, promises as fs } from 'fs';
 import { join, resolve } from 'path';
-import { BackupConfig, DEFAULT_CONFIG, FILE_RE, fileNameFor, isDue, normalizeConfig, toPrune } from './backup-schedule';
+import { Client } from 'pg';
+import { DatabaseService } from '../database/database.service';
+import {
+  BackupConfig,
+  BackupState,
+  DEFAULT_CONFIG,
+  FILE_RE,
+  RestoreTest,
+  backupAlerts,
+  fileNameFor,
+  isDue,
+  normalizeConfig,
+  restoreTestDue,
+  toPrune,
+} from './backup-schedule';
+
+/** Tablas que la prueba de restauración cuenta para comprobar que hay datos. */
+const COUNTED_TABLES = ['companies', 'users', 'customers', 'products', 'sales', 'repair_orders', 'repair_photos'];
 
 /**
  * Copias de seguridad y nube (D86).
@@ -11,6 +29,10 @@ import { BackupConfig, DEFAULT_CONFIG, FILE_RE, fileNameFor, isDue, normalizeCon
  * carpeta de Windows (por defecto dentro de OneDrive, o una que Google Drive sincroniza): la app de
  * la nube la sube sola. El ERP no guarda claves de la nube. La configuración vive en la misma carpeta
  * (copias.json), así una restauración no la cambia.
+ *
+ * D88: cada copia se verifica al terminar (huella SHA-256 guardada aparte y lectura completa del archivo
+ * con pg_restore --list) y, cada N días, se restaura de verdad en una base de prueba aparte que luego se
+ * borra. Los resultados quedan en verificaciones.json y las fallas salen en las notificaciones.
  */
 @Injectable()
 export class BackupsService implements OnModuleInit, OnModuleDestroy {
@@ -22,6 +44,8 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
   readonly dir = resolve(process.env.BACKUP_DIR || join(process.cwd(), 'copias'));
   /** Cómo se ve la carpeta en Windows (solo para mostrarla). */
   readonly hostDir = process.env.BACKUP_HOST_DIR || this.dir;
+
+  constructor(private readonly db: DatabaseService) {}
 
   onModuleInit() {
     if (process.env.BACKUPS_DISABLED === 'true') return;
@@ -37,6 +61,37 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
 
   private configFile() {
     return join(this.dir, 'copias.json');
+  }
+
+  private stateFile() {
+    return join(this.dir, 'verificaciones.json');
+  }
+
+  async getState(): Promise<BackupState> {
+    try {
+      const s = JSON.parse(await fs.readFile(this.stateFile(), 'utf8'));
+      return { files: s?.files && typeof s.files === 'object' ? s.files : {}, last_failure: s?.last_failure ?? null, restore_test: s?.restore_test ?? null };
+    } catch {
+      return { files: {}, last_failure: null, restore_test: null };
+    }
+  }
+
+  private async updateState(fn: (s: BackupState) => void) {
+    const state = await this.getState();
+    fn(state);
+    await fs.mkdir(this.dir, { recursive: true });
+    await fs.writeFile(this.stateFile(), JSON.stringify(state, null, 2));
+    return state;
+  }
+
+  /** Alertas para las notificaciones del ERP. */
+  async alerts() {
+    try {
+      const [config, state, files] = await Promise.all([this.getConfig(), this.getState(), this.list()]);
+      return backupAlerts(config, state, files, new Date());
+    } catch {
+      return [];
+    }
   }
 
   async getConfig(): Promise<BackupConfig> {
@@ -72,15 +127,17 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async status() {
-    const [config, files, writable, tools] = await Promise.all([this.getConfig(), this.list(), this.writable(), this.toolsAvailable()]);
+    const [config, files, writable, tools, state] = await Promise.all([this.getConfig(), this.list(), this.writable(), this.toolsAvailable(), this.getState()]);
     return {
       folder: this.hostDir,
       writable,
       tools,
       running: this.running !== null,
       config,
-      last_error: this.lastError,
-      files,
+      last_error: this.lastError ?? (state.last_failure && !state.last_failure.ok ? { at: state.last_failure.at, message: state.last_failure.message ?? '' } : null),
+      files: files.map((f) => ({ ...f, check: state.files[f.name] ?? null })),
+      restore_test: state.restore_test ?? null,
+      alerts: backupAlerts(config, state, files, new Date()),
     };
   }
 
@@ -120,10 +177,12 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
     };
   }
 
-  private exec(cmd: string, args: string[]) {
+  private exec(cmd: string, args: string[], onStdout?: (chunk: string) => void) {
     return new Promise<void>((done, fail) => {
       const child = spawn(cmd, args, { env: this.dbEnv() });
       let stderr = '';
+      if (onStdout) child.stdout.on('data', (d) => onStdout(d.toString()));
+      else child.stdout.resume();
       child.stderr.on('data', (d) => (stderr = (stderr + d.toString()).slice(-4000)));
       child.on('error', (e) => fail(new Error(e.message.includes('ENOENT') ? `No se encontró ${cmd}. En Docker viene incluido; fuera de Docker instala las herramientas de PostgreSQL 16.` : e.message)));
       child.on('close', (code) => (code === 0 ? done() : fail(new Error(stderr.trim() || `${cmd} terminó con el código ${code}`))));
@@ -154,14 +213,131 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
     } catch (error) {
       await fs.unlink(temp).catch(() => undefined);
       this.lastError = { at: new Date().toISOString(), message: (error as Error).message };
+      await this.updateState((s) => (s.last_failure = { ok: false, at: this.lastError!.at, message: this.lastError!.message })).catch(() => undefined);
       throw new BadRequestException(`No se pudo hacer la copia: ${(error as Error).message}`);
     }
     this.lastError = null;
+    // Verificación inmediata: huella del archivo y lectura completa del contenido.
+    const check = await this.check(name);
+    await this.updateState((s) => {
+      s.files[name] = check;
+      s.last_failure = check.ok ? null : { ok: false, at: check.at, message: `La copia ${name} no pasó la verificación: ${check.message}` };
+    });
     const config = await this.getConfig();
-    for (const old of toPrune((await this.list()).map((f) => f.name), config.keep)) await fs.unlink(join(this.dir, old)).catch(() => undefined);
+    for (const old of toPrune((await this.list()).map((f) => f.name), config.keep)) await this.deleteFile(old);
     const stat = await fs.stat(final);
-    this.logger.log(`Copia de seguridad creada: ${name}`);
-    return { name, size: stat.size };
+    this.logger.log(`Copia de seguridad creada: ${name} (${check.ok ? 'verificada' : 'NO pasó la verificación'})`);
+    return { name, size: stat.size, verified: check.ok, sha256: check.sha256 };
+  }
+
+  private async sha256(path: string) {
+    const hash = createHash('sha256');
+    await new Promise<void>((done, fail) => createReadStream(path).on('data', (c) => hash.update(c)).on('end', () => done()).on('error', fail));
+    return hash.digest('hex');
+  }
+
+  /**
+   * Comprueba una copia: la huella SHA-256 debe coincidir con la guardada al crearla (si se dañó en el
+   * disco o en la nube, cambia) y pg_restore debe poder leer el índice completo del archivo.
+   */
+  private async check(name: string): Promise<{ ok: boolean; at: string; sha256?: string; message?: string }> {
+    const path = this.safePath(name);
+    const at = new Date().toISOString();
+    try {
+      const sha = await this.sha256(path);
+      const sidecar = `${path}.sha256`;
+      const saved = await fs.readFile(sidecar, 'utf8').then((t) => t.trim().split(/\s+/)[0]).catch(() => null);
+      if (saved && saved !== sha) return { ok: false, at, sha256: sha, message: 'La huella SHA-256 no coincide con la de la copia original: el archivo cambió o se dañó.' };
+      if (!saved) await fs.writeFile(sidecar, `${sha}  ${name}\n`);
+      let entries = 0;
+      await this.exec(this.tool('pg_restore'), ['--list', path], (chunk) => (entries += (chunk.match(/^\d+;/gm) ?? []).length));
+      if (entries < 10) return { ok: false, at, sha256: sha, message: 'El archivo casi no tiene contenido.' };
+      return { ok: true, at, sha256: sha, message: `${entries} elementos legibles.` };
+    } catch (error) {
+      return { ok: false, at, message: (error as Error).message };
+    }
+  }
+
+  /** Verifica una copia a pedido (botón «Verificar»). */
+  async verify(name: string) {
+    await fs.access(this.safePath(name)).catch(() => {
+      throw new NotFoundException('No existe esa copia.');
+    });
+    const result = await this.check(name);
+    await this.updateState((s) => (s.files[name] = result));
+    return result;
+  }
+
+  /**
+   * Prueba de restauración real: restaura la copia en una base aparte (…_prueba_restauracion), cuenta
+   * tablas y filas, y la borra. La base de trabajo no se toca.
+   */
+  async restoreTest(name?: string): Promise<RestoreTest> {
+    if (this.running) throw new BadRequestException('Ya hay una copia o restauración en curso. Espera a que termine.');
+    const file = name ?? (await this.list())[0]?.name;
+    if (!file) throw new BadRequestException('Aún no hay copias para probar.');
+    const path = this.safePath(file);
+    await fs.access(path).catch(() => {
+      throw new NotFoundException('No existe esa copia.');
+    });
+    const job = this.runRestoreTest(file, path);
+    this.running = job;
+    try {
+      return await job;
+    } finally {
+      this.running = null;
+    }
+  }
+
+  private async runRestoreTest(file: string, path: string): Promise<RestoreTest> {
+    const scratch = `${this.dbEnv().PGDATABASE}_prueba_restauracion`.slice(0, 63);
+    const quoted = `"${scratch.replace(/"/g, '')}"`;
+    const at = new Date().toISOString();
+    let result: RestoreTest;
+    try {
+      const check = await this.check(file);
+      if (!check.ok) throw new Error(check.message ?? 'La copia no pasó la verificación.');
+      await this.db.query(`DROP DATABASE IF EXISTS ${quoted}`);
+      await this.db.query(`CREATE DATABASE ${quoted}`);
+      try {
+        await this.exec(this.tool('pg_restore'), ['--no-owner', '--no-privileges', '--exit-on-error', `--dbname=${scratch}`, path]);
+        const env = this.dbEnv();
+        const client = new Client({ host: env.PGHOST, port: Number(env.PGPORT), user: env.PGUSER, password: env.PGPASSWORD, database: scratch });
+        await client.connect();
+        try {
+          const tables = (await client.query(`SELECT COUNT(*)::int AS n FROM information_schema.tables WHERE table_schema = 'public'`)).rows[0].n;
+          const rows: Record<string, number> = {};
+          for (const t of COUNTED_TABLES) {
+            const exists = (await client.query(`SELECT to_regclass($1) IS NOT NULL AS ok`, [`public.${t}`])).rows[0].ok;
+            if (exists) rows[t] = (await client.query(`SELECT COUNT(*)::int AS n FROM ${t}`)).rows[0].n;
+          }
+          if (!rows.companies) throw new Error('La copia se restauró pero no tiene empresas: no sirve para recuperar el ERP.');
+          result = { ok: true, at, file, tables, rows, message: `Restaurada en una base de prueba: ${tables} tablas.` };
+        } finally {
+          await client.end().catch(() => undefined);
+        }
+      } finally {
+        await this.db.query(`DROP DATABASE IF EXISTS ${quoted}`).catch(() => undefined);
+      }
+    } catch (error) {
+      const msg = (error as Error).message;
+      result = {
+        ok: false,
+        at,
+        file,
+        message: /permission denied to create database|permiso denegado para crear/i.test(msg) ? 'El usuario de la base no puede crear la base de prueba (necesita permiso CREATEDB).' : msg,
+      };
+    }
+    await this.updateState((s) => (s.restore_test = result));
+    if (result.ok) this.logger.log(`Prueba de restauración correcta: ${file}`);
+    else this.logger.error(`Prueba de restauración fallida (${file}): ${result.message}`);
+    return result;
+  }
+
+  private async deleteFile(name: string) {
+    await fs.unlink(join(this.dir, name)).catch(() => undefined);
+    await fs.unlink(join(this.dir, `${name}.sha256`)).catch(() => undefined);
+    await this.updateState((s) => delete s.files[name]).catch(() => undefined);
   }
 
   private safePath(name: string) {
@@ -208,9 +384,10 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
   }
 
   async remove(name: string) {
-    await fs.unlink(this.safePath(name)).catch(() => {
+    await fs.access(this.safePath(name)).catch(() => {
       throw new NotFoundException('No existe esa copia.');
     });
+    await this.deleteFile(name);
     return { deleted: name };
   }
 
@@ -221,6 +398,7 @@ export class BackupsService implements OnModuleInit, OnModuleDestroy {
       const autos = (await this.list()).filter((f) => f.kind === 'auto');
       const last = autos[0] ? new Date(autos[0].created_at) : null;
       if (isDue(config, new Date(), last)) await this.create('auto');
+      else if (!this.running && restoreTestDue(config, (await this.getState()).restore_test, new Date()) && (await this.list()).length) await this.restoreTest();
     } catch (error) {
       this.logger.error(`Copia automática fallida: ${(error as Error).message}`);
     }

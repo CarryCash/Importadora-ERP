@@ -108,6 +108,7 @@ En **Configuración → Copias y nube**:
 - El ERP hace una copia completa de la información todos los días a la hora que elijas (si a esa hora la PC estaba apagada, la hace al volver a prenderla) y también con el botón **Hacer copia ahora**.
 - Las copias se guardan en la carpeta elegida al instalar. Si está dentro de OneDrive, se suben solas a la nube. Con Google Drive: instala «Google Drive para escritorio» → Preferencias → Mi computadora → Agregar carpeta.
 - Desde la misma pantalla se descarga o se **restaura** una copia. Antes de restaurar, el ERP guarda una copia del estado actual.
+- Cada copia se **verifica** al crearla (huella SHA-256 y lectura completa) y cada 7 días el ERP **prueba restaurarla** en una base aparte que luego borra (también con el botón **Probar restauración**). Si una copia falla, está dañada, tiene más de 2 días o la prueba falla, aparece en las notificaciones del administrador.
 - Las copias tienen todos los datos del negocio: no compartas esa carpeta.
 
 **Si la PC se daña:** instala el ERP en otra PC con `Instalar-ERP.bat`, elige la misma carpeta de la nube (el instalador encuentra `ERP-claves.env` y ofrece usar esas claves), crea un administrador temporal y restaura la última copia desde **Copias y nube**.
@@ -116,12 +117,14 @@ En **Configuración → Copias y nube**:
 
 Se enciende en **Configuración → Funciones** (o eligiendo el tipo de negocio «Celulares y servicio técnico») y aparece en el menú como **Servicio técnico**:
 
-1. **Recibir equipo**: cliente con su WhatsApp, equipo e IMEI, revisión de cómo llega, fotos, condiciones y firma. Se imprime la orden con un código QR para el cliente y para pegar en el equipo.
-2. Al abrirlo, **Registrar hallazgo** con fotos (batería inflada, humedad…). Queda con fecha y hora y no se puede cambiar ni borrar.
-3. **Avisar al cliente por WhatsApp**: se abre el chat con el mensaje listo y se descarga el informe en PDF para adjuntarlo. Luego se registra la respuesta del cliente.
-4. **Entregar**: precio final y garantía; se imprime el acta de entrega para que el cliente firme.
+1. **Recibir equipo**: cliente con su WhatsApp, equipo e IMEI, revisión de cómo llega (a la vista o con una prueba), fotos, condiciones y aviso de privacidad. Sin firma: la orden lleva la constancia de quién recibió y cuándo, y un código QR para pegar en el equipo. Nunca se anota el PIN ni el patrón.
+2. Al abrirlo, **Registrar hallazgo** con fotos (batería inflada, humedad…). Queda con fecha y hora y no se puede cambiar ni borrar; si algo quedó mal se agrega una corrección.
+3. **Avisar al cliente**: se guarda el PDF exacto enviado, a qué número y quién avisó («Aviso registrado»), y aparte cuando el cliente confirma que lo recibió. Luego se registra su respuesta con el medio, el precio autorizado y la captura del chat.
+4. **Entregar**: precio final y garantía (7 días por defecto, contados desde la entrega); el acta lleva quién retiró, quién entregó y la fecha de vencimiento.
 
-Las condiciones y los días de garantía se cambian en **Servicio técnico → Condiciones y garantía**. Para buscar una orden se escanea su QR o se escribe el número, el WhatsApp o el IMEI.
+En la **Caja** (*Más → Servicio técnico*) la cajera recibe el equipo con lo mínimo (nombre, teléfono opcional, equipo, trabajo, valor y abono o pago total) e imprime la etiqueta para pegar en el equipo y el comprobante del cliente; ahí mismo busca todos los equipos de un cliente y los entrega cobrando el saldo. El técnico completa la revisión en el ERP.
+
+Las condiciones, los días de garantía, el aviso de privacidad y los trabajos rápidos de la Caja se cambian en **Servicio técnico → Condiciones y garantía**. Para buscar una orden se escanea su QR o se escribe el número, el WhatsApp o el IMEI.
 
 Guía completa de la ventana: [docs/servicio-tecnico/README.md](docs/servicio-tecnico/README.md).
 

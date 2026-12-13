@@ -17,6 +17,7 @@ import { CustomersService } from '../customers/customers.service';
 import { PosActor, PosRepository } from './pos.repository';
 import { PosPolicyService } from './pos-policy.service';
 import { collect, createReceivable, creditSalesEnabled, customerCredit } from '../finance/receivables';
+import { readFeatures } from '../company/business-features';
 import { resolvePrices } from '../products/price-engine';
 import { marginIssues, marginText } from './pos-margin';
 import { PosConfigService } from './pos-config.service';
@@ -602,6 +603,12 @@ export class PosSalesService {
 
   creditSalesEnabled(companyId: string) {
     return creditSalesEnabled(this.db, companyId);
+  }
+
+  /** D89: la caja muestra «Servicio técnico» solo si la función está encendida. */
+  async repairsEnabled(companyId: string) {
+    const r = await this.db.query(`SELECT settings FROM company_settings WHERE company_id = $1`, [companyId]);
+    return readFeatures(r.rows[0]?.settings).repairs;
   }
 
   /** Cupo del cliente para la caja: si la empresa vende a crédito, cuánto tiene disponible y lo que debe. */
