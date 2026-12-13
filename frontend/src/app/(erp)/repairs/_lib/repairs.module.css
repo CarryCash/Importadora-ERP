@@ -1,4 +1,8 @@
-/* Servicio técnico (D87). Estilo de escritorio, igual que las demás pantallas del ERP. */
+/* Servicio técnico (D87). Estilo de escritorio, igual que las demás pantallas del ERP (mismo esquema que Clientes). */
+.page { display: grid; gap: var(--space-5); padding: var(--space-6); max-width: 1400px; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: var(--space-3); }
+.listFilters { display: grid; grid-template-columns: minmax(280px, 2fr) minmax(200px, 1fr); gap: var(--space-3); align-items: end; }
+@media (max-width: 900px) { .listFilters { grid-template-columns: 1fr; } }
 .stack { display: grid; gap: var(--space-4); }
 .panel { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
 .panel h2, .panel h3 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-semibold); }
@@ -9,11 +13,13 @@
 .filter { padding: 5px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-secondary); font-size: var(--text-sm); cursor: pointer; }
 .filter[aria-pressed='true'] { border-color: var(--brand-border); background: var(--brand-surface); color: var(--brand-text); font-weight: var(--weight-semibold); }
 .filter span { margin-left: 6px; color: var(--text-muted); font-size: var(--text-xs); }
-.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
-.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-3); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); align-items: start; }
+.grid3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
+@media (max-width: 900px) { .grid3 { grid-template-columns: 1fr 1fr; } }
 .layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-4); align-items: start; }
 @media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } }
 .muted { color: var(--text-muted); font-size: var(--text-xs); }
+.nowrap { white-space: nowrap; }
 .small { font-size: var(--text-sm); }
 .error { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--danger-bg); color: var(--danger-fg); font-size: var(--text-sm); }
 .notice { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--warning-bg); color: var(--warning-fg); font-size: var(--text-sm); }
@@ -25,7 +31,8 @@
 .checklist { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
 .checklist th, .checklist td { padding: 6px var(--space-2); border-bottom: 1px solid var(--line); text-align: left; }
 .checklist th { background: var(--surface-sunken); font-size: var(--text-xs); color: var(--text-muted); font-weight: var(--weight-semibold); }
-.checklist td.opt { width: 92px; text-align: center; }
+.checklist td.opt { width: 140px; text-align: center; }
+.checklist th.opt { width: 140px; text-align: center; white-space: nowrap; }
 .checklist input { accent-color: var(--primary); }
 .ok { color: var(--success-fg); font-weight: var(--weight-semibold); }
 .bad { color: var(--danger-fg); font-weight: var(--weight-semibold); }
@@ -62,3 +69,8 @@
 .radioRow { display: flex; flex-wrap: wrap; gap: var(--space-4); font-size: var(--text-sm); }
 .radioRow label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
 .checkLine { display: inline-flex; gap: 8px; align-items: center; font-size: var(--text-sm); cursor: pointer; }
+
+.docList { display: grid; gap: var(--space-2); }
+.docList > button { width: 100%; justify-content: center; }
+.docRow { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); align-items: center; }
+.docRow > button:first-child { justify-content: flex-start; }

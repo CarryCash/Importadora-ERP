@@ -64,8 +64,8 @@ function RepairDetailView() {
   };
 
   const o = order.data;
-  if (order.error) return <p className={styles.error}>{order.error.message}</p>;
-  if (!o) return <Skeleton height={320} />;
+  if (order.error) return <main className={`dashboard-content ${styles.page}`}><p className={styles.error}>{order.error.message}</p></main>;
+  if (!o) return <main className={`dashboard-content ${styles.page}`}><Skeleton height={320} /></main>;
 
   const open = ['received', 'diagnosing', 'waiting_approval', 'repairing', 'ready'].includes(o.status);
   const device = `${o.brand} ${o.model}`;
@@ -132,7 +132,7 @@ function RepairDetailView() {
   const checklist = meta.data?.checklist ?? [];
 
   return (
-    <div className={styles.stack}>
+    <main className={`dashboard-content ${styles.page}`}>
       <PageHeader
         eyebrow="Servicio técnico"
         title={`${o.number} · ${device}`}
@@ -240,7 +240,7 @@ function RepairDetailView() {
           {canManage && open && (
             <section className={styles.panel}>
               <h3>Siguiente paso</h3>
-              <div className={styles.stack}>
+              <div className={styles.docList}>
                 {o.status === 'waiting_approval' && (
                   <Button icon={<CheckCircle2 size={16} />} onClick={() => setApprovalOpen(true)}>Registrar respuesta del cliente</Button>
                 )}
@@ -258,15 +258,15 @@ function RepairDetailView() {
 
           <section className={styles.panel}>
             <h3>Documentos</h3>
-            <div className={styles.stack}>
+            <div className={styles.docList}>
               {(['intake', 'report', ...(open ? [] : ['delivery'])] as RepairPdf[]).map((d) => (
-                <div key={d} className={styles.actionsRow}>
-                  <Button size="sm" variant="secondary" icon={<Printer size={14} />} onClick={() => pdf(d, 'open')}>{PDF_NAMES[d]}</Button>
+                <div key={d} className={styles.docRow}>
+                  <Button size="sm" variant="secondary" block icon={<Printer size={14} />} onClick={() => pdf(d, 'open')}>{PDF_NAMES[d]}</Button>
                   <Button size="sm" variant="ghost" icon={<FileDown size={14} />} onClick={() => pdf(d, 'download')} aria-label={`Descargar ${PDF_NAMES[d]}`}>PDF</Button>
                 </div>
               ))}
               {o.whatsapp && (
-                <Button size="sm" variant="ghost" icon={<MessageCircle size={14} />} onClick={() => whatsapp(`Hola ${firstName}, le escribimos por su ${device} (orden ${o.number}).`, null)}>
+                <Button size="sm" variant="ghost" block icon={<MessageCircle size={14} />} onClick={() => whatsapp(`Hola ${firstName}, le escribimos por su ${device} (orden ${o.number}).`, null)}>
                   Abrir chat de WhatsApp
                 </Button>
               )}
@@ -296,7 +296,7 @@ function RepairDetailView() {
       )}
       {approvalOpen && <ApprovalDialog order={o} onClose={() => setApprovalOpen(false)} onSaved={reload} />}
       {deliverOpen && <DeliverDialog outcome={deliverOpen} order={o} onClose={() => setDeliverOpen(null)} onSaved={() => { reload(); pdf('delivery', 'open'); }} />}
-    </div>
+    </main>
   );
 }
 

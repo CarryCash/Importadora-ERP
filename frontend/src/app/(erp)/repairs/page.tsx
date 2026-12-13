@@ -1,10 +1,10 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { FileSignature, Plus, ScanLine } from 'lucide-react';
+import { FileSignature, Plus } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
-import { Badge, Button, DataTable, Dialog, Field, Input, PageHeader, Textarea, useFeedback, type Column } from '@/components/ui';
+import { Badge, Button, DataTable, Dialog, Field, Input, KpiCard, PageHeader, Select, Textarea, useFeedback, type Column } from '@/components/ui';
 import { api, ApiError } from '@/lib/api/client';
 import { invalidate, useApiQuery } from '@/lib/api/query';
 import { formatDateTime, formatMoney } from '@/lib/format';
@@ -33,14 +33,21 @@ export default function RepairsPage() {
   const list = useApiQuery<{ items: RepairListItem[]; counts: Record<string, number> }>(`/api/repairs?status=${filter}&q=${encodeURIComponent(query)}`, { staleTime: 5_000 });
   const counts = list.data?.counts ?? {};
 
+  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const apply = (value: string) => {
+    // Lector de QR o de código de barras: escribe el número de la orden y Enter.
+    if (ORDER_NUMBER.test(value)) setFilter('all');
+    setQuery(value);
+  };
+  const onSearch = (value: string) => {
+    setSearch(value);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    searchTimer.current = setTimeout(() => apply(value.trim()), 350);
+  };
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
-    const value = search.trim();
-    // Lector de QR o de código de barras: escribe el número de la orden y Enter.
-    if (ORDER_NUMBER.test(value)) {
-      setFilter('all');
-    }
-    setQuery(value);
+    if (searchTimer.current) clearTimeout(searchTimer.current);
+    apply(search.trim());
   };
 
   const rows = list.data?.items ?? [];
@@ -51,74 +58,78 @@ export default function RepairsPage() {
   }, [scanned, router]);
 
   const columns: Column<RepairListItem>[] = [
-    { key: 'number', header: 'Orden', render: (r) => <strong>{r.number}</strong>, sortValue: (r) => r.number },
-    { key: 'created_at', header: 'Recibido', render: (r) => formatDateTime(r.created_at), sortValue: (r) => r.created_at },
+    { key: 'number', header: 'Orden', render: (r) => (<><strong className={styles.nowrap}>{r.number}</strong><div className={`${styles.muted} ${styles.nowrap}`}>{formatDateTime(r.created_at)}</div></>), sortValue: (r) => r.number },
     { key: 'customer_name', header: 'Cliente', render: (r) => (<><div>{r.customer_name}</div><div className={styles.muted}>{r.contact_phone}</div></>), sortValue: (r) => r.customer_name },
-    { key: 'device', header: 'Equipo', render: (r) => (<><div>{r.brand} {r.model}</div>{r.imei && <div className={styles.muted}>{r.imei}</div>}</>), sortValue: (r) => `${r.brand} ${r.model}` },
-    { key: 'issue', header: 'Falla reportada', render: (r) => <span className={styles.small}>{r.reported_issue.length > 70 ? `${r.reported_issue.slice(0, 70)}…` : r.reported_issue}</span> },
+    { key: 'device', header: 'Equipo', render: (r) => (<><div className={styles.nowrap}>{r.brand} {r.model}</div>{r.imei && <div className={styles.muted}>{r.imei}</div>}</>), sortValue: (r) => `${r.brand} ${r.model}` },
+    { key: 'issue', header: 'Falla reportada', render: (r) => (<><div className={styles.small}>{r.reported_issue.length > 60 ? `${r.reported_issue.slice(0, 60)}…` : r.reported_issue}</div>{r.technician_name && <div className={styles.muted}>Técnico: {r.technician_name}</div>}</>) },
     { key: 'findings', header: 'Hallazgos', align: 'center', render: (r) => (r.findings ? <Badge tone="warning">{r.findings}</Badge> : '—'), sortValue: (r) => r.findings },
-    { key: 'technician', header: 'Técnico', render: (r) => r.technician_name ?? '—' },
-    { key: 'price', header: 'Precio', align: 'right', render: (r) => formatMoney(r.final_price ?? r.estimated_price), sortValue: (r) => Number(r.final_price ?? r.estimated_price ?? 0) },
-    { key: 'status', header: 'Estado', render: (r) => <Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge>, sortValue: (r) => r.status },
+    { key: 'price', header: 'Precio', align: 'right', render: (r) => <span className={styles.nowrap}>{formatMoney(r.final_price ?? r.estimated_price)}</span>, sortValue: (r) => Number(r.final_price ?? r.estimated_price ?? 0) },
+    { key: 'status', header: 'Estado', render: (r) => <span className={styles.nowrap}><Badge tone={STATUS[r.status].tone}>{STATUS[r.status].label}</Badge></span>, sortValue: (r) => r.status },
   ];
 
   const countFor = (f: (typeof FILTERS)[number]) => (f.statuses ? f.statuses.reduce((s, k) => s + (counts[k] ?? 0), 0) : Object.values(counts).reduce((s, n) => s + n, 0));
 
   return (
-    <div className={styles.stack}>
+    <main className={`dashboard-content ${styles.page}`}>
       <PageHeader
+        eyebrow="Gestión empresarial"
         title="Servicio técnico"
-        description="Equipos recibidos para reparar: estado al recibirlos con fotos y firma, hallazgos, aviso al cliente y entrega con garantía."
+        description="Equipos recibidos para reparar, con fotos, hallazgos, aviso al cliente y garantía."
         actions={
-          <>
-            {canManage && (
-              <Button variant="secondary" icon={<FileSignature size={16} />} onClick={() => setConditionsOpen(true)}>
+          canManage && (
+            <>
+              <Button variant="ghost" icon={<FileSignature size={16} />} onClick={() => setConditionsOpen(true)}>
                 Condiciones y garantía
               </Button>
-            )}
-            {canManage && (
               <Button icon={<Plus size={16} />} onClick={() => router.push('/repairs/new')}>
                 Recibir equipo
               </Button>
-            )}
-          </>
+            </>
+          )
         }
       />
 
-      <section className={styles.panel}>
-        <form className={styles.toolbar} onSubmit={submit}>
-          <div className={styles.grow}>
-            <Field label="Buscar" hint="Número de orden, cliente, WhatsApp, IMEI o modelo. También puede escanear el QR de la orden o de la etiqueta del equipo.">
-              <Input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="OS-000123, 0991234567, iPhone 11…" autoFocus />
-            </Field>
-          </div>
-          <Button type="submit" variant="secondary" icon={<ScanLine size={16} />}>
-            Buscar
-          </Button>
-        </form>
-        <div className={styles.filters} role="group" aria-label="Filtrar por estado">
-          {FILTERS.map((f) => (
-            <button key={f.key} type="button" className={styles.filter} aria-pressed={filter === f.key} onClick={() => setFilter(f.key)}>
-              {f.label}
-              <span>{countFor(f)}</span>
-            </button>
-          ))}
-        </div>
-        {list.error && <p className={styles.error}>{list.error.message}</p>}
-        <DataTable
-          caption="Órdenes de servicio técnico"
-          columns={columns}
-          rows={rows}
-          getRowKey={(r) => r.id}
-          loading={list.loading}
-          emptyTitle={query ? 'No hay órdenes con esa búsqueda' : 'No hay equipos en este estado'}
-          emptyDescription={canManage && !query ? 'Use «Recibir equipo» cuando un cliente deje un celular.' : undefined}
-          onRowClick={(r) => router.push(`/repairs/${r.id}`)}
-        />
-      </section>
+      <div className={styles.kpis}>
+        <KpiCard label="En el local" value={countFor(FILTERS[0])} hint="Recibidos sin entregar" />
+        <KpiCard label="Esperando aprobación" value={counts.waiting_approval ?? 0} hint="Clientes por responder" />
+        <KpiCard label="Listos para retirar" value={counts.ready ?? 0} hint="Avisar al cliente" />
+        <KpiCard label="Entregados" value={counts.delivered ?? 0} hint="Con acta y garantía" />
+      </div>
+
+      <form className={styles.listFilters} onSubmit={submit}>
+        <Field label="Buscar">
+          <Input
+            value={search}
+            onChange={(e) => onSearch(e.target.value)}
+            placeholder="Orden, cliente, WhatsApp, IMEI o modelo (o escanee el QR)"
+            autoFocus
+          />
+        </Field>
+        <Field label="Estado">
+          <Select value={filter} onChange={(e) => setFilter(e.target.value)}>
+            {FILTERS.map((f) => (
+              <option key={f.key} value={f.key}>
+                {f.label} ({countFor(f)})
+              </option>
+            ))}
+          </Select>
+        </Field>
+      </form>
+
+      {list.error && <p className={styles.error}>{list.error.message}</p>}
+      <DataTable
+        caption="Órdenes de servicio técnico"
+        columns={columns}
+        rows={rows}
+        getRowKey={(r) => r.id}
+        loading={list.loading}
+        emptyTitle={query ? 'No hay órdenes con esa búsqueda' : 'No hay equipos en este estado'}
+        emptyDescription={canManage && !query ? 'Use «Recibir equipo» cuando un cliente deje un celular.' : undefined}
+        onRowClick={(r) => router.push(`/repairs/${r.id}`)}
+      />
 
       {conditionsOpen && <ConditionsDialog onClose={() => setConditionsOpen(false)} />}
-    </div>
+    </main>
   );
 }
 

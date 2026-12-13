@@ -121,7 +121,7 @@ export default function NewRepairPage() {
   const conditions = (m?.settings.conditions ?? '').split('\n').filter((l) => l.trim());
 
   return (
-    <div className={styles.stack}>
+    <main className={`dashboard-content ${styles.page}`}>
       <PageHeader
         title="Recibir equipo"
         eyebrow="Servicio técnico"
@@ -230,7 +230,7 @@ export default function NewRepairPage() {
           <thead>
             <tr>
               <th>Punto</th>
-              {Object.entries(m?.check_values ?? {}).map(([k, label]) => <th key={k} style={{ textAlign: 'center' }}>{label}</th>)}
+              {Object.entries(m?.check_values ?? {}).map(([k, label]) => <th key={k} className={styles.opt}>{label}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -298,6 +298,6 @@ export default function NewRepairPage() {
           {saving ?? 'Guardar e imprimir orden'}
         </Button>
       </div>
-    </div>
+    </main>
   );
 }
