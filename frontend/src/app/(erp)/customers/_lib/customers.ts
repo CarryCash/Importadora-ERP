@@ -32,6 +32,7 @@ export interface Customer {
   payment_terms: number;
   special_notes: string | null;
   is_active: boolean;
+  anonymized_at?: string | null;
   balance: number | string;
   overdue_count?: number;
   last_order_date: string | null;

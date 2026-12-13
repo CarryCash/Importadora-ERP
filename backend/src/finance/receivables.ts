@@ -1,4 +1,5 @@
 import { assertAttachment, claimOperation, readPaymentDetails } from '../pos/payment-details';
+import { queueWebhook } from '../webhooks/webhook-outbox';
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common';
 
 /*
@@ -141,5 +142,7 @@ export async function collect(client: Db, data: {
       details.bank_name, details.card_brand, details.card_last4, details.authorization_code, details.card_batch, details.card_terminal, details.attachment_id])).rows[0];
   if (method !== 'return') await claimOperation(client, data.companyId, method, details, { type: 'collection', id: payment.id, label: `el cobro ${payment.payment_number}` }, methodName);
   const after = await refreshReceivable(client, rec.id);
+  // Webhook (D81): cobros reales (no los descuentos por devolución).
+  if (method !== 'return') await queueWebhook(client, data.companyId, 'payment.received', payment.id, { inTransaction: true });
   return { payment_id: payment.id as string, payment_number: payment.payment_number as string, document_number: rec.document_number as string, customer_id: rec.customer_id as string, amount, method, ...after! };
 }

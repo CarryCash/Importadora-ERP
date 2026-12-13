@@ -37,6 +37,9 @@ export const CONFIG_MODULES: ModuleDef[] = [
   { key: 'treasury', label: 'Tesorería', actions: ['cashflow.config', 'cashflow.fixed'], paths: ['/api/treasury/cashflow/settings', '/api/treasury/cashflow/recurring%'] },
   { key: 'users', label: 'Usuarios y permisos', actions: [], paths: ['/api/users/:id', '/api/security/departments%', '/api/security/users/%', '/api/security/roles%', '/api/security/permissions%'] },
   { key: 'plugins', label: 'Plugins', actions: [], paths: ['/api/plugins%'] },
+  { key: 'privacy', label: 'Protección de datos', actions: ['privacy.settings'], paths: [] },
+  { key: 'features', label: 'Tipo de negocio y funciones', actions: ['company.features'], paths: [] },
+  { key: 'integrations', label: 'Integraciones (webhooks)', actions: ['webhook.create', 'webhook.update', 'webhook.delete', 'webhook.secret'], paths: [] },
 ];
 
 const METHODS = ['POST', 'PATCH', 'PUT', 'DELETE'];

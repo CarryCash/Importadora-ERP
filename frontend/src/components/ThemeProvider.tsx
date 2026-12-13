@@ -25,6 +25,10 @@ interface WorkspacePreferences {
   brandColor: string;
   actionColor: string;
   enabledModules: string[];
+  /** Funciones opcionales de la empresa (D82). Sin dato: encendidas. */
+  features?: Partial<Record<'suppliers' | 'finance' | 'logistics' | 'imports' | 'creditSales' | 'integrations', boolean>>;
+  businessType?: string | null;
+  setupCompletedAt?: string | null;
 }
 
 const defaultPreferences: WorkspacePreferences = {
@@ -108,6 +112,9 @@ export default function ThemeProvider({ children }: { children: React.ReactNode 
           enabledModules: Array.isArray(settings.enabledModules)
             ? settings.enabledModules
             : defaultSidebarModules,
+          features: settings.features ?? undefined,
+          businessType: settings.businessType ?? null,
+          setupCompletedAt: settings.setupCompletedAt ?? null,
         };
         setPreferences(nextPreferences);
         document.documentElement.style.setProperty('--brand-bg', nextPreferences.brandColor);

@@ -1,5 +1,8 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { CompanyRepository } from './company.repository';
+import { DatabaseService } from '../database/database.service';
+import { BUSINESS_TYPES, BusinessType, dependencyProblem, FEATURE_KEYS, FEATURES, FeatureMap, featuresToSettings, readFeatures } from './business-features';
+import { FeaturesGuard } from './features.guard';
 
 /**
  * Módulos que la empresa puede mostrar u ocultar en el menú (D43). Se aceptan también los que
@@ -12,12 +15,63 @@ const allowedModules = new Set([
 
 @Injectable()
 export class CompanyService {
-  constructor(private readonly repository: CompanyRepository) {}
+  constructor(private readonly repository: CompanyRepository, private readonly db: DatabaseService) {}
 
   async getSettings(companyId: string) {
-    const settings = await this.repository.getSettings(companyId);
-    if (!settings) throw new NotFoundException('No se encontró la empresa activa.');
-    return settings;
+    const row = await this.repository.getSettings(companyId);
+    if (!row) throw new NotFoundException('No se encontró la empresa activa.');
+    const { rawSettings, ...settings } = row;
+    const features = readFeatures(rawSettings);
+    return {
+      ...settings,
+      creditSales: features.creditSales,
+      features,
+      businessType: (rawSettings?.businessType as BusinessType | undefined) ?? null,
+      setupCompletedAt: (rawSettings?.setupCompletedAt as string | undefined) ?? null,
+    };
+  }
+
+  /** Configuración → Funciones (D82): tipo de negocio, funciones con su explicación y dependencias. */
+  async getFeatures(companyId: string) {
+    const s = await this.getSettings(companyId);
+    return { businessType: s.businessType, setupCompletedAt: s.setupCompletedAt, features: s.features, catalog: FEATURES, types: BUSINESS_TYPES };
+  }
+
+  /**
+   * Guarda el tipo de negocio y las funciones. Apagar no borra datos: solo bloquea las pantallas y el API
+   * de esa función hasta que se vuelva a encender. `completeSetup` marca terminado el asistente inicial.
+   */
+  async saveFeatures(companyId: string, actorId: string, input: Record<string, unknown>) {
+    const type = input.businessType;
+    if (!BUSINESS_TYPES.some((t) => t.key === type)) throw new BadRequestException('Elige el tipo de negocio.');
+    const raw = input.features as Record<string, unknown> | undefined;
+    if (!raw || typeof raw !== 'object') throw new BadRequestException('Indica qué funciones usa la empresa.');
+    const unknown = Object.keys(raw).find((k) => !FEATURE_KEYS.includes(k as never));
+    if (unknown) throw new BadRequestException(`La función «${unknown}» no existe.`);
+    const before = await this.getSettings(companyId);
+    const map = { ...before.features } as FeatureMap;
+    for (const key of FEATURE_KEYS) if (raw[key] !== undefined) {
+      if (typeof raw[key] !== 'boolean') throw new BadRequestException('Cada función va encendida o apagada.');
+      map[key] = raw[key];
+    }
+    const problem = dependencyProblem(map);
+    if (problem) throw new BadRequestException(problem);
+    const current = (await this.db.query('SELECT settings FROM company_settings WHERE company_id = $1', [companyId])).rows[0]?.settings ?? {};
+    const patch: Record<string, unknown> = { ...featuresToSettings(map, current.enabledModules), businessType: type };
+    if (input.completeSetup === true) patch.setupCompletedAt = before.setupCompletedAt ?? new Date().toISOString();
+    await this.repository.updateSettings(companyId, actorId, patch);
+    FeaturesGuard.invalidate(companyId);
+    const changed = FEATURE_KEYS.filter((k) => before.features[k] !== map[k]);
+    await this.db.query(
+      `INSERT INTO audit_logs(company_id, actor_id, action, resource, resource_id, status_code, changes) VALUES ($1, $2, 'company.features', 'company_settings', $4, 200, $3::jsonb)`,
+      [companyId, actorId || null, JSON.stringify({
+        before: { businessType: before.businessType, features: before.features },
+        after: { businessType: type, features: map },
+        changed,
+        setup: input.completeSetup === true,
+      }), String(companyId)],
+    );
+    return this.getFeatures(companyId);
   }
 
   /**
@@ -41,28 +95,16 @@ export class CompanyService {
       throw new BadRequestException('El logotipo debe ser una imagen PNG, JPG, WEBP o SVG menor a 1 MB.');
     }
 
+    // Módulos y venta a crédito ya no se guardan aquí: van por Configuración → Funciones (D82),
+    // que revisa dependencias y bloquea el API. Una lista antigua se valida pero se ignora.
     const requestedModules = Array.isArray(input.enabledModules) ? input.enabledModules : [];
     if (requestedModules.some((module) => typeof module !== 'string' || !allowedModules.has(module))) {
       throw new BadRequestException('La lista contiene un módulo no permitido.');
     }
-    const enabledModules = [...new Set(['dashboard', ...requestedModules])];
 
-    // Funciones que se encienden por empresa según el tipo de negocio (D47). Si no llega, se conserva.
-    const features: Record<string, boolean> = {};
-    if (input.creditSales !== undefined) {
-      if (typeof input.creditSales !== 'boolean') throw new BadRequestException('Indica si la empresa vende a crédito.');
-      features.creditSales = input.creditSales;
-    }
-
-    const updated = await this.repository.updateSettings(companyId, actorId, {
-      logoDataUrl,
-      brandColor,
-      actionColor,
-      enabledModules,
-      ...features,
-    });
+    const updated = await this.repository.updateSettings(companyId, actorId, { logoDataUrl, brandColor, actionColor });
     if (!updated) throw new NotFoundException('No se encontró la empresa activa.');
-    return updated;
+    return this.getSettings(companyId);
   }
 
   async getRolePermissions(companyId: string) {

@@ -1,3 +1,4 @@
+import { queueWebhook } from '../webhooks/webhook-outbox';
 import {
   BadRequestException,
   ConflictException,
@@ -1006,6 +1007,12 @@ export class SriElectronicService implements OnModuleInit, OnModuleDestroy {
         docType: doc.doc_type,
         documentNumber: doc.document_number,
         accessKey: doc.access_key,
+      });
+      await queueWebhook(this.db, companyId, 'sri.document.authorized', doc.id, {
+        data: {
+          id: doc.id, doc_type: doc.doc_type, document_number: doc.document_number, access_key: doc.access_key,
+          authorization_number: result.authorizationNumber ?? doc.access_key, sale_id: doc.sale_id ?? null, invoice_id: doc.invoice_id ?? null,
+        },
       });
     }
   }

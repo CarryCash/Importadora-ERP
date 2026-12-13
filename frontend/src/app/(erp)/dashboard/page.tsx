@@ -7,7 +7,7 @@ import { useAuth } from '@/components/AuthProvider';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatMoney, formatNumber } from '@/lib/format';
 import { useTheme } from '@/components/ThemeProvider';
-import { MODULES, canAccessModule, isModuleEnabled } from '@/modules/registry';
+import { MODULES, canAccessModule, isAdmin, isModuleEnabled } from '@/modules/registry';
 import styles from './dashboard.module.css';
 
 /*
@@ -78,6 +78,13 @@ export default function DashboardPage() {
         description={canSee ? 'Así va el negocio hoy.' : 'Entra a lo que necesitas desde aquí o desde el menú.'}
       />
 
+      {isAdmin(user ?? {}) && !preferences.setupCompletedAt && (
+        <section className={styles.card}>
+          <h2>Configura tu empresa</h2>
+          <p>Elige el tipo de negocio (importadora, distribuidora o negocio pequeño) y el ERP enciende solo las funciones que usas. Son cuatro pasos y todo se puede cambiar después.</p>
+          <Link href="/setup">Abrir la configuración inicial</Link>
+        </section>
+      )}
       {!canSee && (
         <section className={styles.card}>
           <h2>Tus pantallas</h2>

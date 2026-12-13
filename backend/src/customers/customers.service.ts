@@ -21,6 +21,9 @@ export class CustomersService {
     const profile = this.taxProfile(dto);
     const saved = await this.repository.create(companyId,userId,dto);
     await this.repository.setTaxProfile(companyId, saved.id, profile);
+    if (dto.privacy_notice === true || dto.marketing_consent === true) {
+      await this.repository.recordConsent(companyId, saved.id, userId, { privacy_notice: dto.privacy_notice, marketing_consent: dto.marketing_consent, channel: dto.consent_channel });
+    }
     return { ...saved, ...Object.fromEntries(Object.entries(profile).filter(([, v]) => v !== undefined)) };
   }
 
@@ -62,7 +65,7 @@ export class CustomersService {
     return this.repository.findById(companyId,id);
   }
 
-  async update(companyId:string,userId:string,id: string, dto: any) {
+  async update(companyId:string,userId:string,id: string, dto: any) {await this.repository.assertNotAnonymized(companyId,id);
     if(dto.credit_limit!==undefined||dto.payment_terms!==undefined)throw new BadRequestException('Los cambios de cupo y plazo se guardan en la gestión de crédito.');
     const type=String(dto.identification_type||'OTHER').toUpperCase();if(dto.identification_number)await this.sri.assertIdentification(companyId,userId,type,String(dto.identification_number).trim(),'La identificación no pasa la validación de formato y dígito verificador.');
     const profile = this.taxProfile(dto);
@@ -80,13 +83,13 @@ export class CustomersService {
     return this.repository.getStatement(companyId,id);
   }
 
-  async changeCredit(companyId:string,userId:string,id:string,dto:any){return this.repository.changeCredit(companyId,userId,id,dto);}
-  async requestCredit(companyId:string,userId:string,id:string,dto:any){return this.repository.requestCredit(companyId,userId,id,dto);}
+  async changeCredit(companyId:string,userId:string,id:string,dto:any){await this.repository.assertNotAnonymized(companyId,id);return this.repository.changeCredit(companyId,userId,id,dto);}
+  async requestCredit(companyId:string,userId:string,id:string,dto:any){await this.repository.assertNotAnonymized(companyId,id);return this.repository.requestCredit(companyId,userId,id,dto);}
   async reviewCreditRequest(companyId:string,userId:string,id:string,requestId:string,dto:any){return this.repository.reviewCreditRequest(companyId,userId,id,requestId,dto);}
-  async createContact(companyId:string,userId:string,id:string,dto:any){if(!String(dto.full_name||'').trim())throw new BadRequestException('El contacto requiere un nombre.');return this.repository.createContact(companyId,userId,id,dto);}
-  async createAddress(companyId:string,userId:string,id:string,dto:any){if(!['billing','delivery','main','branch','other'].includes(dto.address_type||'other'))throw new BadRequestException('Tipo de dirección no válido.');return this.repository.createAddress(companyId,userId,id,dto);}
-  async updateContact(companyId:string,userId:string,id:string,contactId:string,dto:any){if(dto.full_name!==undefined&&!String(dto.full_name).trim())throw new BadRequestException('El contacto requiere un nombre.');return this.repository.updateContact(companyId,userId,id,contactId,dto);}
-  async updateAddress(companyId:string,userId:string,id:string,addressId:string,dto:any){if(dto.address_type!==undefined&&!['billing','delivery','main','branch','other'].includes(dto.address_type))throw new BadRequestException('Tipo de dirección no válido.');return this.repository.updateAddress(companyId,userId,id,addressId,dto);}
+  async createContact(companyId:string,userId:string,id:string,dto:any){await this.repository.assertNotAnonymized(companyId,id);if(!String(dto.full_name||'').trim())throw new BadRequestException('El contacto requiere un nombre.');return this.repository.createContact(companyId,userId,id,dto);}
+  async createAddress(companyId:string,userId:string,id:string,dto:any){await this.repository.assertNotAnonymized(companyId,id);if(!['billing','delivery','main','branch','other'].includes(dto.address_type||'other'))throw new BadRequestException('Tipo de dirección no válido.');return this.repository.createAddress(companyId,userId,id,dto);}
+  async updateContact(companyId:string,userId:string,id:string,contactId:string,dto:any){await this.repository.assertNotAnonymized(companyId,id);if(dto.full_name!==undefined&&!String(dto.full_name).trim())throw new BadRequestException('El contacto requiere un nombre.');return this.repository.updateContact(companyId,userId,id,contactId,dto);}
+  async updateAddress(companyId:string,userId:string,id:string,addressId:string,dto:any){await this.repository.assertNotAnonymized(companyId,id);if(dto.address_type!==undefined&&!['billing','delivery','main','branch','other'].includes(dto.address_type))throw new BadRequestException('Tipo de dirección no válido.');return this.repository.updateAddress(companyId,userId,id,addressId,dto);}
   async deactivateRelationship(companyId:string,userId:string,id:string,type:'contact'|'address',recordId:string){return this.repository.deactivateRelationship(companyId,userId,id,type,recordId);}
   async getAnalytics(companyId:string){return this.repository.getAnalytics(companyId);}
   async exportCsv(companyId:string){return this.repository.exportCsv(companyId);}

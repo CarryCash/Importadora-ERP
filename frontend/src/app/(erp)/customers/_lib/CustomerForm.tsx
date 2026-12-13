@@ -52,6 +52,9 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer: Custome
     customer_type: customer?.customer_type || 'Minorista',
     price_list_id: customer?.price_list_id ?? '',
     special_notes: customer?.special_notes ?? '',
+    // D80: solo al registrar; después se cambia en la ficha → Protección de datos.
+    privacy_notice: false,
+    marketing_consent: false,
   });
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -120,6 +123,7 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer: Custome
       customer_type: form.customer_type,
       price_list_id: form.price_list_id || null,
       special_notes: form.special_notes.trim() || null,
+      ...(customer ? {} : { privacy_notice: form.privacy_notice, marketing_consent: form.marketing_consent, consent_channel: 'erp' }),
     };
     try {
       const saved = customer ? await api.patch<Customer>(`/api/customers/${customer.id}`, body) : await api.post<Customer>('/api/customers', body);
@@ -300,6 +304,21 @@ export function CustomerForm({ customer, onClose, onSaved }: { customer: Custome
             </Field>
           </div>
         </fieldset>
+        {!customer && (
+          <fieldset className={styles.fieldset}>
+            <legend>Protección de datos</legend>
+            <div className={styles.checks}>
+              <label>
+                <input type="checkbox" checked={form.privacy_notice} onChange={(e) => set({ privacy_notice: e.target.checked })} />
+                Se informó al cliente el aviso de privacidad
+              </label>
+              <label>
+                <input type="checkbox" checked={form.marketing_consent} onChange={(e) => set({ marketing_consent: e.target.checked })} />
+                Acepta recibir promociones y comunicaciones comerciales
+              </label>
+            </div>
+          </fieldset>
+        )}
         <button type="submit" hidden aria-hidden="true" tabIndex={-1} />
       </form>
     </Dialog>

@@ -2115,3 +2115,11 @@ button.tag:hover {
 .cardWait small {
   color: var(--text-muted);
 }
+
+/* D80: aviso de privacidad al registrar un cliente. */
+.noticeText {
+  white-space: pre-line;
+  font-size: 12px;
+  max-height: 160px;
+  overflow: auto;
+}

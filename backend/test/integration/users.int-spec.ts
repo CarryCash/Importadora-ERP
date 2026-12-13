@@ -68,7 +68,8 @@ describe('Usuarios y permisos', () => {
     const saved = await api(app, a.token).patch('/api/company/settings', { companyName: 'Importadora ERP', logoDataUrl: '', brandColor: '#064035', actionColor: '#17365D', enabledModules: ['dashboard', 'logistics', 'imports'] });
     expect(saved.status).toBe(200);
     expect(saved.body.companyName).toBe(before);
-    expect(saved.body.enabledModules).toEqual(['dashboard', 'logistics', 'imports']);
+    // D82: los módulos ya no se cambian aquí (van por Configuración → Funciones).
+    expect(saved.body.features).toMatchObject({ suppliers: true, finance: true, imports: true });
     expect((await pool.query('SELECT trade_name FROM companies WHERE id = $1', [a.companyId])).rows[0].trade_name).toBe(before);
     expect((await api(app, a.token).patch('/api/company/settings', { enabledModules: ['tms'] })).status).toBe(400);
   });

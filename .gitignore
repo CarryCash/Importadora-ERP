@@ -63,3 +63,7 @@ Thumbs.db
 # Editor settings
 .idea/
 .vscode/
+
+# Archivos locales de herramientas del editor (no forman parte del proyecto)
+.claude/
+frontend/CLAUDE.md

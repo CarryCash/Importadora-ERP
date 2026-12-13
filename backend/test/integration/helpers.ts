@@ -142,6 +142,8 @@ async function login(
 export async function setupTwoCompanies(app: INestApplication, pool: Pool) {
   const a = await ensureCompanyWithAdmin(pool, COMPANY_A, 'a');
   const b = await ensureCompanyWithAdmin(pool, null, 'b');
+  // D82: la empresa A empieza cada archivo con todas las funciones encendidas (como antes de D82).
+  await pool.query(`UPDATE company_settings SET settings = settings - 'enabledModules' - 'integrations' WHERE company_id = $1`, [a.companyId]);
   return {
     a: { ...a, token: await login(app, a.username, a.password) } as TestCompany,
     b: { ...b, token: await login(app, b.username, b.password) } as TestCompany,

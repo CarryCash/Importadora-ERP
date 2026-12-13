@@ -1,4 +1,5 @@
 import { assertAttachment, claimOperation, readPaymentDetails, releaseOperations } from '../pos/payment-details';
+import { queueWebhook } from '../webhooks/webhook-outbox';
 import { resolvePrices } from '../products/price-engine';
 import { reservedQuantity } from '../pos/held-reservations';
 import {
@@ -591,6 +592,8 @@ export class SalesRepository {
       if (!skip_accounting) {
         await this.accounting?.recordSale(client, company_id, saleId, user_id ?? cashier_id ?? null);
       }
+      // Webhook (D81): en la misma transacción; si la venta se deshace, el aviso también.
+      await queueWebhook(client, company_id, 'sale.created', saleId, { inTransaction: true });
 
       return {
         success: true,
@@ -748,6 +751,7 @@ export class SalesRepository {
         [id, posVoid?.userId ?? null, posVoid?.reason ?? null, companyId],
       );
       await this.accounting?.reverseSource(client, companyId, 'sale', id, posVoid?.userId ?? null, posVoid?.reason ?? 'Venta anulada');
+      await queueWebhook(client, companyId, 'sale.voided', id, { inTransaction: true });
       return { success: true, message: 'Venta cancelada y stock revertido.' };
   }
 

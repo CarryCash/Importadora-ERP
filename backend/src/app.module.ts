@@ -25,6 +25,9 @@ import { SearchModule } from './search/search';
 import { BodegaModule } from './bodega/bodega.controller';
 import { AccountingModule } from './accounting/accounting.module';
 import { TreasuryModule } from './treasury/treasury.module';
+import { PrivacyModule } from './privacy/privacy.module';
+import { WebhooksModule } from './webhooks/webhooks.module';
+import { FeaturesGuard } from './company/features.guard';
 import { ConfigHistoryModule } from './config-history/config-history.module';
 import { SriElectronicModule } from './sri/sri-electronic.module';
 import { PluginsModule } from './plugins/plugins.module';
@@ -51,6 +54,8 @@ import { PluginsModule } from './plugins/plugins.module';
     BodegaModule,
     AccountingModule,
     TreasuryModule,
+    PrivacyModule,
+    WebhooksModule,
     ConfigHistoryModule,
     SriElectronicModule,
     PluginsModule
@@ -65,6 +70,10 @@ import { PluginsModule } from './plugins/plugins.module';
     {
       provide: APP_GUARD,
       useClass: PermissionsGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: FeaturesGuard, // D82: funciones apagadas por empresa
     },
     {
       provide: APP_INTERCEPTOR,

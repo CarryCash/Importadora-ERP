@@ -67,6 +67,9 @@ export function CustomerDialog({
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [address, setAddress] = useState('');
+  const [privacyNotice, setPrivacyNotice] = useState(false);
+  const [marketing, setMarketing] = useState(false);
+  const privacy = useApiQuery<{ notice_text: string | null }>(mode === 'create' ? '/api/privacy/settings' : null);
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -133,6 +136,8 @@ export function CustomerDialog({
         phone: phone.trim() || undefined,
         email: email.trim() || undefined,
         address: address.trim() || undefined,
+        privacy_notice: privacyNotice,
+        marketing_consent: marketing,
       });
       onSelect(created);
     } catch (err) {
@@ -206,6 +211,18 @@ export function CustomerDialog({
           <Field label="Dirección (opcional)">
             <Input value={address} onChange={(e) => setAddress(e.target.value)} />
           </Field>
+          {privacy.data?.notice_text && (
+            <details>
+              <summary>Aviso de privacidad (léelo o entrégalo al cliente)</summary>
+              <p className={styles.noticeText}>{privacy.data.notice_text}</p>
+            </details>
+          )}
+          <label className={styles.check}>
+            <input type="checkbox" checked={privacyNotice} onChange={(e) => setPrivacyNotice(e.target.checked)} /> Se informó al cliente el aviso de privacidad
+          </label>
+          <label className={styles.check}>
+            <input type="checkbox" checked={marketing} onChange={(e) => setMarketing(e.target.checked)} /> Acepta recibir promociones y comunicaciones comerciales
+          </label>
           {error && (
             <p className={styles.error} role="alert">
               {error}

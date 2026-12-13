@@ -467,6 +467,9 @@ export interface NewCustomer {
   phone?: string;
   email?: string;
   address?: string;
+  /** D80: se le informó el aviso de privacidad y si acepta comunicaciones comerciales. */
+  privacy_notice?: boolean;
+  marketing_consent?: boolean;
 }
 
 /** Lo que se envía al backend para la vista previa y la venta. */

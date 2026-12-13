@@ -946,6 +946,10 @@ export class PosSalesService {
       credit_limit: 0,
       payment_terms: 0,
       default_discount: 0,
+      // D80: el cajero marca que informó el aviso de privacidad y si el cliente acepta comunicaciones.
+      privacy_notice: body?.privacy_notice === true,
+      marketing_consent: body?.marketing_consent === true,
+      consent_channel: 'pos',
     });
     return { id: created.id, name: created.name, identification_number: created.identification_number, customer_type: created.customer_type };
   }

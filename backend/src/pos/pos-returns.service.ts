@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { queueWebhook } from '../webhooks/webhook-outbox';
 import { DatabaseService } from '../database/database.service';
 import { AccountingService } from '../accounting/accounting.service';
 import { PosPolicyService } from './pos-policy.service';
@@ -372,6 +373,7 @@ export class PosReturnsService {
         [actor.companyId, actor.userId, ret.id, JSON.stringify({ return_number: returnNumber, sale_number: sale.sale_number, total, method, authorized_by: authorizedBy, credit_note: creditNote?.credit_number ?? null })],
       );
       await this.accounting?.recordReturn(client, actor.companyId, ret.id, actor.userId);
+      await queueWebhook(client, actor.companyId, 'return.created', ret.id, { inTransaction: true });
       await client.query('COMMIT');
       return { id: ret.id, return_number: returnNumber, refund_amount: total, refund_method: method, credit_note: creditNote, reason };
     } catch (error) {

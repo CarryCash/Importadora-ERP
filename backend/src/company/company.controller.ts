@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { Request } from 'express';
 import { RolesGuard } from '../auth/roles.guard';
 import { Roles } from '../auth/roles.decorator';
@@ -60,6 +60,20 @@ export class CompanyController {
     @Body('permissionKeys') permissionKeys: unknown,
   ) {
     return this.companyService.updateRolePermissions(request.user?.company_id || legacyCompanyId, role, permissionKeys);
+  }
+
+  @Get('features')
+  @Permissions('settings.read')
+  getFeatures(@Req() request: AuthenticatedRequest) {
+    return this.companyService.getFeatures(request.user?.company_id || legacyCompanyId);
+  }
+
+  @Put('features')
+  @UseGuards(RolesGuard)
+  @Roles('admin', 'erp_admin')
+  @Permissions('settings.manage')
+  saveFeatures(@Req() request: AuthenticatedRequest, @Body() body: Record<string, unknown>) {
+    return this.companyService.saveFeatures(request.user?.company_id || legacyCompanyId, request.user?.sub || '', body);
   }
 
   @Patch('settings')

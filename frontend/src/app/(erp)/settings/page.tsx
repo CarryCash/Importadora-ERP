@@ -6,12 +6,13 @@ import { useSearchParams } from 'next/navigation';
 import { ImagePlus, Palette, RotateCcw, Save } from 'lucide-react';
 import { Button, Field, PageHeader, Tabs, useFeedback } from '@/components/ui';
 import { useAuth } from '@/components/AuthProvider';
-import { defaultSidebarModules, useTheme } from '@/components/ThemeProvider';
+import { useTheme } from '@/components/ThemeProvider';
 import { api, ApiError } from '@/lib/api/client';
-import { useApiQuery } from '@/lib/api/query';
 import { useOnChange } from '@/lib/use-on-change';
-import { MODULES } from '@/modules/registry';
 import { PluginsSection } from './PluginsSection';
+import { IntegrationsSettings } from './IntegrationsSettings';
+import { PrivacySettings } from './PrivacySettings';
+import { FeaturesSettings } from './FeaturesSettings';
 import { ConfigHistory } from './ConfigHistory';
 import styles from '../_bodega/bodega.module.css';
 
@@ -25,11 +26,9 @@ interface SettingsResponse { companyName: string; logoDataUrl: string; brandColo
 
 const BRAND_PRESETS = ['#064035', '#123B67', '#4C286B', '#8B3A28'];
 const ACTION_PRESETS = ['#17365D', '#B42318', '#047857', '#6D28D9', '#0F766E'];
-/** Módulos que se pueden ocultar: los disponibles que no son fijos (Inicio, Cajas, Equipo, Empresa…). */
-const OPTIONAL = MODULES.filter((m) => m.status === 'available' && !m.alwaysEnabled);
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 
-type SettingsTab = 'general' | 'plugins' | 'history';
+type SettingsTab = 'general' | 'features' | 'plugins' | 'history' | 'privacy' | 'integrations';
 
 export default function SettingsPage() {
   return (
@@ -48,28 +47,47 @@ function SettingsView() {
   const canReadPlugins = isAdmin || Boolean(user?.permissions?.includes('plugins.read'));
   const canManagePlugins = isAdmin || Boolean(user?.permissions?.includes('plugins.manage'));
   const canHistory = isAdmin || Boolean(user?.permissions?.includes('settings.history'));
+  const canPrivacy = isAdmin || Boolean(user?.permissions?.includes('privacy.manage'));
+  const canIntegrations = (isAdmin || Boolean(user?.permissions?.includes('integrations.manage'))) && preferences.features?.integrations !== false;
   const initialTab: SettingsTab =
-    askedTab === 'plugins' && canReadPlugins ? 'plugins' : (askedTab === 'history' || !canAdmin) && canHistory ? 'history' : 'general';
+    askedTab === 'features' && canAdmin
+      ? 'features'
+      : askedTab === 'plugins' && canReadPlugins
+      ? 'plugins'
+      : askedTab === 'privacy' && canPrivacy
+        ? 'privacy'
+        : askedTab === 'integrations' && canIntegrations
+          ? 'integrations'
+        : (askedTab === 'history' || !canAdmin) && canHistory
+          ? 'history'
+          : !canAdmin && canPrivacy
+            ? 'privacy'
+            : 'general';
   const [tab, setTab] = useState<SettingsTab>(initialTab);
   useOnChange(askedTab, (t) => {
     if (t === 'plugins' && canReadPlugins) setTab('plugins');
     else if (t === 'history' && canHistory) setTab('history');
+    else if (t === 'privacy' && canPrivacy) setTab('privacy');
+    else if (t === 'integrations' && canIntegrations) setTab('integrations');
     else if (t === 'general' && canAdmin) setTab('general');
+    else if (t === 'features' && canAdmin) setTab('features');
   });
 
-  if (!canAdmin && !canHistory) {
+  if (!canAdmin && !canHistory && !canPrivacy) {
     return (
       <main className={`dashboard-content ${styles.page}`}>
-        <PageHeader title="Configuración" description="Solo el administrador cambia la apariencia y los módulos de la empresa." />
+        <PageHeader title="Configuración" description="Solo el administrador cambia la apariencia y las funciones de la empresa." />
       </main>
     );
   }
   // El formulario se arma con la configuración ya cargada (al recargar la página llega un instante después).
   const loaded = [preferences.logoDataUrl.length, preferences.brandColor, preferences.actionColor, preferences.enabledModules.join(',')].join('|');
   const tabs = [
-    ...(canAdmin ? [{ id: 'general', label: 'Apariencia y módulos' }] : []),
+    ...(canAdmin ? [{ id: 'general', label: 'Apariencia' }, { id: 'features', label: 'Tipo de negocio y funciones' }] : []),
     ...(canReadPlugins && canAdmin ? [{ id: 'plugins', label: 'Plugins' }] : []),
     ...(canHistory ? [{ id: 'history', label: 'Historial de cambios' }] : []),
+    ...(canPrivacy ? [{ id: 'privacy', label: 'Protección de datos' }] : []),
+    ...(canIntegrations ? [{ id: 'integrations', label: 'Integraciones' }] : []),
   ];
 
   return (
@@ -77,12 +95,15 @@ function SettingsView() {
       <PageHeader
         eyebrow="Plataforma"
         title="Configuración"
-        description="Apariencia del sistema, módulos visibles y administración modular de plugins."
+        description="Apariencia, tipo de negocio y funciones de la empresa, integraciones y plugins."
       />
       <Tabs value={tab} onChange={(next) => setTab(next as SettingsTab)} label="Secciones de configuración" items={tabs}>
         <div className={styles.tab}>
           {tab === 'general' && canAdmin && <SettingsForm key={loaded} />}
+          {tab === 'features' && canAdmin && <FeaturesSettings />}
           {tab === 'history' && canHistory && <ConfigHistory />}
+          {tab === 'privacy' && canPrivacy && <PrivacySettings />}
+          {tab === 'integrations' && canIntegrations && <IntegrationsSettings />}
           {tab === 'plugins' && canReadPlugins && <PluginsSection canManage={canManagePlugins} />}
         </div>
       </Tabs>
@@ -96,7 +117,6 @@ function SettingsForm() {
   const [logo, setLogo] = useState(preferences.logoDataUrl);
   const [brand, setBrand] = useState(preferences.brandColor);
   const [action, setAction] = useState(preferences.actionColor);
-  const [enabled, setEnabled] = useState<string[]>(preferences.enabledModules);
   const [saving, setSaving] = useState(false);
 
   function pickLogo(event: ChangeEvent<HTMLInputElement>) {
@@ -111,7 +131,7 @@ function SettingsForm() {
     reader.readAsDataURL(file);
   }
 
-  async function persist(body: Omit<SettingsResponse, 'companyName'>, ok: string) {
+  async function persist(body: Pick<SettingsResponse, 'logoDataUrl' | 'brandColor' | 'actionColor'>, ok: string) {
     setSaving(true);
     try {
       const data = await api.patch<SettingsResponse>('/api/company/settings', body);
@@ -119,7 +139,6 @@ function SettingsForm() {
       setLogo(data.logoDataUrl);
       setBrand(data.brandColor);
       setAction(data.actionColor);
-      setEnabled(data.enabledModules);
       toast(ok, 'success');
     } catch (err) {
       toast(message(err, 'No se pudo guardar la configuración.'), 'error');
@@ -129,11 +148,10 @@ function SettingsForm() {
   }
 
   async function reset() {
-    const ok = await confirm({ title: 'Restablecer apariencia', message: 'Quita el logo y vuelve a los colores y módulos de fábrica. El nombre de la empresa no cambia.', confirmLabel: 'Restablecer' });
-    if (ok) void persist({ logoDataUrl: '', brandColor: '#064035', actionColor: '#17365D', enabledModules: [...defaultSidebarModules] }, 'Apariencia restablecida.');
+    const ok = await confirm({ title: 'Restablecer apariencia', message: 'Quita el logo y vuelve a los colores de fábrica. El nombre de la empresa y las funciones no cambian.', confirmLabel: 'Restablecer' });
+    if (ok) void persist({ logoDataUrl: '', brandColor: '#064035', actionColor: '#17365D' }, 'Apariencia restablecida.');
   }
 
-  const toggle = (id: string) => setEnabled((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]));
   const color = (label: string, value: string, set: (v: string) => void, presets: string[]) => (
     <Field label={label}>
       <div className={styles.rowActions}>
@@ -149,10 +167,10 @@ function SettingsForm() {
   return (
     <>
       <div className={styles.filters} style={{ alignItems: 'center', justifyContent: 'space-between' }}>
-        <p className={styles.muted}>Cómo se ve el sistema para toda la empresa y qué módulos aparecen en el menú.</p>
+        <p className={styles.muted}>Cómo se ve el sistema para toda la empresa. Qué módulos usa se elige en «Tipo de negocio y funciones».</p>
         <div className={styles.rowActions}>
           <Button variant="secondary" icon={<RotateCcw size={16} />} disabled={saving} onClick={() => void reset()}>Restablecer</Button>
-          <Button icon={<Save size={16} />} loading={saving} onClick={() => void persist({ logoDataUrl: logo, brandColor: brand, actionColor: action, enabledModules: [...new Set(['dashboard', ...enabled])] }, 'Configuración guardada.')}>Guardar</Button>
+          <Button icon={<Save size={16} />} loading={saving} onClick={() => void persist({ logoDataUrl: logo, brandColor: brand, actionColor: action }, 'Configuración guardada.')}>Guardar</Button>
         </div>
       </div>
 
@@ -182,64 +200,7 @@ function SettingsForm() {
           <p className={styles.muted}>El tema claro u oscuro es de cada persona: se cambia en la barra de arriba.</p>
         </section>
 
-        <section className={styles.card}>
-          <h3>Módulos visibles</h3>
-          <p className={styles.muted}>
-            Oculta del menú lo que la empresa no usa. Solo cambia el menú, no los permisos: quien tenga permiso aún puede abrir la pantalla.
-            Inicio, Cajas y turnos, Equipo, Empresa, Parámetros tributarios y Configuración siempre se muestran.
-          </p>
-          <div className={styles.checkGrid}>
-            {OPTIONAL.map((m) => (
-              <label key={m.id} className={styles.checkItem}>
-                <input type="checkbox" checked={enabled.includes(m.id)} onChange={() => toggle(m.id)} />
-                <span><strong>{m.name}</strong><small>{m.children?.map((c) => c.label).join(' · ') ?? ''}</small></span>
-              </label>
-            ))}
-          </div>
-        </section>
       </div>
-
-      <SalesOptions />
     </>
-  );
-}
-
-/**
- * Cómo vende la empresa (D47). Funciones que se encienden según el tipo de negocio: una distribuidora
- * o importadora suele vender a crédito; un negocio pequeño, solo al contado. Se guarda al instante.
- */
-function SalesOptions() {
-  const { toast } = useFeedback();
-  const { preferences } = useTheme();
-  const settings = useApiQuery<SettingsResponse>('/api/company/settings', { staleTime: 0 });
-  const [saving, setSaving] = useState(false);
-  const on = Boolean(settings.data?.creditSales);
-  async function setCredit(value: boolean) {
-    setSaving(true);
-    try {
-      // Se envía la apariencia ya guardada para no cambiarla.
-      await api.patch('/api/company/settings', { logoDataUrl: preferences.logoDataUrl, brandColor: preferences.brandColor, actionColor: preferences.actionColor, enabledModules: preferences.enabledModules, creditSales: value });
-      await settings.refresh();
-      toast(value ? 'Ventas a crédito activadas.' : 'Ventas a crédito desactivadas.', 'success');
-    } catch (err) {
-      toast(message(err, 'No se pudo guardar.'), 'error');
-    } finally {
-      setSaving(false);
-    }
-  }
-  return (
-    <section className={styles.card}>
-      <h3>Cómo vende la empresa</h3>
-      <label className={styles.checkItem}>
-        <input type="checkbox" checked={on} disabled={!settings.data || saving} onChange={(e) => void setCredit(e.target.checked)} />
-        <span>
-          <strong>Vendo a crédito</strong>
-          <small>
-            En el punto de venta aparece la forma de pago «Crédito» para clientes con cupo aprobado (se da en Clientes). La deuda vence según los días de plazo del
-            cliente; si la venta pasa el cupo o el cliente tiene deudas vencidas, la autoriza un supervisor. Lo que se debe y los cobros se ven en Finanzas → Por cobrar.
-          </small>
-        </span>
-      </label>
-    </section>
   );
 }

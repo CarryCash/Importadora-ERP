@@ -41,6 +41,7 @@ function CustomersView() {
   const permissions = user?.permissions ?? [];
   const isAdmin = user?.role === 'admin' || Boolean(user?.roles?.some((r) => ['admin', 'erp_admin'].includes(r)));
   const canWrite = isAdmin || permissions.includes('customers.write');
+  const canPrivacy = isAdmin || permissions.includes('privacy.manage');
   const canApproveCredit = isAdmin || permissions.includes('customers.credit.approve') || permissions.includes('customers.approve');
 
   const [search, setSearch] = useState('');
@@ -285,6 +286,7 @@ function CustomersView() {
           customerId={viewing}
           canWrite={canWrite}
           canApproveCredit={canApproveCredit}
+          canPrivacy={canPrivacy}
           onClose={() => setViewing(null)}
           onEdit={() => {
             const current = rows.find((r) => r.id === viewing);

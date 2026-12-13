@@ -14,6 +14,7 @@ export class CompanyRepository {
               COALESCE(s.settings->>'actionColor', '#17365D') AS "actionColor",
               COALESCE(s.settings->'enabledModules', '[]'::jsonb) AS "enabledModules",
               COALESCE((s.settings->>'creditSales')::boolean, false) AS "creditSales",
+              COALESCE(s.settings, '{}'::jsonb) AS "rawSettings",
               s.updated_at
        FROM companies c
        LEFT JOIN company_settings s ON s.company_id = c.id

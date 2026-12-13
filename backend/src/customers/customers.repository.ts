@@ -1,4 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { queueWebhook } from '../webhooks/webhook-outbox';
+import { PrivacyService } from '../privacy/privacy.service';
 import { DatabaseService } from '../database/database.service';
 
 @Injectable()
@@ -57,6 +59,17 @@ export class CustomersRepository {
   }
 
   /** Perfil tributario ecuatoriano y lista de precios (solo los campos que llegan). */
+  /** Un cliente anonimizado (D80) no vuelve a recibir datos personales. */
+  async assertNotAnonymized(companyId: string, id: string) {
+    const row = (await this.db.query('SELECT anonymized_at FROM customers WHERE id = $1 AND company_id = $2', [id, companyId])).rows[0];
+    if (row?.anonymized_at) throw new ConflictException('Este cliente fue anonimizado por protección de datos: sus datos ya no se modifican.');
+  }
+
+  /** Aviso de privacidad y autorización comercial al registrar al cliente (D80). */
+  async recordConsent(companyId: string, customerId: string, userId: string | null, input: { privacy_notice?: unknown; marketing_consent?: unknown; channel?: unknown }) {
+    return PrivacyService.recordConsent(this.db, companyId, customerId, userId, input);
+  }
+
   async setTaxProfile(companyId: string, id: string, data: {
     sri_regime?: string | null; special_taxpayer?: boolean; special_taxpayer_resolution?: string | null;
     withholding_agent?: boolean; accounting_required?: boolean; price_list_id?: string | null;
@@ -113,7 +126,7 @@ export class CustomersRepository {
     const saved=res.rows[0];
     if(email||phone){await client.query(`INSERT INTO customer_contacts(company_id,customer_id,full_name,email,phone,is_primary,contact_type) VALUES($1,$2,$3,$4,$5,true,'general')`,[companyId,saved.id,name,email||null,phone||null]);}
     if(address||province||city){await client.query(`INSERT INTO customer_addresses(company_id,customer_id,address_type,label,country_code,province,canton,city,street,is_billing_default,is_delivery_default) VALUES($1,$2,'main','Principal',$3,$4,$4,$5,$6,true,true)`,[companyId,saved.id,customer.country_code||'EC',province||null,city||null,address||null]);}
-    await client.query(`INSERT INTO customer_activity(company_id,customer_id,event_type,description,created_by) VALUES($1,$2,'created','Cliente registrado',$3)`,[companyId,saved.id,userId||null]);await client.query('COMMIT');return saved;
+    await client.query(`INSERT INTO customer_activity(company_id,customer_id,event_type,description,created_by) VALUES($1,$2,'created','Cliente registrado',$3)`,[companyId,saved.id,userId||null]);await queueWebhook(client,companyId,'customer.created',saved.id,{inTransaction:true});await client.query('COMMIT');return saved;
     }catch(e){await client.query('ROLLBACK');throw e;}finally{client.release();}
   }
 

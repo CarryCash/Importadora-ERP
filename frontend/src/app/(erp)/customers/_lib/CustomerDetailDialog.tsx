@@ -7,6 +7,7 @@ import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatDateTime, formatMoney, formatNumber } from '@/lib/format';
 import { cantonsOf, idShort, money, PROVINCES, regimeLabel, type CustomerDetail } from './customers';
+import { PrivacyTab } from './PrivacyTab';
 import styles from './customers.module.css';
 
 const message = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
@@ -18,7 +19,7 @@ const PAYMENT_STATUS: Record<string, { label: string; tone: 'success' | 'warning
 };
 
 /** Ficha del cliente: datos tributarios, estado de cuenta, crédito, contactos y direcciones de entrega. */
-export function CustomerDetailDialog({ customerId, canWrite, canApproveCredit, onClose, onEdit }: { customerId: string; canWrite: boolean; canApproveCredit: boolean; onClose: () => void; onEdit: () => void }) {
+export function CustomerDetailDialog({ customerId, canWrite, canApproveCredit, canPrivacy = false, onClose, onEdit }: { customerId: string; canWrite: boolean; canApproveCredit: boolean; canPrivacy?: boolean; onClose: () => void; onEdit: () => void }) {
   const detail = useApiQuery<CustomerDetail>(`/api/customers/${customerId}`, { staleTime: 0 });
   const [tab, setTab] = useState('summary');
   const c = detail.data;
@@ -32,7 +33,7 @@ export function CustomerDetailDialog({ customerId, canWrite, canApproveCredit, o
       description={c ? `${c.code} · ${idShort(c.identification_type)} ${c.identification_number ?? ''}` : undefined}
       footer={
         <>
-          {canWrite && c && (
+          {canWrite && c && !c.anonymized_at && (
             <Button variant="secondary" icon={<Pencil size={16} />} onClick={onEdit}>
               Editar
             </Button>
@@ -54,6 +55,7 @@ export function CustomerDetailDialog({ customerId, canWrite, canApproveCredit, o
             { id: 'credit', label: 'Crédito' },
             { id: 'contacts', label: `Contactos (${c.contacts.length})` },
             { id: 'addresses', label: `Direcciones (${c.addresses.length})` },
+            { id: 'privacy', label: 'Protección de datos' },
           ]}
         >
           <div className={styles.tabBody}>
@@ -62,6 +64,7 @@ export function CustomerDetailDialog({ customerId, canWrite, canApproveCredit, o
             {tab === 'credit' && <Credit c={c} canWrite={canWrite} canApprove={canApproveCredit} onChanged={() => void detail.refresh()} />}
             {tab === 'contacts' && <Contacts c={c} canWrite={canWrite} onChanged={() => void detail.refresh()} />}
             {tab === 'addresses' && <Addresses c={c} canWrite={canWrite} onChanged={() => void detail.refresh()} />}
+            {tab === 'privacy' && <PrivacyTab customerId={c.id} canWrite={canWrite} canManage={canPrivacy} onChanged={() => void detail.refresh()} />}
           </div>
         </Tabs>
       )}

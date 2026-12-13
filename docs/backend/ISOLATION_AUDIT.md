@@ -205,6 +205,6 @@ Límite: las pruebas cubren los flujos y tipos de dato sembrados; un endpoint nu
 
 ## 8. Migración 20261123 en la base real (2026-11-22)
 
-- Respaldo: `backups/importadora-premigracion-20261122-163707.dump` (172 tablas con datos, verificado con `pg_restore --list`). `scripts/backup-db.ps1` falló desde la sesión de Claude Code (PowerShell 5.1 con `docker compose exec`); se ejecutaron los mismos comandos con `docker exec`.
+- Respaldo: `backups/importadora-premigracion-20261122-163707.dump` (172 tablas con datos, verificado con `pg_restore --list`). `scripts/backup-db.ps1` falló desde una sesión automatizada (PowerShell 5.1 con `docker compose exec`); se ejecutaron los mismos comandos con `docker exec`.
 - Ensayo: restauración en `importadora_restore_ensayo`, migración aplicada y prueba de humo dentro de una transacción deshecha: cierre simulado con producto y bodega reales → capa con ubicación y lote, saldo físico y disponible = 4, movimiento `receipt`/`confirmed`. Copia eliminada.
 - Aplicación real con `scripts/init-db.js`: 46/46 migraciones, 172 tablas; capas FIFO (43) y lotes (4) sin cambios (la migración solo reemplaza la función). El backend arranca contra la base real: 325 rutas, sin errores; ruta protegida sin token → 401.

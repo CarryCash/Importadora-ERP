@@ -138,6 +138,7 @@ export const MODULES: ErpModule[] = [
     path: '/customers',
     access: { anyPermission: ['customers.read'] },
     status: 'available',
+    alwaysEnabled: true, // D82: fijo en todos los tipos de negocio (lo usa el POS)
   },
   {
     id: 'products',
@@ -147,6 +148,7 @@ export const MODULES: ErpModule[] = [
     path: '/products',
     access: { anyPermission: ['products.read'] },
     status: 'available',
+    alwaysEnabled: true, // D82: fijo en todos los tipos de negocio (lo usa el POS)
   },
   {
     id: 'inventory',
@@ -156,6 +158,7 @@ export const MODULES: ErpModule[] = [
     path: '/inventory',
     access: { anyPermission: ['inventory.read'] },
     status: 'available',
+    alwaysEnabled: true, // D82: fijo en todos los tipos de negocio (lo usa el POS)
   },
   {
     id: 'suppliers',
@@ -355,6 +358,18 @@ export function canAccessModule(module: ErpModule, user: AccessUser | null) {
 }
 
 /** ¿Está el módulo activado para la empresa (Configuración → módulos)? */
+/**
+ * Pantalla de un módulo apagado para la empresa (D82): se muestra un aviso en lugar de cargarla.
+ * El API también la bloquea; apagar no borra datos.
+ */
+export function disabledModuleFor(pathname: string, enabledModules: string[]): ErpModule | null {
+  const match = (p: string) => pathname === p || pathname.startsWith(`${p}/`);
+  const found = MODULES.find(
+    (m) => !m.alwaysEnabled && m.status === 'available' && [m.path, ...(m.activePrefixes ?? []), ...(m.children?.map((c) => c.path) ?? [])].some(match),
+  );
+  return found && !isModuleEnabled(found, enabledModules) ? found : null;
+}
+
 export function isModuleEnabled(module: ErpModule, enabledModules: string[]) {
   return Boolean(module.alwaysEnabled) || enabledModules.includes(module.id);
 }

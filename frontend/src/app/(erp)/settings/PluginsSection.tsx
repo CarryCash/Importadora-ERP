@@ -1045,7 +1045,7 @@ function PluginDetailDialog({
         detail
           ? `${detail.developer} · ${PLUGIN_CATEGORY_LABELS[detail.category] ?? detail.category}${
               detail.runs_code === false
-                ? ' · Paquete subido por tu empresa: queda registrado, pero el ERP todavía no ejecuta su código.'
+                ? ' · Paquete subido por tu empresa: queda registrado, pero el ERP no ejecuta código de terceros. Para conectar otro sistema usa Configuración → Integraciones (webhooks).'
                 : ''
             }`
           : undefined
