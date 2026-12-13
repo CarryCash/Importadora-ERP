@@ -2,9 +2,9 @@ import { BUSINESS_TYPES, dependencyProblem, featuresForPath, featuresToSettings,
 
 describe('D82 · funciones por empresa', () => {
   it('empresas anteriores sin lista: todo encendido salvo venta a crédito', () => {
-    expect(readFeatures({})).toEqual({ suppliers: true, finance: true, logistics: true, imports: true, creditSales: false, integrations: true });
+    expect(readFeatures({})).toEqual({ suppliers: true, finance: true, logistics: true, imports: true, creditSales: false, integrations: true, repairs: false });
     expect(readFeatures({ enabledModules: ['dashboard', 'logistics'], creditSales: true, integrations: false })).toEqual({
-      suppliers: false, finance: false, logistics: true, imports: false, creditSales: true, integrations: false,
+      suppliers: false, finance: false, logistics: true, imports: false, creditSales: true, integrations: false, repairs: false,
     });
   });
 
@@ -15,13 +15,14 @@ describe('D82 · funciones por empresa', () => {
   });
 
   it('detecta dependencias rotas', () => {
-    const base = { suppliers: true, finance: true, logistics: true, imports: true, creditSales: true, integrations: true };
+    const base = { suppliers: true, finance: true, logistics: true, imports: true, creditSales: true, integrations: true, repairs: false };
     expect(dependencyProblem({ ...base, logistics: false })).toMatch(/Importaciones.*Bodega/);
     expect(dependencyProblem({ ...base, finance: false })).toMatch(/Venta a crédito.*Finanzas/);
   });
 
   it('guarda módulos sin perder los fijos y conserva otros valores', () => {
-    const s = featuresToSettings({ suppliers: true, finance: true, logistics: false, imports: false, creditSales: false, integrations: false }, ['dashboard', 'imports', 'sales']);
+    const s = featuresToSettings({ suppliers: true, finance: true, logistics: false, imports: false, creditSales: false, integrations: false, repairs: true }, ['dashboard', 'imports', 'sales']);
+    expect(s.enabledModules).toContain('repairs');
     expect(s.enabledModules).toEqual(expect.arrayContaining(['dashboard', 'customers', 'products', 'inventory', 'sales', 'suppliers', 'finance']));
     expect(s.enabledModules).not.toContain('imports');
     expect(s).toMatchObject({ creditSales: false, integrations: false });

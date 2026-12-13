@@ -24,7 +24,7 @@ describe('Funciones por empresa (D82)', () => {
   it('muestra catálogo, tipos y el estado actual', async () => {
     const res = await api(app, a.token).get('/api/company/features');
     expect(res.status).toBe(200);
-    expect(res.body.types.map((t: any) => t.key)).toEqual(['importadora', 'distribuidora', 'pequeno', 'personalizado']);
+    expect(res.body.types.map((t: any) => t.key)).toEqual(['importadora', 'distribuidora', 'pequeno', 'tecnico', 'personalizado']);
     expect(res.body.features).toMatchObject({ suppliers: true, logistics: true, imports: true });
   });
 

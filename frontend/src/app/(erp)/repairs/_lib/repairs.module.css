@@ -1,0 +1,64 @@
+/* Servicio técnico (D87). Estilo de escritorio, igual que las demás pantallas del ERP. */
+.stack { display: grid; gap: var(--space-4); }
+.panel { display: grid; gap: var(--space-3); padding: var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.panel h2, .panel h3 { margin: 0; font-size: var(--text-md); font-weight: var(--weight-semibold); }
+.panelHead { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; justify-content: space-between; }
+.toolbar { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; }
+.toolbar > .grow { flex: 1 1 280px; min-width: 0; }
+.filters { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter { padding: 5px 12px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-secondary); font-size: var(--text-sm); cursor: pointer; }
+.filter[aria-pressed='true'] { border-color: var(--brand-border); background: var(--brand-surface); color: var(--brand-text); font-weight: var(--weight-semibold); }
+.filter span { margin-left: 6px; color: var(--text-muted); font-size: var(--text-xs); }
+.grid2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: var(--space-3); }
+.grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: var(--space-3); }
+.layout { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: var(--space-4); align-items: start; }
+@media (max-width: 1100px) { .layout { grid-template-columns: 1fr; } }
+.muted { color: var(--text-muted); font-size: var(--text-xs); }
+.small { font-size: var(--text-sm); }
+.error { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--danger-bg); color: var(--danger-fg); font-size: var(--text-sm); }
+.notice { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--warning-bg); color: var(--warning-fg); font-size: var(--text-sm); }
+.info { margin: 0; padding: var(--space-3); border-radius: var(--radius-md); background: var(--info-bg); color: var(--info-fg); font-size: var(--text-sm); }
+.dl { display: grid; grid-template-columns: 130px 1fr; gap: 6px var(--space-3); margin: 0; font-size: var(--text-sm); }
+.dl dt { color: var(--text-muted); }
+.dl dd { margin: 0; color: var(--text-primary); overflow-wrap: anywhere; }
+
+.checklist { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.checklist th, .checklist td { padding: 6px var(--space-2); border-bottom: 1px solid var(--line); text-align: left; }
+.checklist th { background: var(--surface-sunken); font-size: var(--text-xs); color: var(--text-muted); font-weight: var(--weight-semibold); }
+.checklist td.opt { width: 92px; text-align: center; }
+.checklist input { accent-color: var(--primary); }
+.ok { color: var(--success-fg); font-weight: var(--weight-semibold); }
+.bad { color: var(--danger-fg); font-weight: var(--weight-semibold); }
+
+.customerResults { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.customerResults button { width: 100%; display: flex; justify-content: space-between; gap: var(--space-2); padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--text-primary); text-align: left; cursor: pointer; font-size: var(--text-sm); }
+.customerResults button:hover { border-color: var(--brand-border); background: var(--brand-surface); }
+.selected { display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); padding: 10px; border: 1px solid var(--brand-border); border-radius: var(--radius-sm); background: var(--brand-surface); font-size: var(--text-sm); }
+
+.photos { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.thumb { position: relative; width: 104px; height: 104px; border: 1px solid var(--line); border-radius: var(--radius-sm); overflow: hidden; background: var(--surface-sunken); padding: 0; cursor: zoom-in; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb .remove { position: absolute; top: 3px; right: 3px; padding: 1px 6px; border: 0; border-radius: var(--radius-sm); background: rgba(15, 23, 42, 0.75); color: #fff; font-size: 11px; cursor: pointer; }
+.addPhoto { width: 104px; height: 104px; display: grid; place-items: center; gap: 4px; border: 1px dashed var(--line-strong); border-radius: var(--radius-sm); color: var(--text-muted); font-size: var(--text-xs); text-align: center; cursor: pointer; background: var(--surface); }
+.addPhoto input { display: none; }
+.bigPhoto { max-width: 100%; max-height: 70vh; display: block; margin: 0 auto; }
+
+.signature { display: grid; gap: var(--space-2); }
+.signature canvas { width: 100%; max-width: 520px; height: 160px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: #fff; touch-action: none; cursor: crosshair; }
+.conditions { margin: 0; padding-left: 18px; font-size: var(--text-xs); color: var(--text-secondary); display: grid; gap: 4px; }
+
+.timeline { display: grid; gap: var(--space-3); margin: 0; padding: 0; list-style: none; }
+.entry { display: grid; gap: var(--space-2); padding: var(--space-3); border: 1px solid var(--line); border-left: 4px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--surface); }
+.entry[data-kind='finding'] { border-left-color: var(--warning-fg); }
+.entry[data-kind='repair'] { border-left-color: var(--success-fg); }
+.entry[data-kind='intake'] { border-left-color: var(--info-fg); }
+.entryHead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-2); align-items: baseline; }
+.entryHead strong { font-size: var(--text-sm); }
+.entry p { margin: 0; font-size: var(--text-sm); white-space: pre-wrap; }
+.actionsRow { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.events { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; font-size: var(--text-xs); color: var(--text-secondary); }
+.events time { color: var(--text-muted); margin-right: 6px; }
+.footerBar { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
+.radioRow { display: flex; flex-wrap: wrap; gap: var(--space-4); font-size: var(--text-sm); }
+.radioRow label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.checkLine { display: inline-flex; gap: 8px; align-items: center; font-size: var(--text-sm); cursor: pointer; }

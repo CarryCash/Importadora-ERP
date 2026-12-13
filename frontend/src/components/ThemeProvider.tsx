@@ -26,7 +26,7 @@ interface WorkspacePreferences {
   actionColor: string;
   enabledModules: string[];
   /** Funciones opcionales de la empresa (D82). Sin dato: encendidas. */
-  features?: Partial<Record<'suppliers' | 'finance' | 'logistics' | 'imports' | 'creditSales' | 'integrations', boolean>>;
+  features?: Partial<Record<'suppliers' | 'finance' | 'logistics' | 'imports' | 'creditSales' | 'integrations' | 'repairs', boolean>>;
   businessType?: string | null;
   setupCompletedAt?: string | null;
 }

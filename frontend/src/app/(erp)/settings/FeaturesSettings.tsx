@@ -15,7 +15,7 @@ import styles from '../_bodega/bodega.module.css';
  * Apagar una función bloquea sus pantallas y su API; nunca borra datos.
  */
 
-export type FeatureKey = 'suppliers' | 'finance' | 'logistics' | 'imports' | 'creditSales' | 'integrations';
+export type FeatureKey = 'suppliers' | 'finance' | 'logistics' | 'imports' | 'creditSales' | 'integrations' | 'repairs';
 export type FeatureMap = Record<FeatureKey, boolean>;
 export interface FeatureDef { key: FeatureKey; label: string; description: string; requires: FeatureKey[] }
 export interface BusinessTypeDef { key: string; label: string; description: string; features: FeatureMap | null }

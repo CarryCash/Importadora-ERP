@@ -18,6 +18,7 @@ import {
   Truck,
   UserCog,
   Users,
+  Wrench,
   type LucideIcon,
 } from 'lucide-react';
 
@@ -149,6 +150,15 @@ export const MODULES: ErpModule[] = [
     access: { anyPermission: ['products.read'] },
     status: 'available',
     alwaysEnabled: true, // D82: fijo en todos los tipos de negocio (lo usa el POS)
+  },
+  {
+    id: 'repairs',
+    name: 'Servicio técnico',
+    family: 'business',
+    icon: Wrench,
+    path: '/repairs',
+    access: { anyPermission: ['repairs.read', 'repairs.manage'] },
+    status: 'available',
   },
   {
     id: 'inventory',

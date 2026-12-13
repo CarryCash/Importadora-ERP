@@ -112,6 +112,17 @@ En **Configuración → Copias y nube**:
 
 **Si la PC se daña:** instala el ERP en otra PC con `Instalar-ERP.bat`, elige la misma carpeta de la nube (el instalador encuentra `ERP-claves.env` y ofrece usar esas claves), crea un administrador temporal y restaura la última copia desde **Copias y nube**.
 
+### Servicio técnico (reparación de celulares)
+
+Se enciende en **Configuración → Funciones** (o eligiendo el tipo de negocio «Celulares y servicio técnico») y aparece en el menú como **Servicio técnico**:
+
+1. **Recibir equipo**: cliente con su WhatsApp, equipo e IMEI, revisión de cómo llega, fotos, condiciones y firma. Se imprime la orden con un código QR para el cliente y para pegar en el equipo.
+2. Al abrirlo, **Registrar hallazgo** con fotos (batería inflada, humedad…). Queda con fecha y hora y no se puede cambiar ni borrar.
+3. **Avisar al cliente por WhatsApp**: se abre el chat con el mensaje listo y se descarga el informe en PDF para adjuntarlo. Luego se registra la respuesta del cliente.
+4. **Entregar**: precio final y garantía; se imprime el acta de entrega para que el cliente firme.
+
+Las condiciones y los días de garantía se cambian en **Servicio técnico → Condiciones y garantía**. Para buscar una orden se escanea su QR o se escribe el número, el WhatsApp o el IMEI.
+
 ### Actualizar el ERP
 
 Doble clic en **`Actualizar-ERP.bat`**: hace una copia de seguridad, descarga la última versión de GitHub y reinicia el ERP. Los datos no se tocan.

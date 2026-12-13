@@ -27,6 +27,7 @@ import { AccountingModule } from './accounting/accounting.module';
 import { TreasuryModule } from './treasury/treasury.module';
 import { PrivacyModule } from './privacy/privacy.module';
 import { WebhooksModule } from './webhooks/webhooks.module';
+import { RepairsModule } from './repairs/repairs.module';
 import { BackupsModule } from './backups/backups.module';
 import { FeaturesGuard } from './company/features.guard';
 import { ConfigHistoryModule } from './config-history/config-history.module';
@@ -58,6 +59,7 @@ import { PluginsModule } from './plugins/plugins.module';
     PrivacyModule,
     WebhooksModule,
     BackupsModule,
+    RepairsModule,
     ConfigHistoryModule,
     SriElectronicModule,
     PluginsModule

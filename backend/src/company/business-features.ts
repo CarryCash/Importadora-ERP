@@ -4,7 +4,7 @@
  * equipo y configuración) no está aquí: no se puede apagar. Apagar una función nunca borra datos.
  */
 
-export type FeatureKey = 'suppliers' | 'finance' | 'logistics' | 'imports' | 'creditSales' | 'integrations';
+export type FeatureKey = 'suppliers' | 'finance' | 'logistics' | 'imports' | 'creditSales' | 'integrations' | 'repairs';
 export type FeatureMap = Record<FeatureKey, boolean>;
 
 export interface FeatureDef {
@@ -60,30 +60,43 @@ export const FEATURES: FeatureDef[] = [
     requires: [],
     storage: 'flag',
   },
+  {
+    key: 'repairs',
+    label: 'Servicio técnico',
+    description: 'Órdenes de reparación: lo que se recibe con fotos y firma, hallazgos al abrir el equipo, aviso por WhatsApp, entrega con garantía y documentos en PDF con QR.',
+    requires: [],
+    storage: 'module',
+  },
 ];
 
 export const FEATURE_KEYS = FEATURES.map((f) => f.key);
 
-export type BusinessType = 'importadora' | 'distribuidora' | 'pequeno' | 'personalizado';
+export type BusinessType = 'importadora' | 'distribuidora' | 'pequeno' | 'tecnico' | 'personalizado';
 
 export const BUSINESS_TYPES: Array<{ key: BusinessType; label: string; description: string; features: FeatureMap | null }> = [
   {
     key: 'importadora',
     label: 'Importadora',
     description: 'Compra en el exterior, nacionaliza, guarda en bodegas y vende al por mayor y menor.',
-    features: { suppliers: true, finance: true, logistics: true, imports: true, creditSales: true, integrations: true },
+    features: { suppliers: true, finance: true, logistics: true, imports: true, creditSales: true, integrations: true, repairs: false },
   },
   {
     key: 'distribuidora',
     label: 'Distribuidora',
     description: 'Compra a proveedores nacionales, maneja bodegas y despachos, vende a crédito a negocios.',
-    features: { suppliers: true, finance: true, logistics: true, imports: false, creditSales: true, integrations: true },
+    features: { suppliers: true, finance: true, logistics: true, imports: false, creditSales: true, integrations: true, repairs: false },
   },
   {
     key: 'pequeno',
     label: 'Negocio pequeño',
     description: 'Tienda, minimarket, ferretería o local con una bodega: vende en caja y lleva sus gastos.',
-    features: { suppliers: true, finance: true, logistics: false, imports: false, creditSales: false, integrations: false },
+    features: { suppliers: true, finance: true, logistics: false, imports: false, creditSales: false, integrations: false, repairs: false },
+  },
+  {
+    key: 'tecnico',
+    label: 'Celulares y servicio técnico',
+    description: 'Vende equipos y accesorios en caja y repara celulares: órdenes de servicio con fotos, firma y garantía.',
+    features: { suppliers: true, finance: true, logistics: false, imports: false, creditSales: false, integrations: false, repairs: true },
   },
   {
     key: 'personalizado',
@@ -106,6 +119,8 @@ export function readFeatures(settings: Record<string, any> | null | undefined): 
   const hasList = Array.isArray(modules);
   const map = {} as FeatureMap;
   for (const key of MODULE_FEATURES) map[key] = hasList ? (modules as unknown[]).includes(key) : true;
+  // D87: Servicio técnico es nuevo; sin lista (empresas anteriores a D82) queda apagado.
+  if (!hasList) map.repairs = false;
   map.creditSales = s.creditSales === true || s.creditSales === 'true';
   map.integrations = !(s.integrations === false || s.integrations === 'false');
   return map;
@@ -144,6 +159,7 @@ const ROUTES: Array<{ feature: FeatureKey; prefix: string; except?: (method: str
   { feature: 'imports', prefix: '/api/bodega/receiving/imports' },
   { feature: 'imports', prefix: '/api/bodega/receiving/import' },
   { feature: 'integrations', prefix: '/api/webhooks' },
+  { feature: 'repairs', prefix: '/api/repairs' },
 ];
 
 export function featuresForPath(method: string, rawPath: string): FeatureKey[] {
