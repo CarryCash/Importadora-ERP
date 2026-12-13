@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAuth } from '../../components/AuthProvider';
 import { useTheme } from '../../components/ThemeProvider';
 import { Moon, Sun } from 'lucide-react';
@@ -13,6 +13,22 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const { login } = useAuth();
   const { theme, toggleTheme, preferences } = useTheme();
+  // D85: instalación nueva sin usuarios → se ofrece crear el primer administrador.
+  const [firstAdmin, setFirstAdmin] = useState(false);
+  const { form, set, error: firstAdminError, saving, submit } = useFirstAdminForm((token, user) => login(token, user));
+
+  useEffect(() => {
+    let alive = true;
+    fetch('/api/setup/first-admin')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (alive && data?.needed) setFirstAdmin(true);
+      })
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,7 +50,7 @@ export default function LoginPage() {
         const cashierOnly = permissions.includes('pos.access') && !permissions.includes('dashboard.read');
         if (cashierOnly) {
           void fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${data.access_token}` } }).catch(() => undefined);
-          setError('Este usuario es de caja: ingresa por el punto de venta en /pos.');
+          setError('Este usuario es de caja: ingresa desde la aplicación «Caja».');
         } else {
           login(data.access_token, data.user);
         }
@@ -65,10 +81,42 @@ export default function LoginPage() {
               }}
             />
           )}
-          <h1>{preferences.companyName}</h1>
-          <p>Bienvenido, por favor inicia sesión</p>
+          <h1>{firstAdmin ? 'Bienvenido' : preferences.companyName}</h1>
+          <p>{firstAdmin ? 'Sistema recién instalado: crea el usuario administrador.' : 'Bienvenido, por favor inicia sesión'}</p>
         </div>
 
+        {firstAdmin ? (
+      <form onSubmit={submit} className="login-form">
+        <div className="form-group">
+          <label htmlFor="fa-business">Nombre del negocio</label>
+          <input id="fa-business" value={form.business_name} onChange={set('business_name')} maxLength={120} required autoFocus />
+        </div>
+        <div className="form-group">
+          <label htmlFor="fa-name">Tu nombre</label>
+          <input id="fa-name" value={form.full_name} onChange={set('full_name')} maxLength={150} required />
+        </div>
+        <div className="form-group">
+          <label htmlFor="fa-user">Usuario para ingresar</label>
+          <input id="fa-user" value={form.username} onChange={set('username')} autoComplete="username" pattern="[A-Za-z0-9._\-]{3,50}" title="De 3 a 50 letras, números, punto, guion o guion bajo" required />
+        </div>
+        <div className="form-group">
+          <label htmlFor="fa-email">Correo (opcional)</label>
+          <input id="fa-email" type="email" value={form.email} onChange={set('email')} maxLength={150} />
+        </div>
+        <div className="form-group">
+          <label htmlFor="fa-pass">Contraseña (mínimo 12 caracteres)</label>
+          <input id="fa-pass" type="password" value={form.password} onChange={set('password')} autoComplete="new-password" minLength={12} required />
+        </div>
+        <div className="form-group">
+          <label htmlFor="fa-confirm">Repite la contraseña</label>
+          <input id="fa-confirm" type="password" value={form.confirm} onChange={set('confirm')} autoComplete="new-password" minLength={12} required />
+        </div>
+        {firstAdminError && <div className="error-message">{firstAdminError}</div>}
+        <button type="submit" disabled={saving} className="login-button">
+          {saving ? 'Creando…' : 'Crear administrador y entrar'}
+        </button>
+      </form>
+        ) : (
         <form onSubmit={handleSubmit} className="login-form">
           <div className="form-group">
             <label htmlFor="username">Usuario</label>
@@ -113,6 +161,7 @@ export default function LoginPage() {
             {loading ? 'Cargando...' : 'Entrar al Sistema'}
           </button>
         </form>
+        )}
 
         <div className="theme-toggle-container">
           <button onClick={toggleTheme} className="theme-toggle">
@@ -240,4 +289,50 @@ export default function LoginPage() {
       `}</style>
     </div>
   );
+}
+
+type LoggedUser = Parameters<ReturnType<typeof useAuth>['login']>[1];
+
+/** D85: alta del primer administrador. El servidor la rechaza si ya existe algún usuario. */
+function useFirstAdminForm(onDone: (token: string, user: LoggedUser) => void) {
+  const [form, setForm] = useState({ business_name: '', full_name: '', username: '', email: '', password: '', confirm: '' });
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [key]: e.target.value }));
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError('');
+    if (form.password.length < 12) return setError('La contraseña debe tener al menos 12 caracteres.');
+    if (form.password !== form.confirm) return setError('Las contraseñas no coinciden.');
+    setSaving(true);
+    try {
+      const { confirm: _confirm, ...body } = form;
+      void _confirm;
+      const response = await fetch('/api/setup/first-admin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        const message = Array.isArray(data.message) ? data.message.join(' ') : data.message;
+        setError(message || 'No se pudo crear el administrador.');
+        return;
+      }
+      // D86: al entrar por primera vez se abre el recorrido del sistema.
+      try {
+        localStorage.setItem('erp_tour_pending', '1');
+      } catch {
+        /* sin almacenamiento: el recorrido queda en el menú del usuario */
+      }
+      onDone(data.access_token, data.user);
+    } catch {
+      setError('Error al conectar con el servidor');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return { form, set, error, saving, submit };
 }

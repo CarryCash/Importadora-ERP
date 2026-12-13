@@ -308,8 +308,10 @@ export class TreasuryService {
         seen.set(key, occ);
         const hash = createHash('sha256').update(`${key}|${occ}`).digest('hex');
         const r = await client.query(
-          `INSERT INTO bank_statement_lines (company_id, money_account_id, import_id, line_date, description, reference, amount, balance, line_hash, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) ON CONFLICT (money_account_id, line_hash) DO NOTHING RETURNING id`,
+          // created_at con clock_timestamp(): cada línea queda en el orden del archivo (con now() todas tenían la misma
+          // hora y el «saldo final» del banco de un día con varias líneas salía al azar).
+          `INSERT INTO bank_statement_lines (company_id, money_account_id, import_id, line_date, description, reference, amount, balance, line_hash, created_by, created_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, clock_timestamp()) ON CONFLICT (money_account_id, line_hash) DO NOTHING RETURNING id`,
           [companyId, ma.id, imp, l.line_date, l.description, l.reference, l.amount, l.balance, hash, userId],
         );
         if (r.rowCount) added++;

@@ -42,6 +42,9 @@ Thumbs.db
 /backups/
 /uploads/
 /backend/backups/
+# D86: copias de seguridad del ERP (van a la carpeta de la nube, nunca a git)
+/copias/
+/backend/copias/
 /backend/uploads/
 
 # Local development and diagnostic artifacts

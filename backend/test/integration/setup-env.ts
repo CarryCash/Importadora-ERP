@@ -15,6 +15,9 @@ config({
   quiet: true,
 });
 
+// D86: las pruebas no hacen copias de seguridad automáticas.
+process.env.BACKUPS_DISABLED = 'true';
+
 const database = process.env.DATABASE_NAME ?? '';
 if (!database.endsWith('_test')) {
   throw new Error(

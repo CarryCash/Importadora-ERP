@@ -1,5 +1,6 @@
 import SidebarNav from '@/components/SidebarNav';
 import RetiredRouteGuard from '@/components/RetiredRouteGuard';
+import WelcomeTour from '@/components/WelcomeTour';
 
 /**
  * Shell del back-office (decisión D1).
@@ -18,6 +19,7 @@ export default function ErpLayout({ children }: { children: React.ReactNode }) {
     <>
       <SidebarNav />
       <RetiredRouteGuard>{children}</RetiredRouteGuard>
+      <WelcomeTour />
     </>
   );
 }

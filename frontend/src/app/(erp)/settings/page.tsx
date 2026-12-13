@@ -13,6 +13,7 @@ import { PluginsSection } from './PluginsSection';
 import { IntegrationsSettings } from './IntegrationsSettings';
 import { PrivacySettings } from './PrivacySettings';
 import { FeaturesSettings } from './FeaturesSettings';
+import { BackupsSettings } from './BackupsSettings';
 import { ConfigHistory } from './ConfigHistory';
 import styles from '../_bodega/bodega.module.css';
 
@@ -28,7 +29,7 @@ const BRAND_PRESETS = ['#064035', '#123B67', '#4C286B', '#8B3A28'];
 const ACTION_PRESETS = ['#17365D', '#B42318', '#047857', '#6D28D9', '#0F766E'];
 const message = (e: unknown, f: string) => (e instanceof ApiError ? e.message : f);
 
-type SettingsTab = 'general' | 'features' | 'plugins' | 'history' | 'privacy' | 'integrations';
+type SettingsTab = 'general' | 'features' | 'backups' | 'plugins' | 'history' | 'privacy' | 'integrations';
 
 export default function SettingsPage() {
   return (
@@ -52,6 +53,8 @@ function SettingsView() {
   const initialTab: SettingsTab =
     askedTab === 'features' && canAdmin
       ? 'features'
+      : askedTab === 'backups' && canAdmin
+      ? 'backups'
       : askedTab === 'plugins' && canReadPlugins
       ? 'plugins'
       : askedTab === 'privacy' && canPrivacy
@@ -71,6 +74,7 @@ function SettingsView() {
     else if (t === 'integrations' && canIntegrations) setTab('integrations');
     else if (t === 'general' && canAdmin) setTab('general');
     else if (t === 'features' && canAdmin) setTab('features');
+    else if (t === 'backups' && canAdmin) setTab('backups');
   });
 
   if (!canAdmin && !canHistory && !canPrivacy) {
@@ -83,7 +87,7 @@ function SettingsView() {
   // El formulario se arma con la configuración ya cargada (al recargar la página llega un instante después).
   const loaded = [preferences.logoDataUrl.length, preferences.brandColor, preferences.actionColor, preferences.enabledModules.join(',')].join('|');
   const tabs = [
-    ...(canAdmin ? [{ id: 'general', label: 'Apariencia' }, { id: 'features', label: 'Tipo de negocio y funciones' }] : []),
+    ...(canAdmin ? [{ id: 'general', label: 'Apariencia' }, { id: 'features', label: 'Tipo de negocio y funciones' }, { id: 'backups', label: 'Copias y nube' }] : []),
     ...(canReadPlugins && canAdmin ? [{ id: 'plugins', label: 'Plugins' }] : []),
     ...(canHistory ? [{ id: 'history', label: 'Historial de cambios' }] : []),
     ...(canPrivacy ? [{ id: 'privacy', label: 'Protección de datos' }] : []),
@@ -101,6 +105,7 @@ function SettingsView() {
         <div className={styles.tab}>
           {tab === 'general' && canAdmin && <SettingsForm key={loaded} />}
           {tab === 'features' && canAdmin && <FeaturesSettings />}
+          {tab === 'backups' && canAdmin && <BackupsSettings />}
           {tab === 'history' && canHistory && <ConfigHistory />}
           {tab === 'privacy' && canPrivacy && <PrivacySettings />}
           {tab === 'integrations' && canIntegrations && <IntegrationsSettings />}

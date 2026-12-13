@@ -7,10 +7,12 @@ import { useAuth } from './AuthProvider';
 import { useTheme } from './ThemeProvider';
 import GlobalSearch from './GlobalSearch';
 import NotificationBell from './NotificationBell';
+import { openWelcomeTour } from './WelcomeTour';
 import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Compass,
   LogOut,
   Menu,
   Moon,
@@ -265,6 +267,17 @@ export default function SidebarNav() {
                     <span>Configuración</span>
                   </Link>
                 )}
+                <button
+                  type="button"
+                  className="dropdown-item"
+                  onClick={() => {
+                    setIsUserMenuOpen(false);
+                    openWelcomeTour();
+                  }}
+                >
+                  <Compass size={16} />
+                  <span>Recorrido del sistema</span>
+                </button>
                 <button
                   type="button"
                   className="dropdown-item"

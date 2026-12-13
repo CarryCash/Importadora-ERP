@@ -1,0 +1,48 @@
+.progress {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 14px;
+}
+
+.dot {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border);
+}
+
+.dotDone {
+  background: var(--primary);
+}
+
+.step {
+  font-size: 0.78rem;
+  color: var(--muted-foreground);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 0 0 4px;
+}
+
+.body p {
+  margin: 0 0 10px;
+  line-height: 1.5;
+}
+
+.body ul {
+  margin: 0 0 10px;
+  padding-left: 20px;
+  line-height: 1.5;
+}
+
+.footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.footer > div {
+  display: flex;
+  gap: 8px;
+}

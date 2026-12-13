@@ -63,10 +63,11 @@ El sistema corre en una computadora de la oficina que hace de servidor. No usa l
 
 En la PC de la oficina:
 
-- Git
-- Node.js
-- pnpm
+- Windows 10 u 11
 - Docker Desktop
+- Git
+
+(Node.js y pnpm solo hacen falta para desarrollar o generar el instalador de la Caja.)
 
 En las PCs de caja: solo Windows 10 u 11. No se instala nada más que el programa «Caja».
 
@@ -74,53 +75,68 @@ En las PCs de caja: solo Windows 10 u 11. No se instala nada más que el program
 
 Se hace una sola vez.
 
-1. Elige una computadora que pueda quedar prendida, conectada por cable al router. En Windows, desactiva la suspensión.
-2. En el router, reserva una IP fija para esa computadora (por ejemplo `192.168.1.10`). Para saber su IP actual usa `ipconfig` y mira «Dirección IPv4».
-3. Instala Docker Desktop y actívalo para que arranque con Windows.
-4. Clona el repositorio y abre una terminal en su carpeta raíz.
-5. Copia el archivo `.env.example` como `.env` y completa las variables. Usa contraseñas largas y define `JWT_SECRET` y `SRI_CERT_SECRET` con al menos 32 caracteres aleatorios.
-6. Construye e inicia los servicios:
-
-   ```bash
-   docker compose up -d --build
-   ```
-
-7. Revisa que los servicios estén activos:
-
-   ```bash
-   docker compose ps
-   ```
-
-8. **Firewall:** para que las cajas lleguen al servidor hay que abrir el puerto 3002 una vez en la PC de la oficina (PowerShell como administrador):
+1. Elige la computadora que será el servidor, conectada por cable al router. Solo tiene que estar prendida mientras el negocio atiende.
+2. En el router, reserva una IP fija para esa computadora (por ejemplo `192.168.1.10`).
+3. Instala [Docker Desktop](https://www.docker.com/products/docker-desktop/) y [Git](https://git-scm.com/download/win). En Docker Desktop → Settings → General, activa **«Start Docker Desktop when you sign in»** para que el ERP arranque solo al prender la PC.
+4. Descarga el proyecto:
 
    ```powershell
-   New-NetFirewallRule -DisplayName "ERP - cajas (3002)" -Direction Inbound -Protocol TCP -LocalPort 3002 -Profile Private -Action Allow
+   git clone https://github.com/CarryCash/Importadora-ERP.git
    ```
 
-   La regla solo se aplica a redes privadas. Si Windows marcó tu red como «pública», cámbiala a «privada» en Configuración → Red e Internet.
+5. Abre la carpeta y haz doble clic en **`Instalar-ERP.bat`**. El instalador:
+   - Revisa que Docker esté funcionando.
+   - Pregunta la carpeta para las copias de seguridad (por defecto `OneDrive\ERP-Copias`).
+   - Crea el archivo `.env` con claves largas y al azar. No tienes que escribir ninguna clave.
+   - Ofrece guardar una copia de las claves (`ERP-claves.env`) en la carpeta de copias, para poder restaurar en otra PC si esta se daña.
+   - Abre el puerto de las cajas (3002) en el firewall; Windows pide permiso de administrador.
+   - Construye e inicia el ERP (la primera vez tarda varios minutos), crea el acceso directo **ERP** en el escritorio y lo abre.
+   - Muestra la dirección que hay que escribir en la app Caja.
 
-9. Abre el ERP en [http://localhost:3000](http://localhost:3000).
-10. En el ERP, entra a **Cajas y turnos**, crea una caja por cada computadora y asigna los cajeros en **Equipo**.
+   Puedes volver a ejecutarlo cuando quieras: si el `.env` ya existe, no lo cambia.
 
-La primera ejecución prepara la base de datos. pgAdmin está disponible en [http://localhost:5050](http://localhost:5050).
+6. Como el sistema está recién instalado, en lugar del login aparece **«Crear el usuario administrador»**: escribe el nombre del negocio, tu nombre, el usuario y una contraseña de al menos 12 caracteres. Al guardar entras directo al ERP.
 
-Para revisar los registros de la API y del ERP:
+   Esta pantalla solo aparece mientras no exista ningún usuario y solo funciona desde la PC de la oficina.
 
-```bash
+7. Se abre el **recorrido del sistema**, que te lleva paso a paso: tipo de negocio, datos de la empresa, productos, inventario, cajeros, cajas, copias en la nube y SRI. Lo puedes volver a abrir desde tu menú de usuario → **Recorrido del sistema**.
+
+### Copias de seguridad en la nube
+
+En **Configuración → Copias y nube**:
+
+- El ERP hace una copia completa de la información todos los días a la hora que elijas (si a esa hora la PC estaba apagada, la hace al volver a prenderla) y también con el botón **Hacer copia ahora**.
+- Las copias se guardan en la carpeta elegida al instalar. Si está dentro de OneDrive, se suben solas a la nube. Con Google Drive: instala «Google Drive para escritorio» → Preferencias → Mi computadora → Agregar carpeta.
+- Desde la misma pantalla se descarga o se **restaura** una copia. Antes de restaurar, el ERP guarda una copia del estado actual.
+- Las copias tienen todos los datos del negocio: no compartas esa carpeta.
+
+**Si la PC se daña:** instala el ERP en otra PC con `Instalar-ERP.bat`, elige la misma carpeta de la nube (el instalador encuentra `ERP-claves.env` y ofrece usar esas claves), crea un administrador temporal y restaura la última copia desde **Copias y nube**.
+
+### Actualizar el ERP
+
+Doble clic en **`Actualizar-ERP.bat`**: hace una copia de seguridad, descarga la última versión de GitHub y reinicia el ERP. Los datos no se tocan.
+
+### Comandos útiles
+
+```powershell
+docker compose ps
+```
+
+```powershell
 docker compose logs -f backend frontend
 ```
 
-Para detener los servicios sin borrar los datos:
+Para detener el ERP sin borrar los datos:
 
-```bash
+```powershell
 docker compose down
 ```
 
-Los datos de PostgreSQL se conservan en el volumen `importadora-db-data`. El comando `docker compose down -v` elimina el volumen y los datos guardados en él.
+Los datos de PostgreSQL se guardan en el volumen de Docker `importadora-db-data`. El comando `docker compose down -v` **borra ese volumen y todos los datos**. pgAdmin está en [http://localhost:5050](http://localhost:5050) (la contraseña está en `.env`).
 
 ## Instalación en cada PC de caja
 
-1. Copia el instalador `Caja-Setup-1.0.0.exe` a la computadora (USB o carpeta compartida) y ábrelo.
+1. Descarga el instalador **`Caja-Setup-x.y.z.exe`** desde la sección [Releases](https://github.com/CarryCash/Importadora-ERP/releases) del repositorio (o cópialo con una USB) y ábrelo.
    Windows puede mostrar «Windows protegió su PC» porque el instalador no tiene firma digital: elige **Más información → Ejecutar de todas formas**.
 2. Abre **Caja** desde el acceso directo del escritorio.
 3. La primera vez pide la dirección del servidor. Escribe la IP de la PC de la oficina (por ejemplo `192.168.1.10`), pulsa **Probar conexión** y luego **Guardar y abrir la caja**.
@@ -169,7 +185,7 @@ La guía detallada está en `docs/pos/INSTALAR-CAJA.md`.
    pnpm init:db
    ```
 
-6. Crea el primer usuario administrador. Define temporalmente las variables `BOOTSTRAP_ADMIN_*` en `backend/.env` y ejecuta:
+6. Crea el primer usuario administrador: al abrir el ERP sin usuarios aparece la pantalla «Crear el usuario administrador». También se puede hacer por consola definiendo temporalmente las variables `BOOTSTRAP_ADMIN_*` en `backend/.env`:
 
    ```bash
    pnpm create:admin

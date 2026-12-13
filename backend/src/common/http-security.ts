@@ -22,7 +22,7 @@ export const RATE_RULES: Rule[] = [
     name: 'public',
     limit: 30,
     windowMs: 5 * 60_000,
-    match: (m, p) => m === 'POST' && (p === '/api/security/accept-invitation' || p === '/api/pos/devices/pair'),
+    match: (m, p) => m === 'POST' && (p === '/api/security/accept-invitation' || p === '/api/pos/devices/pair' || p === '/api/setup/first-admin'),
   },
   { name: 'api', limit: 1500, windowMs: 60_000, match: (_m, p) => p.startsWith('/api/') },
 ];
