@@ -58,7 +58,7 @@ export function applyHttpSecurity(app: INestApplication) {
   const http = app.getHttpAdapter().getInstance();
   // El navegador llega a través del frontend (Next), que corre en esta misma computadora. D84: solo se
   // cree X-Forwarded-For si viene de aquí; antes se aceptaba de la red local y cualquiera podía falsearlo.
-  http.set('trust proxy', 'loopback');
+  http.set('trust proxy', trustProxyFromEnv());
   http.disable('x-powered-by');
   app.use(
     helmet({
@@ -94,6 +94,16 @@ export function applyHttpSecurity(app: INestApplication) {
           : `Demasiados intentos. Espera ${Math.ceil(blocked.retryAfter / 60)} minuto(s) y vuelve a intentar.`,
     });
   });
+}
+
+/**
+ * D92: en la nube el ERP queda detrás de «tailscale serve» (red privada) y del frontend, que llegan desde
+ * 127.0.0.1 o la red interna de Docker. TRUST_PROXY="loopback, uniquelocal" les cree la IP del equipo (para el
+ * límite de intentos); Tailscale agrega esa IP al final, así que no se puede falsear. Sin la variable: solo esta computadora.
+ */
+export function trustProxyFromEnv() {
+  const raw = (process.env.TRUST_PROXY ?? '').trim();
+  return raw || 'loopback';
 }
 
 /**

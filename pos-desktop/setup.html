@@ -29,10 +29,10 @@
   <form class="box" id="form">
     <div class="head"><h1>Conectar la caja con el servidor</h1></div>
     <div class="body">
-      <p>Escribe la dirección de la computadora de la oficina donde está instalado el ERP.</p>
+      <p>Escribe la dirección del servidor del ERP: la de la computadora de la oficina o la de la nube.</p>
       <label for="address">Dirección del servidor</label>
-      <input id="address" autocomplete="off" spellcheck="false" placeholder="192.168.1.10" required>
-      <div class="hint">Si el servidor usa otro puerto, agrégalo así: 192.168.1.10:3002</div>
+      <input id="address" autocomplete="off" spellcheck="false" placeholder="erp.tail1234.ts.net:8443 o 192.168.1.10" required>
+      <div class="hint">Nube: la dirección de cajas que le dio el servidor (se conecta con HTTPS). Oficina: la IP; si usa otro puerto, agrégalo así: 192.168.1.10:3002</div>
       <div class="msg" id="msg" role="status"></div>
     </div>
     <div class="foot">

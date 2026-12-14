@@ -71,6 +71,13 @@ En la PC de la oficina:
 
 En las PCs de caja: solo Windows 10 u 11. No se instala nada más que el programa «Caja».
 
+## Instalación en un servidor de la nube (D92)
+
+Para tener el ERP en un servidor de internet que **solo ve su red privada** (Tailscale, sin dominio),
+con la base de datos cerrada, el servidor asegurado y una copia diaria cifrada fuera del servidor, siga la
+guía **[deploy/nube/README.md](deploy/nube/README.md)**. Las cajas se conectan escribiendo la dirección de
+cajas del servidor (por ejemplo `erp.tail1234.ts.net:8443`).
+
 ## Instalación en la PC de la oficina
 
 Se hace una sola vez.

@@ -1,4 +1,4 @@
-import { RateLimiter } from './http-security';
+import { RateLimiter, trustProxyFromEnv } from './http-security';
 
 describe('D83 · límite de peticiones', () => {
   it('bloquea el login tras 20 intentos por IP en 5 minutos y se libera después', () => {
@@ -46,5 +46,25 @@ describe('D84 · puerto de cajas', () => {
     expect(isLoopback('::1')).toBe(true);
     expect(isLoopback('192.168.1.20')).toBe(false);
     expect(isLoopback(undefined)).toBe(false);
+  });
+});
+
+describe('D92 — proxy de confianza', () => {
+  const before = process.env.TRUST_PROXY;
+  afterEach(() => {
+    if (before === undefined) delete process.env.TRUST_PROXY;
+    else process.env.TRUST_PROXY = before;
+  });
+
+  it('por defecto solo confía en esta computadora', () => {
+    delete process.env.TRUST_PROXY;
+    expect(trustProxyFromEnv()).toBe('loopback');
+    process.env.TRUST_PROXY = '  ';
+    expect(trustProxyFromEnv()).toBe('loopback');
+  });
+
+  it('en la nube confía en la red interna de Docker y en este servidor', () => {
+    process.env.TRUST_PROXY = 'loopback, uniquelocal';
+    expect(trustProxyFromEnv()).toBe('loopback, uniquelocal');
   });
 });

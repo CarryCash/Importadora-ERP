@@ -3,17 +3,16 @@
  * Aplicación «Caja» (D84): el punto de venta como programa de Windows.
  *
  * - La pantalla es la misma del POS (frontend/pos-app), servida desde esta computadora.
- * - La primera vez pide la dirección del servidor de la oficina y la guarda.
+ * - La primera vez pide la dirección del servidor (oficina o nube, D92) y la guarda.
  * - Ctrl+Shift+S vuelve a abrir esa configuración. F11 cambia pantalla completa.
  */
 const { app, BrowserWindow, Menu, ipcMain, dialog } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { createLocalServer, probeServer } = require('./server');
+const { createLocalServer, probeServer, parseAddress, formatAddress } = require('./server');
 
 const LOCAL_PORT = 47800; // fijo: los datos del modo sin conexión quedan ligados a esta dirección
 const ORIGIN = `http://127.0.0.1:${LOCAL_PORT}`;
-const DEFAULT_SERVER_PORT = 3002;
 
 if (!app.requestSingleInstanceLock()) app.quit();
 
@@ -21,23 +20,17 @@ const configFile = () => path.join(app.getPath('userData'), 'config.json');
 function readConfig() {
   try {
     const data = JSON.parse(fs.readFileSync(configFile(), 'utf8'));
-    if (typeof data.host === 'string' && data.host) return { host: data.host, port: Number(data.port) || DEFAULT_SERVER_PORT, fullscreen: Boolean(data.fullscreen) };
+    if (typeof data.host === 'string' && data.host) {
+      // Antes de D92 solo había servidor en la oficina (http).
+      const protocol = data.protocol === 'https' ? 'https' : 'http';
+      return { protocol, host: data.host, port: Number(data.port) || (protocol === 'https' ? 443 : 3002), fullscreen: Boolean(data.fullscreen) };
+    }
   } catch { /* sin configurar */ }
   return null;
 }
 function writeConfig(config) {
   fs.mkdirSync(path.dirname(configFile()), { recursive: true });
   fs.writeFileSync(configFile(), JSON.stringify(config, null, 2));
-}
-
-/** «192.168.1.10», «192.168.1.10:3002» o «http://servidor:3002» → { host, port }. */
-function parseAddress(raw) {
-  const text = String(raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
-  const match = /^([a-z0-9.-]+|\[[0-9a-f:]+\])(?::(\d{1,5}))?$/i.exec(text);
-  if (!match) return null;
-  const port = match[2] ? Number(match[2]) : DEFAULT_SERVER_PORT;
-  if (port < 1 || port > 65535) return null;
-  return { host: match[1].replace(/^\[|\]$/g, ''), port };
 }
 
 let config = null;
@@ -108,16 +101,16 @@ function createWindow() {
   else openSetup();
 }
 
-ipcMain.handle('caja:get-config', () => (config ? `${config.host}${config.port === DEFAULT_SERVER_PORT ? '' : `:${config.port}`}` : ''));
+ipcMain.handle('caja:get-config', () => formatAddress(config));
 ipcMain.handle('caja:test', async (_event, raw) => {
   const address = parseAddress(raw);
-  if (!address) return { ok: false, message: 'Escribe la dirección del servidor, por ejemplo 192.168.1.10' };
-  return probeServer(address.host, address.port);
+  if (!address) return { ok: false, message: 'Escribe la dirección del servidor, por ejemplo 192.168.1.10 o erp.tail1234.ts.net:8443' };
+  return probeServer(address);
 });
 ipcMain.handle('caja:save', async (_event, raw) => {
   const address = parseAddress(raw);
-  if (!address) return { ok: false, message: 'Escribe la dirección del servidor, por ejemplo 192.168.1.10' };
-  const probe = await probeServer(address.host, address.port);
+  if (!address) return { ok: false, message: 'Escribe la dirección del servidor, por ejemplo 192.168.1.10 o erp.tail1234.ts.net:8443' };
+  const probe = await probeServer(address);
   if (!probe.ok) return probe;
   config = { ...address, fullscreen: config?.fullscreen ?? false };
   writeConfig(config);

@@ -1,3 +1,6 @@
 # Scripts de Windows: siempre con saltos de línea de Windows.
 *.bat text eol=crlf
 *.ps1 text eol=crlf
+# D92: scripts y configuración del servidor Linux: siempre con saltos de línea de Linux.
+*.sh text eol=lf
+deploy/nube/*.yml text eol=lf

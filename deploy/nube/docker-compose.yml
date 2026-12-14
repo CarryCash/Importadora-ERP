@@ -1,0 +1,95 @@
+# ERP en un servidor de la nube, solo en la red privada (D92).
+#
+# El servidor no queda abierto a internet: solo lo ven las computadoras de la red privada Tailscale
+# (oficina, cajas, su celular). No hace falta dominio.
+#
+# - Ningún servicio publica puertos hacia afuera: el ERP y la entrada de cajas solo escuchan en
+#   127.0.0.1 del servidor. «tailscale serve» los publica DENTRO de la red privada, con HTTPS:
+#     https://<servidor>.<su-red>.ts.net        → ERP (navegador)
+#     https://<servidor>.<su-red>.ts.net:8443   → entrada de cajas (solo rutas del punto de venta)
+# - La base de datos está en una red interna de Docker sin salida a internet y sin puertos.
+# - No hay pgAdmin.
+#
+# Se usa desde esta carpeta:  docker compose --env-file .env up -d --build
+name: erp
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: always
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD:?Falta DATABASE_PASSWORD en .env}
+      POSTGRES_DB: importadora
+      TZ: ${TZ:-America/Guayaquil}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d importadora"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    networks: [datos]
+
+  backend:
+    build:
+      context: ../..
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      DATABASE_HOST: db
+      DATABASE_PORT: 5432
+      DATABASE_USER: postgres
+      DATABASE_PASSWORD: ${DATABASE_PASSWORD:?Falta DATABASE_PASSWORD en .env}
+      DATABASE_NAME: importadora
+      # Las mismas claves de la oficina: con ellas están cifradas la firma del SRI, los códigos de verificación y las cajas vinculadas.
+      JWT_SECRET: ${JWT_SECRET:?Falta JWT_SECRET en .env}
+      SRI_CERT_SECRET: ${SRI_CERT_SECRET:?Falta SRI_CERT_SECRET en .env}
+      CORS_ORIGINS: ${ERP_URL:-https://localhost}
+      # Solo se llega al backend a través del frontend o de «tailscale serve»: el filtro «solo esta computadora» no aplica.
+      API_LOCAL_ONLY: "false"
+      POS_PORT: 3002
+      # El frontend y «tailscale serve» informan la IP real (para el límite de intentos de ingreso).
+      TRUST_PROXY: "loopback, uniquelocal"
+      BACKUP_DIR: /app/backend/copias
+      BACKUP_HOST_DIR: ${COPIAS_DIR:-/srv/erp/copias}
+      TZ: ${TZ:-America/Guayaquil}
+    ports:
+      # Entrada de cajas: solo en el servidor (127.0.0.1); «tailscale serve» la lleva a la red privada.
+      - "127.0.0.1:3002:3002"
+    volumes:
+      - uploads:/app/backend/uploads
+      - ${COPIAS_DIR:-/srv/erp/copias}:/app/backend/copias
+    depends_on:
+      db:
+        condition: service_healthy
+    # «web» le da salida a internet (servicios del SRI); «datos» lo une con la base.
+    networks: [web, datos]
+
+  frontend:
+    build:
+      context: ../..
+      dockerfile: frontend/Dockerfile
+    restart: unless-stopped
+    environment:
+      NODE_ENV: production
+      PORT: 3000
+      BACKEND_URL: http://backend:3000
+    ports:
+      # El ERP: solo en el servidor (127.0.0.1); «tailscale serve» lo lleva a la red privada.
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      - backend
+    networks: [web]
+
+networks:
+  web: {}
+  # Sin salida a internet: la base solo habla con el backend.
+  datos:
+    internal: true
+
+volumes:
+  db-data:
+  uploads:
