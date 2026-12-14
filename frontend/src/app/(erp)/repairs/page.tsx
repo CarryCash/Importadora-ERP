@@ -189,6 +189,12 @@ function ConditionsDialog({ onClose }: { onClose: () => void }) {
               <span className={styles.muted}> — Hoy el QR solo abre la orden dentro del ERP. Apáguelo si no lo usa; cuando exista la página para el cliente, el QR llevará a esa página.</span>
             </span>
           </label>
+          <Field label="Producto para cobrar saldos en la Caja" hint="Producto de tipo servicio (por ejemplo «Servicio técnico»). Con él la Caja factura el saldo de una orden; el precio de la línea es el saldo. Créelo en Productos si no existe.">
+            <Select value={value.balanceProductId ?? ''} onChange={(e) => setForm({ ...value, balanceProductId: e.target.value || null })}>
+              <option value="">— Sin elegir: la Caja no cobra saldos —</option>
+              {(meta.data?.service_products ?? []).map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </Select>
+          </Field>
           <Field label="Trabajos rápidos de la Caja" hint="Uno por línea (máximo 24). Son los botones que la cajera toca al recibir un equipo, por ejemplo «Pantalla (DP)» o «Batería (BAT)».">
             <Textarea rows={5} value={(value.quickJobs ?? []).join('\n')} onChange={(e) => setForm({ ...value, quickJobs: e.target.value.split('\n') })} />
           </Field>

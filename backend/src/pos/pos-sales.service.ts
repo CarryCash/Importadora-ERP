@@ -1,3 +1,4 @@
+import { linkRepairLines, prepareRepairLines, readRepairItem } from '../repairs/repair-sales';
 import {
   BadRequestException,
   ConflictException,
@@ -71,7 +72,9 @@ export class PosSalesService {
       if (item.presentation_id && !presentationId) throw new BadRequestException('La presentación no es válida.');
       const warehouseId = typeof item.warehouse_id === 'string' && UUID.test(item.warehouse_id) ? item.warehouse_id : undefined;
       if (item.warehouse_id && !warehouseId) throw new BadRequestException('La bodega no es válida.');
-      return { product_id: item.product_id, quantity: item.quantity, unit_id: item.unit_id || undefined, presentation_id: presentationId, warehouse_id: warehouseId, discount, unit_price: unitPrice, note, serials };
+      // D91: línea que va a una orden de servicio técnico (y, si trae valor, el saldo que se cobra).
+      const repair = readRepairItem(item);
+      return { product_id: item.product_id, quantity: item.quantity, unit_id: item.unit_id || undefined, presentation_id: presentationId, warehouse_id: warehouseId, discount, unit_price: unitPrice, note, serials, ...repair };
     });
   }
 
@@ -82,7 +85,7 @@ export class PosSalesService {
    */
   private async authorizePrices(client: any, actor: PosActor, sessionId: string, items: any[], authId: unknown) {
     // Los precios de una cotización convertida ya se aprobaron al cotizar (D55).
-    const changed = items.filter((i) => i.unit_price !== undefined && !i.from_quote);
+    const changed = items.filter((i) => i.unit_price !== undefined && !i.from_quote && !i.from_repair);
     if (!changed.length) return;
     let by = actor.userId;
     if (!(await this.policy.hasPermission(actor, 'pos.price', client))) {
@@ -214,7 +217,7 @@ export class PosSalesService {
    * Los descuentos por línea y general sí están permitidos sujetos al límite del cajero o clave de supervisor.
    */
   private assertCatalogPrices(items: any[]) {
-    const manual = items.some((i) => !i.from_quote && i.unit_price !== undefined);
+    const manual = items.some((i) => !i.from_quote && !i.from_repair && i.unit_price !== undefined);
     if (manual) {
       throw new ForbiddenException('En la caja no se cambian precios: salen de las listas de precios y promociones que configura el administrador.');
     }
@@ -294,6 +297,7 @@ export class PosSalesService {
       this.assertShiftOpen(open.shift_ends_at);
       const settings = await this.policy.settings(actor.companyId, client);
       const quote = await PosDocumentsService.applyQuote(client, actor.companyId, body.quote_id, items, discount);
+      await prepareRepairLines(client, actor.companyId, items);
       this.assertCatalogPrices(items);
       const sellerId = await PosDocumentsService.seller(client, actor.companyId, body.seller_id);
       const authorizationId = await this.policy.checkDiscount(
@@ -336,6 +340,7 @@ export class PosSalesService {
       await PosCardService.markUsed(client, sale.sale_id, cardIntents);
       if (plan) await PosCommercialService.record(client, actor.companyId, sale.sale_id, body.customer_id || null, plan);
       if (quote.quote) await PosDocumentsService.markQuote(client, quote.quote.id, sale.sale_id);
+      await linkRepairLines(client, actor.companyId, actor.userId, sale.sale_id, items);
       // Venta retomada de la espera (D53): queda «vendida» con este número.
       if (heldSaleId) await PosHeldService.markSold(client, actor.companyId, heldSaleId, sale.sale_id, actor.userId);
       // Bajo costo (D51): con el permiso pos.below_cost o la clave de quien lo tenga.
@@ -392,7 +397,8 @@ export class PosSalesService {
    * allowClosed: desde el ERP, se registra aunque su caja ya se haya cerrado (y se anota).
    */
   async createOfflineSale(actor: PosActor, roles: string[], body: any, sessionId: string, clientId: string, allowClosed = false) {
-    const items = this.cartItems(body);
+    // Sin conexión no se une la venta a una orden de servicio técnico (D91): eso pide la Caja en línea.
+    const items = this.cartItems(body).map(({ repair_order_id, repair_amount, ...item }: any) => item);
     const discount = this.generalDiscount(body);
     const creditAmount = body?.credit_amount ? Math.round(Number(body.credit_amount) * 100) / 100 : 0;
     if (!Number.isFinite(creditAmount) || creditAmount < 0) throw new BadRequestException('El monto a crédito no es válido.');
@@ -682,6 +688,7 @@ export class PosSalesService {
       const settings = await this.policy.settings(actor.companyId, client);
       const checked = await this.checkItems(client, actor, session.rows[0].id, session.rows[0].branch_id, items, null, false);
       const quote = await PosDocumentsService.applyQuote(client, actor.companyId, body.quote_id, items, discount);
+      await prepareRepairLines(client, actor.companyId, items);
       this.assertCatalogPrices(items);
       const previewArgs = {
         customer_id: body.customer_id || null,
@@ -727,7 +734,7 @@ export class PosSalesService {
         ...checked,
         // Vendido sin stock (D54): se avisa al cajero qué quedará pendiente de regularizar.
         shortages,
-        requires_price_authorization: items.some((i: any) => i.unit_price !== undefined && !i.from_quote) && !(await this.policy.hasPermission(actor, 'pos.price', client)),
+        requires_price_authorization: items.some((i: any) => i.unit_price !== undefined && !i.from_quote && !i.from_repair) && !(await this.policy.hasPermission(actor, 'pos.price', client)),
         subtotal: sale.subtotal,
         discount_amount: sale.discount_amount,
         tax: sale.tax,

@@ -281,7 +281,7 @@ export class SalesRepository {
             const conversion=await client.query(`SELECT factor FROM product_unit_conversions WHERE company_id=$1 AND product_id=$2 AND from_unit_id=$3 AND to_unit_id=$4 AND status='approved' AND valid_from<=CURRENT_DATE AND (valid_until IS NULL OR valid_until>=CURRENT_DATE) ORDER BY valid_from DESC LIMIT 1`,[company_id,item.product_id,unitId,base.rows[0].id]);if(!conversion.rowCount)throw new BadRequestException(`No existe conversión aprobada vigente de ${unitCode} a la unidad base.`);conversionFactor=Number(conversion.rows[0].factor);}
         }
         // D54: cómo se vende el producto (por unidad, fraccionable en metros/kilos) y su presentación (caja, paquete).
-        const productInfo=(await client.query('SELECT name, allows_decimals, measure_unit, warranty_months, ice_code FROM products WHERE id=$1 AND company_id=$2',[item.product_id,company_id])).rows[0];
+        const productInfo=(await client.query('SELECT name, allows_decimals, measure_unit, warranty_months, ice_code, product_type FROM products WHERE id=$1 AND company_id=$2',[item.product_id,company_id])).rows[0];
         if(!productInfo)throw new BadRequestException('Un producto no pertenece a esta empresa.');
         // ICE (D76): tarifa vigente a la fecha de la venta; el IVA se calcula sobre el precio más el ICE.
         const ice=productInfo.ice_code?await iceTariffAt(client,company_id,productInfo.ice_code,saleDate):null;
@@ -414,6 +414,20 @@ export class SalesRepository {
           });
 
           qtyNeeded = r3(qtyNeeded - deductQty);
+        }
+
+        // D91: un servicio (revisión, mano de obra) no tiene inventario: se vende sin lote de bodega ni faltante.
+        if (qtyNeeded > 1e-9 && productInfo.product_type === 'service') {
+          const product = (await client.query('SELECT iva_rate, cost_price FROM products WHERE id = $1', [item.product_id])).rows[0];
+          let batchId = (await client.query(`SELECT id FROM product_batches WHERE product_id = $1 AND batch_number = 'SERVICIO' LIMIT 1`, [item.product_id])).rows[0]?.id;
+          if (!batchId) {
+            batchId = (await client.query(
+              `INSERT INTO product_batches (product_id, batch_number, expiration_date, unit_cost) VALUES ($1, 'SERVICIO', '2099-12-31', $2) RETURNING id`,
+              [item.product_id, Number(product?.cost_price ?? 0)],
+            )).rows[0].id;
+          }
+          await addLine(batchId, null, null, qtyNeeded, product?.iva_rate);
+          qtyNeeded = 0;
         }
 
         if (qtyNeeded > 1e-9) {

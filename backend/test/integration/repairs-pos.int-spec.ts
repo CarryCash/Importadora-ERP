@@ -1,25 +1,33 @@
 import { INestApplication } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { Pool } from 'pg';
+import request from 'supertest';
 import { FeaturesGuard } from '../../src/company/features.guard';
 import { api, createPool, createTestApp, createUserWithRole, setupTwoCompanies, TestCompany } from './helpers';
 
 /*
- * D89: la cajera recibe el equipo en la Caja (en lugar del papelito), cobra el abono, busca todos los equipos
- * del cliente y entrega cobrando el saldo. El técnico completa la revisión en el ERP. Los cobros cuadran en la caja.
+ * D89 + D91: el servicio técnico se cobra con la venta de la Caja. La cajera factura el DP o la revisión,
+ * pulsa «Servicio» y la orden queda unida a esa venta. El saldo se factura con «Cobrar saldo» y solo entonces
+ * se entrega reparado. Los servicios (revisión, mano de obra) se venden sin stock.
  */
-describe('Servicio técnico desde la Caja (D89)', () => {
+describe('Servicio técnico desde la Caja (D89, D91)', () => {
   const MARK = `ZZR${randomUUID().slice(0, 6).toUpperCase()}`;
   let app: INestApplication;
   let pool: Pool;
   let a: TestCompany;
   let cashier: { userId: string; token: string };
   let terminal: string;
-  let session: string;
-  let cash: string;
-  let transfer: string;
-  let first: any;
+  let dp: string;
+  let review: string;
+  let balanceProduct: string;
+  let customer: string;
+  let dpOrder: any;
+  let reviewOrder: any;
+  let dpSale: string;
   const as = (who: { token: string }) => api(app, who.token);
+  const sell = (body: object) =>
+    request(app.getHttpServer()).post('/api/pos/sales').set('Authorization', `Bearer ${cashier.token}`).set('Idempotency-Key', randomUUID()).send(body);
+  const cashFor = (amount: number) => [{ method: 'cash', amount, tendered_amount: amount }];
 
   const enable = async (on: boolean) => {
     await pool.query(`INSERT INTO company_settings (company_id, settings, updated_at) VALUES ($1, '{}'::jsonb, now()) ON CONFLICT (company_id) DO NOTHING`, [a.companyId]);
@@ -39,10 +47,21 @@ describe('Servicio técnico desde la Caja (D89)', () => {
     const point = Array.from({ length: 999 }, (_, i) => String(i + 1).padStart(3, '0')).find((p) => !used.has(p));
     terminal = (await api(app, a.token).post('/api/pos/terminals', { branch_id: a.branchId, code: MARK, name: 'Caja servicio técnico', emission_point: point })).body.id;
     expect((await api(app, a.token).put(`/api/pos/cashiers/${cashier.userId}/assignment`, { terminal_id: terminal })).status).toBe(200);
-    cash = (await pool.query(`SELECT id FROM payment_methods WHERE company_id = $1 AND kind = 'cash' AND is_active ORDER BY sort_order LIMIT 1`, [a.companyId])).rows[0]?.id
-      ?? (await pool.query(`INSERT INTO payment_methods (company_id, name, kind, sri_code, sort_order) VALUES ($1, $2, 'cash', '01', 999) RETURNING id`, [a.companyId, `${MARK} cash`])).rows[0].id;
-    transfer = (await pool.query(`INSERT INTO payment_methods (company_id, name, kind, sri_code, sort_order) VALUES ($1, $2, 'transfer', '20', 999) RETURNING id`, [a.companyId, `${MARK} transfer`])).rows[0].id;
+
+    const code = `R${randomUUID().slice(0, 6)}`;
+    const warehouse = (await pool.query(`INSERT INTO warehouses (company_id, branch_id, name, code, type) VALUES ($1, $2, $3, $4, 'physical') RETURNING id`, [a.companyId, a.branchId, `${MARK} Bodega`, code])).rows[0].id;
+    const location = (await pool.query(`INSERT INTO storage_locations (company_id, warehouse_id, code, name, is_default) VALUES ($1, $2, $3, 'Predeterminada', true) RETURNING id`, [a.companyId, warehouse, `${code}-DEF`])).rows[0].id;
+    dp = (await pool.query(`INSERT INTO products (company_id, name, sku, sale_price, iva_rate) VALUES ($1, $2, $3, 40, 15) RETURNING id`, [a.companyId, `Display Samsung A12 ${MARK}`, `${MARK}-DP`])).rows[0].id;
+    const batch = (await pool.query(`INSERT INTO product_batches (product_id, batch_number, expiration_date, unit_cost) VALUES ($1, $2, '2099-12-31', 18) RETURNING id`, [dp, `L-${MARK}`])).rows[0].id;
+    await pool.query(`INSERT INTO inventory (batch_id, warehouse_id, storage_location_id, quantity, stock_status) VALUES ($1, $2, $3, 5, 'available')`, [batch, warehouse, location]);
+    review = (await pool.query(`INSERT INTO products (company_id, name, sku, sale_price, iva_rate, product_type) VALUES ($1, $2, $3, 3, 15, 'service') RETURNING id`, [a.companyId, `Revisión ${MARK}`, `${MARK}-REV`])).rows[0].id;
+    balanceProduct = (await pool.query(`INSERT INTO products (company_id, name, sku, sale_price, iva_rate, product_type) VALUES ($1, $2, $3, 1, 15, 'service') RETURNING id`, [a.companyId, `Servicio técnico ${MARK}`, `${MARK}-ST`])).rows[0].id;
+    customer = (await pool.query(
+      `INSERT INTO customers (company_id, code, name, identification_type, identification_number, phone, is_active) VALUES ($1, $2, $3, 'CEDULA', '1710034065', '0991234567', true) RETURNING id`,
+      [a.companyId, `${MARK}-1`, `${MARK} María Torres`],
+    )).rows[0].id;
     await enable(true);
+    expect((await as(cashier).post('/api/pos/sessions', { terminal_id: terminal, opening_float: 20 })).status).toBe(201);
   });
 
   afterAll(async () => {
@@ -55,97 +74,124 @@ describe('Servicio técnico desde la Caja (D89)', () => {
     await enable(false);
     expect((await as(cashier).get('/api/pos/repairs/meta')).status).toBe(403);
     await enable(true);
-    expect((await as(cashier).get('/api/pos/repairs/meta')).status).toBe(200);
-  });
-
-  it('sin caja abierta no se cobra el abono', async () => {
-    const r = await as(cashier).post('/api/pos/repairs', { customer_name: `${MARK} Juan Pérez`, brand: 'Samsung', model: 'A12', job: 'Pantalla (DP)', price: 45, paid: 20, payment: { payment_method_id: cash } });
-    expect(r.status).toBe(409);
-    const opened = await as(cashier).post('/api/pos/sessions', { terminal_id: terminal, opening_float: 20 });
-    expect(opened.status).toBe(201);
-    session = opened.body.session.id;
-  });
-
-  it('recibe el equipo con lo del papelito: sin teléfono, con abono en efectivo', async () => {
     const meta = await as(cashier).get('/api/pos/repairs/meta');
+    expect(meta.status).toBe(200);
     expect(meta.body.quick_jobs).toContain('Batería (BAT)');
-    expect((await as(cashier).post('/api/pos/repairs', { customer_name: 'X', brand: 'Samsung', model: 'A12', job: '' })).status).toBe(400);
-    expect((await as(cashier).post('/api/pos/repairs', { customer_name: 'X', brand: 'Samsung', model: 'A12', job: 'DP', price: 10, paid: 20, payment: { payment_method_id: cash } })).status).toBe(400);
-    expect((await as(cashier).post('/api/pos/repairs', { customer_name: 'X', brand: 'Samsung', model: 'A12', job: 'DP', notes: 'pin 1234' })).status).toBe(400);
+    expect(meta.body.balance_product).toBeNull();
+  });
 
-    const r = await as(cashier).post('/api/pos/repairs', {
-      customer_name: `${MARK} Juan Pérez`, brand: 'Samsung', model: 'A12', job: 'Pantalla (DP)', price: 45, paid: 20,
-      payment: { payment_method_id: cash, tendered_amount: 20 },
-    });
+  it('un servicio (revisión) se vende sin stock y sin quedar pendiente en bodega', async () => {
+    const r = await sell({ items: [{ product_id: review, quantity: 1 }], payments: cashFor(3.45) });
     expect(r.status).toBe(201);
-    first = r.body;
-    expect(first.number).toMatch(/^OS-\d{6}$/);
-    expect(first).toMatchObject({ status: 'received', price: 45, paid: 20, balance: 25, contact_phone: null, device: 'Samsung A12', job: 'Pantalla (DP)' });
-    expect(first.payments).toHaveLength(1);
-    expect(first.received_by).toBeTruthy();
-    const row = (await pool.query(`SELECT intake_source, intake_checklist, privacy_informed FROM repair_orders WHERE id = $1`, [first.id])).rows[0];
-    expect(row).toMatchObject({ intake_source: 'pos', intake_checklist: {}, privacy_informed: true });
+    expect(Number(r.body.total_amount)).toBe(3.45);
+    expect((await pool.query(`SELECT COUNT(*)::int n FROM pos_stock_shortages WHERE sale_id = $1`, [r.body.sale_id])).rows[0].n).toBe(0);
   });
 
-  it('el mismo cliente deja otro equipo, cancelado por transferencia; al buscarlo salen los dos', async () => {
-    const r = await as(cashier).post('/api/pos/repairs', {
-      customer_id: first.customer_id, phone: '0991234567', brand: 'iPhone', model: '11', job: 'Batería (BAT)', price: 30, paid: 30,
-      payment: { payment_method_id: transfer, bank_name: 'Banco Pichincha', reference: `TR-${MARK}` },
-    });
+  it('botón «Servicio»: el DP facturado al cliente abre la orden ya pagada; el reintento no la duplica', async () => {
+    const sale = await sell({ customer_id: customer, items: [{ product_id: dp, quantity: 1 }, { product_id: review, quantity: 1 }], payments: cashFor(49.45) });
+    expect(sale.status).toBe(201);
+    dpSale = sale.body.sale_id;
+    const body = { sale_id: dpSale, product_ids: [dp], brand: 'Samsung', model: 'A12', job: 'Display Samsung A12', notes: 'Se cayó, no da imagen' };
+    expect((await as(cashier).post('/api/pos/repairs', { ...body, job: '' })).status).toBe(400);
+    expect((await as(cashier).post('/api/pos/repairs', { ...body, product_ids: [balanceProduct] })).status).toBe(400);
+    expect((await as(cashier).post('/api/pos/repairs', { ...body, notes: 'pin 1234' })).status).toBe(400);
+    const r = await as(cashier).post('/api/pos/repairs', body);
     expect(r.status).toBe(201);
-    expect(r.body).toMatchObject({ balance: 0, paid: 30, contact_phone: '0991234567' });
-    for (const q of [`${MARK} Juan`, `${MARK.toLowerCase()} juan perez`, first.number, first.number.replace('OS-', '').replace(/^0+/, '')]) {
-      const found = await as(cashier).get(`/api/pos/repairs?q=${encodeURIComponent(q)}`);
-      expect(found.status).toBe(200);
-      expect(found.body.items.map((i: any) => i.number).sort()).toEqual([first.number, r.body.number].sort());
-    }
-    // La misma transferencia no se registra dos veces.
-    const dup = await as(cashier).post('/api/pos/repairs', {
-      customer_id: first.customer_id, brand: 'iPhone', model: '12', job: 'Pin de carga', price: 15, paid: 15,
-      payment: { payment_method_id: transfer, bank_name: 'Banco Pichincha', reference: `TR-${MARK}` },
-    });
-    expect(dup.status).toBe(409);
+    dpOrder = r.body;
+    expect(dpOrder.number).toMatch(/^OS-\d{6}$/);
+    expect(dpOrder).toMatchObject({ status: 'received', price: 46, paid: 46, balance: 0, customer_id: customer, device: 'Samsung A12' });
+    expect(dpOrder.sales).toHaveLength(1);
+    expect(dpOrder.sales[0]).toMatchObject({ kind: 'intake', amount: 46, sale_id: dpSale, voided: false });
+    const again = await as(cashier).post('/api/pos/repairs', body);
+    expect(again.body.id).toBe(dpOrder.id);
+    const row = (await pool.query(`SELECT intake_source, privacy_informed FROM repair_orders WHERE id = $1`, [dpOrder.id])).rows[0];
+    expect(row).toMatchObject({ intake_source: 'pos', privacy_informed: true });
   });
 
-  it('los cobros cuadran en la caja: efectivo esperado y forma de pago', async () => {
-    const report = (await as(cashier).get(`/api/pos/sessions/${session}/report`)).body;
-    expect(report.cash.repairs).toBe(20);
-    expect(report.cash.expected).toBe(40);
-    expect(report.repairs_by_method.map((m: any) => [m.method, m.amount])).toEqual(expect.arrayContaining([['cash', 20], ['transfer', 30]]));
-    expect((await pool.query(`DELETE FROM repair_payments WHERE order_id = $1`, [first.id]).catch((e) => e)).message).toMatch(/no se pueden modificar/);
-  });
-
-  it('el técnico completa la revisión una sola vez en el ERP; la cajera no entra al ERP de servicio técnico', async () => {
-    expect((await as(cashier).get('/api/repairs')).status).toBe(403);
-    const list = await api(app, a.token).get(`/api/repairs?q=${first.number}`);
-    expect(list.body.items[0]).toMatchObject({ intake_source: 'pos', intake_reviewed_at: null });
-    const review = { intake_checklist: { enciende: { r: 'ok', m: 'funcional' }, pantalla: { r: 'falla', m: 'visual' } }, imei: '356789012345678', test_accessories: 'Cargador del local' };
-    const r = await api(app, a.token).post(`/api/repairs/${first.id}/intake-review`, review);
+  it('revisión a consumidor final: pide el nombre; el técnico pone el precio y queda saldo', async () => {
+    const sale = await sell({ items: [{ product_id: review, quantity: 1 }], payments: cashFor(3.45) });
+    const body = { sale_id: sale.body.sale_id, product_ids: [review], brand: 'Xiaomi', model: 'Redmi Note 10', job: 'Revisión', notes: 'No carga' };
+    expect((await as(cashier).post('/api/pos/repairs', body)).status).toBe(400);
+    const r = await as(cashier).post('/api/pos/repairs', { ...body, customer_name: `${MARK} Pedro Ruiz` });
     expect(r.status).toBe(201);
-    const d = (await api(app, a.token).get(`/api/repairs/${first.id}`)).body;
-    expect(d).toMatchObject({ status: 'diagnosing', imei: '356789012345678', test_accessories: 'Cargador del local', paid: 20 });
-    expect(d.intake_reviewed_at).toBeTruthy();
-    expect(d.findings.some((f: any) => f.title === 'Revisión al recibir (técnico)')).toBe(true);
-    expect((await api(app, a.token).post(`/api/repairs/${first.id}/intake-review`, review)).status).toBe(409);
-    expect((await api(app, a.token).patch(`/api/repairs/${first.id}`, { pending_work: 'Llega la pantalla el jueves' })).status).toBe(200);
-    expect((await as(cashier).get(`/api/pos/repairs/${first.id}`)).body.pending_work).toBe('Llega la pantalla el jueves');
+    reviewOrder = r.body;
+    expect(reviewOrder).toMatchObject({ price: 3.45, paid: 3.45, balance: 0, contact_phone: null });
+    // El técnico revisa: pin de carga, $15 en total (la revisión se descuenta).
+    expect((await api(app, a.token).patch(`/api/repairs/${reviewOrder.id}`, { estimated_price: 15 })).status).toBe(200);
+    const d = (await as(cashier).get(`/api/pos/repairs/${reviewOrder.id}`)).body;
+    expect(d).toMatchObject({ price: 15, paid: 3.45, balance: 11.55 });
+    const found = await as(cashier).get(`/api/pos/repairs?q=${encodeURIComponent(`${MARK.toLowerCase()} pedro`)}`);
+    expect(found.body.items.map((i: any) => i.number)).toEqual([reviewOrder.number]);
   });
 
-  it('entrega en la Caja cobrando el saldo; solo reparado si está «Listo»', async () => {
-    const early = await as(cashier).post(`/api/pos/repairs/${first.id}/deliver`, { outcome: 'delivered', final_price: 45, received_by_name: 'Juan', payment: { payment_method_id: cash } });
+  it('entregar reparado exige cobrar antes el saldo con la venta', async () => {
+    for (const to of ['repairing', 'ready']) expect((await api(app, a.token).post(`/api/repairs/${reviewOrder.id}/status`, { status: to })).status).toBe(201);
+    const early = await as(cashier).post(`/api/pos/repairs/${reviewOrder.id}/deliver`, { outcome: 'delivered', received_by_name: 'Pedro Ruiz' });
     expect(early.status).toBe(409);
-    for (const to of ['repairing', 'ready']) expect((await api(app, a.token).post(`/api/repairs/${first.id}/status`, { status: to })).status).toBe(201);
-    const noPay = await as(cashier).post(`/api/pos/repairs/${first.id}/deliver`, { outcome: 'delivered', final_price: 50, received_by_name: 'Juan Pérez' });
-    expect(noPay.status).toBe(400);
-    const done = await as(cashier).post(`/api/pos/repairs/${first.id}/deliver`, {
-      outcome: 'delivered', final_price: 50, received_by_name: 'Juan Pérez', payment: { payment_method_id: cash, tendered_amount: 40 },
-    });
+    expect(early.body.message).toMatch(/Cobrar saldo/);
+
+    const line = { product_id: balanceProduct, quantity: 1, repair_order_id: reviewOrder.id, repair_amount: 11.55 };
+    // Sin producto configurado para el saldo, no se factura.
+    expect((await sell({ items: [line], payments: cashFor(11.55) })).status).toBe(400);
+    const current = (await api(app, a.token).get('/api/repairs/meta')).body;
+    expect(current.service_products.map((p: any) => p.id)).toEqual(expect.arrayContaining([review, balanceProduct]));
+    expect((await api(app, a.token).put('/api/repairs/settings', { ...current.settings, balanceProductId: dp })).status).toBe(400);
+    expect((await api(app, a.token).put('/api/repairs/settings', { ...current.settings, balanceProductId: balanceProduct })).status).toBe(200);
+    expect((await as(cashier).get('/api/pos/repairs/meta')).body.balance_product).toMatchObject({ id: balanceProduct });
+
+    // No se cobra más que el saldo; la línea va sin pedir clave de precio.
+    expect((await sell({ items: [{ ...line, repair_amount: 20 }], payments: cashFor(20) })).status).toBe(400);
+    const preview = await as(cashier).post('/api/pos/sales/preview', { items: [line] });
+    expect(preview.status).toBe(201);
+    expect(preview.body.requires_price_authorization).toBe(false);
+    expect(Math.abs(Number(preview.body.total_amount) - 11.55)).toBeLessThanOrEqual(0.01);
+    const paid = await sell({ items: [line], payments: cashFor(Number(preview.body.total_amount)) });
+    expect(paid.status).toBe(201);
+    const d = (await as(cashier).get(`/api/pos/repairs/${reviewOrder.id}`)).body;
+    expect(d.balance).toBe(0);
+    expect(d.sales.map((s: any) => s.kind)).toEqual(['intake', 'payment']);
+
+    const done = await as(cashier).post(`/api/pos/repairs/${reviewOrder.id}/deliver`, { outcome: 'delivered', received_by_name: 'Pedro Ruiz' });
     expect(done.status).toBe(201);
-    expect(done.body).toMatchObject({ status: 'delivered', paid: 50, balance: 0 });
-    expect(done.body.payments.map((p: any) => [p.kind, p.amount])).toEqual([['advance', 20], ['balance', 30]]);
+    expect(done.body).toMatchObject({ status: 'delivered', final_price: 15 });
     expect(done.body.warranty_expires_on).toBeTruthy();
-    const report = (await as(cashier).get(`/api/pos/sessions/${session}/report`)).body;
-    expect(report.cash.repairs).toBe(50);
-    expect(report.cash.expected).toBe(70);
+    // Cerrada: ya no se le cobra nada.
+    expect((await sell({ items: [line], payments: cashFor(11.55) })).status).toBe(409);
+  });
+
+  it('venta anulada deja de contar; la unión con la venta no se borra', async () => {
+    await pool.query(`UPDATE sales SET voided_at = now(), void_reason = 'Prueba' WHERE id = $1`, [dpSale]);
+    const d = (await as(cashier).get(`/api/pos/repairs/${dpOrder.id}`)).body;
+    expect(d).toMatchObject({ paid: 0, balance: 46 });
+    expect(d.sales[0].voided).toBe(true);
+    expect((await pool.query(`DELETE FROM repair_sales WHERE order_id = $1`, [dpOrder.id]).catch((e) => e)).message).toMatch(/no se modifica ni se borra/);
+    const erp = (await api(app, a.token).get(`/api/repairs/${dpOrder.id}`)).body;
+    expect(erp.paid).toBe(0);
+    expect(erp.sales).toHaveLength(1);
+  });
+
+  it('devuelto sin reparar: el precio final es lo ya facturado', async () => {
+    const sale = await sell({ customer_id: customer, items: [{ product_id: review, quantity: 1 }], payments: cashFor(3.45) });
+    const r = await as(cashier).post('/api/pos/repairs', { sale_id: sale.body.sale_id, product_ids: [review], brand: 'Huawei', model: 'P30', job: 'Revisión' });
+    expect(r.status).toBe(201);
+    const back = await as(cashier).post(`/api/pos/repairs/${r.body.id}/deliver`, { outcome: 'returned', received_by_name: 'María Torres' });
+    expect(back.status).toBe(201);
+    expect(back.body).toMatchObject({ status: 'returned', final_price: 3.45, balance: 0 });
+    // Recepción sin venta (garantía): sin cobro.
+    const free = await as(cashier).post('/api/pos/repairs', { customer_id: customer, brand: 'Samsung', model: 'A12', job: 'Garantía pantalla' });
+    expect(free.status).toBe(201);
+    expect(free.body).toMatchObject({ paid: 0, price: null, sales: [] });
+    // Los equipos de la clienta salen juntos al buscarla.
+    const found = await as(cashier).get(`/api/pos/repairs?q=${encodeURIComponent(`${MARK} María`)}`);
+    expect(found.body.items.length).toBe(3);
+  });
+
+  it('la cajera no entra al ERP de servicio técnico; el técnico completa la revisión una vez', async () => {
+    expect((await as(cashier).get('/api/repairs')).status).toBe(403);
+    const check = { intake_checklist: { enciende: { r: 'ok', m: 'funcional' } }, imei: '356789012345678' };
+    expect((await api(app, a.token).post(`/api/repairs/${dpOrder.id}/intake-review`, check)).status).toBe(201);
+    expect((await api(app, a.token).post(`/api/repairs/${dpOrder.id}/intake-review`, check)).status).toBe(409);
+    expect((await api(app, a.token).patch(`/api/repairs/${dpOrder.id}`, { pending_work: 'Llega la pantalla el jueves' })).status).toBe(200);
+    expect((await as(cashier).get(`/api/pos/repairs/${dpOrder.id}`)).body.pending_work).toBe('Llega la pantalla el jueves');
   });
 });

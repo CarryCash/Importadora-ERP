@@ -1,3 +1,4 @@
+import { paidFrom, repairSales } from './repair-sales';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
@@ -73,9 +74,9 @@ function days(value: unknown, fallback: number) {
 }
 
 /** Lo pagado: los cobros de la Caja; si la orden no tiene (recibida en el ERP), el anticipo anotado. */
+/** Lo pagado sin ventas unidas (compatibilidad); ver paidFrom en repair-sales.ts. */
 export function paidTotal(o: { advance: unknown }, payments: Array<{ kind: string; amount: number }>) {
-  if (!payments.length) return Number(o.advance ?? 0);
-  return Math.round(payments.reduce((t, p) => t + Number(p.amount), 0) * 100) / 100;
+  return paidFrom(o, payments, []);
 }
 
 @Injectable()
@@ -118,7 +119,7 @@ export class RepairsService {
   }
 
   async meta(companyId: string) {
-    const [settings, technicians] = await Promise.all([
+    const [settings, technicians, services] = await Promise.all([
       this.settings(companyId),
       this.db.query(
         `SELECT u.id, COALESCE(NULLIF(u.full_name, ''), u.username) AS name
@@ -126,9 +127,15 @@ export class RepairsService {
           WHERE m.company_id = $1 AND m.is_active AND u.is_active ORDER BY 2`,
         [companyId],
       ),
+      this.db.query(
+        `SELECT id, name, COALESCE(sale_price, price, 0)::float AS sale_price FROM products
+          WHERE company_id = $1 AND product_type = 'service' AND archived_at IS NULL AND COALESCE(is_active, true) ORDER BY name LIMIT 300`,
+        [companyId],
+      ),
     ]);
     return {
       settings,
+      service_products: services.rows,
       checklist: CHECKLIST,
       check_results: CHECK_RESULTS,
       check_methods: CHECK_METHODS,
@@ -144,7 +151,17 @@ export class RepairsService {
     const warrantyTerms = text(body?.warrantyTerms, 3000, 'Condiciones de la garantía', true)!;
     const warrantyDays = days(body?.warrantyDays, 7);
     const privacyNotice = text(body?.privacyNotice, 4000, 'Aviso de privacidad', true)!;
-    const showQr = body?.showQr === undefined ? (await this.settings(actor.companyId)).showQr : body.showQr === true;
+    const current = await this.settings(actor.companyId);
+    const showQr = body?.showQr === undefined ? current.showQr : body.showQr === true;
+    let balanceProductId = body?.balanceProductId === undefined ? current.balanceProductId : body.balanceProductId || null;
+    if (balanceProductId) {
+      const ok = await this.db.query(`SELECT 1 FROM products WHERE id::text = $1 AND company_id = $2 AND product_type = 'service' AND archived_at IS NULL`, [
+        String(balanceProductId),
+        actor.companyId,
+      ]);
+      if (!ok.rowCount) throw new BadRequestException('Elija un producto de tipo servicio para cobrar los saldos.');
+      balanceProductId = String(balanceProductId);
+    }
     const quickJobs = body?.quickJobs === undefined ? (await this.settings(actor.companyId)).quickJobs : readQuickJobs(body.quickJobs);
     await this.db.query(
       `INSERT INTO company_settings (company_id, settings, updated_by, updated_at)
@@ -152,7 +169,7 @@ export class RepairsService {
        ON CONFLICT (company_id) DO UPDATE
          SET settings = COALESCE(company_settings.settings, '{}'::jsonb) || jsonb_build_object('repairs', $2::jsonb),
              updated_by = $3, updated_at = now()`,
-      [actor.companyId, JSON.stringify({ conditions, warrantyTerms, warrantyDays, privacyNotice, quickJobs, showQr }), actor.userId],
+      [actor.companyId, JSON.stringify({ conditions, warrantyTerms, warrantyDays, privacyNotice, quickJobs, showQr, balanceProductId }), actor.userId],
     );
     return this.settings(actor.companyId);
   }
@@ -376,6 +393,7 @@ export class RepairsService {
       [o.technician_id, o.created_by, o.approved_by, o.delivered_by, o.intake_reviewed_by].filter(Boolean),
     ]);
     const payments = await this.payments(id);
+    const sales = await repairSales(this.db, id);
     const nameOf = (uid: string | null) => names.rows.find((x: any) => x.id === uid)?.full_name ?? null;
     return {
       ...o,
@@ -387,7 +405,8 @@ export class RepairsService {
       delivered_by_name: nameOf(o.delivered_by),
       intake_reviewed_by_name: nameOf(o.intake_reviewed_by),
       payments,
-      paid: paidTotal(o, payments),
+      sales,
+      paid: paidFrom(o, payments, sales),
       customer: customer.rows[0] ?? null,
       whatsapp: whatsappNumber(o.contact_phone),
       findings: findings.rows.map((f: any) => ({ ...f, photos: photos.rows.filter((p: any) => p.finding_id === f.id) })),
@@ -763,8 +782,10 @@ export class RepairsService {
       ),
     ]);
     const nameOf = (uid: string | null) => names.rows.find((x: any) => x.id === uid)?.full_name ?? null;
+    // Pagado: ventas de la Caja (D91) o cobros antiguos; si no hay, el anticipo anotado en el ERP.
+    const paid = paidFrom(o, await this.payments(id), await repairSales(this.db, id));
     return {
-      order: { ...o, technician_name: nameOf(o.technician_id), created_by_name: nameOf(o.created_by), delivered_by_name: nameOf(o.delivered_by), approved_by_name: nameOf(o.approved_by) },
+      order: { ...o, paid, technician_name: nameOf(o.technician_id), created_by_name: nameOf(o.created_by), delivered_by_name: nameOf(o.delivered_by), approved_by_name: nameOf(o.approved_by) },
       company: company.rows[0],
       customer: customer.rows[0],
       findings: findings.rows.map((f: any) => ({

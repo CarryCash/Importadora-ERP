@@ -122,7 +122,7 @@ Se enciende en **Configuración → Funciones** (o eligiendo el tipo de negocio 
 3. **Avisar al cliente**: se guarda el PDF exacto enviado, a qué número y quién avisó («Aviso registrado»), y aparte cuando el cliente confirma que lo recibió. Luego se registra su respuesta con el medio, el precio autorizado y la captura del chat.
 4. **Entregar**: precio final y garantía (7 días por defecto, contados desde la entrega); el acta lleva quién retiró, quién entregó y la fecha de vencimiento.
 
-En la **Caja** (*Más → Servicio técnico*) la cajera recibe el equipo con lo mínimo (nombre, teléfono opcional, equipo, trabajo, valor y abono o pago total) e imprime la etiqueta para pegar en el equipo y el comprobante del cliente; ahí mismo busca todos los equipos de un cliente y los entrega cobrando el saldo. El técnico completa la revisión en el ERP.
+En la **Caja** el equipo se cobra con la factura: la cajera agrega a la venta el repuesto o la revisión, pulsa **Servicio** (se llena solo con el cliente, el equipo y el trabajo) y al cobrar se imprimen la etiqueta para pegar en el equipo y el comprobante del cliente. En *Más → Servicio técnico* busca todos los equipos de un cliente, agrega el saldo a la venta y los entrega. El técnico completa la revisión en el ERP.
 
 Las condiciones, los días de garantía, el aviso de privacidad y los trabajos rápidos de la Caja se cambian en **Servicio técnico → Condiciones y garantía**. Para buscar una orden se escanea su QR o se escribe el número, el WhatsApp o el IMEI.
 

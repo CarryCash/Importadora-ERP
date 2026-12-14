@@ -186,6 +186,8 @@ export interface RepairSettings {
   quickJobs: string[];
   /** Imprimir el código QR en los PDF (D90). Hoy abre la orden dentro del ERP; más adelante, la página pública. */
   showQr: boolean;
+  /** D91: producto de tipo servicio con el que la Caja factura el saldo de una orden. */
+  balanceProductId: string | null;
 }
 
 /** Lista de trabajos rápidos: una por línea, sin repetidos, máximo 24 de 40 caracteres. */
@@ -210,6 +212,7 @@ export function readRepairSettings(raw: unknown): RepairSettings {
     privacyNotice: typeof s.privacyNotice === 'string' && s.privacyNotice.trim() ? s.privacyNotice : DEFAULT_PRIVACY_NOTICE,
     quickJobs: s.quickJobs === undefined ? DEFAULT_QUICK_JOBS : readQuickJobs(s.quickJobs),
     showQr: !(s.showQr === false || s.showQr === 'false'),
+    balanceProductId: typeof s.balanceProductId === 'string' && /^[0-9a-f-]{36}$/i.test(s.balanceProductId) ? s.balanceProductId : null,
   };
 }
 

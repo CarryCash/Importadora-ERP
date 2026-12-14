@@ -260,7 +260,7 @@ export async function renderRepairPdf(kind: RepairDoc, data: any): Promise<Buffe
       section('Valores');
       pairs([
         ['Precio estimado', fmtMoney(o.estimated_price)],
-        ['Anticipo', fmtMoney(o.advance)],
+        [o.intake_source === 'pos' ? 'Pagado' : 'Anticipo', fmtMoney(o.paid ?? o.advance)],
         ['Garantía', `${o.warranty_days} días desde la entrega`],
         ['Recibido por', o.created_by_name ?? ''],
       ]);
@@ -346,8 +346,8 @@ export async function renderRepairPdf(kind: RepairDoc, data: any): Promise<Buffe
         ['Entregado el', fmtDate(o.delivered_at)],
         ['Retira', o.received_by_name ?? ''],
         ['Precio final', fmtMoney(o.final_price)],
-        ['Anticipo', fmtMoney(o.advance)],
-        ['Saldo', o.final_price !== null ? fmtMoney(Math.max(0, Number(o.final_price) - Number(o.advance ?? 0))) : '—'],
+        ['Pagado', fmtMoney(o.paid ?? o.advance)],
+        ['Saldo', o.final_price !== null ? fmtMoney(Math.max(0, Number(o.final_price) - Number(o.paid ?? o.advance ?? 0))) : '—'],
         ['Garantía', delivered && o.warranty_days > 0 ? `${o.warranty_days} días desde la entrega` : 'Sin garantía'],
         ['Vence el', delivered && o.warranty_days > 0 && until ? (until instanceof Date && !o.warranty_expires_on ? fmtDay(until) : fmtDayOnly(until)) : '—'],
       ]);

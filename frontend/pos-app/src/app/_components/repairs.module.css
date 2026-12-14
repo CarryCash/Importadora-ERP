@@ -1,4 +1,4 @@
-/* Servicio técnico en la Caja (D89). */
+/* Servicio técnico en la Caja (D89, D91). */
 .section { display: grid; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-md, 6px); }
 .sectionTitle { margin: 0; font-size: var(--text-sm); font-weight: var(--weight-semibold); color: var(--text-strong); }
 .chips { display: flex; flex-wrap: wrap; gap: var(--space-2); }
@@ -10,7 +10,6 @@
 .segOn { background: var(--primary-soft, #e8eef7); color: var(--primary); font-weight: var(--weight-semibold); }
 .footer, .actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-2); }
 .actions { justify-content: flex-start; }
-.change { align-self: center; font-weight: var(--weight-semibold); }
 .searchRow { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: var(--space-3); }
 .group { display: grid; gap: var(--space-2); }
 .groupHead { display: flex; align-items: center; gap: var(--space-3); }
@@ -37,3 +36,15 @@
 .timeline li { display: grid; gap: 2px; font-size: var(--text-sm); }
 .when { font-size: var(--text-xs); color: var(--text-muted); }
 .labelNumber { font-size: 22px; letter-spacing: 1px; }
+
+/* D91: botón «Servicio» de la venta, cobro del saldo y ventas de la orden. */
+.lines { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.lines label { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); padding: 6px var(--space-2); border-radius: var(--radius-sm, 4px); cursor: pointer; font-size: var(--text-sm); }
+.lines label:hover { background: var(--surface-muted, #eef1f5); }
+.lines input { accent-color: var(--primary); }
+.lineMoney { font-variant-numeric: tabular-nums; }
+.lineTaken { color: var(--text-muted); cursor: default !important; }
+.chargeRow { display: grid; grid-template-columns: minmax(0, 220px) max-content; align-items: start; gap: var(--space-3); }
+.chargeRow > button { margin-top: 22px; }
+.voided { color: var(--text-muted); text-decoration: line-through; }
+.howto { margin: 0; padding: var(--space-2) var(--space-3); border-left: 3px solid var(--primary); background: var(--primary-soft, #e8eef7); font-size: var(--text-sm); line-height: 1.5; }

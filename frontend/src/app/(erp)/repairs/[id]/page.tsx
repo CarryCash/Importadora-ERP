@@ -841,7 +841,7 @@ function OrderData({ order, canEdit, technicians, onSaved }: { order: RepairDeta
     setSaving(true);
     try {
       const { advance, ...rest } = form;
-      await api.patch(`/api/repairs/${order.id}`, { ...rest, ...(order.payments.length ? {} : { advance }), technician_id: form.technician_id || null, estimated_price: form.estimated_price === '' ? null : form.estimated_price, warranty_days: Number(form.warranty_days) });
+      await api.patch(`/api/repairs/${order.id}`, { ...rest, ...(order.payments.length || order.sales.length ? {} : { advance }), technician_id: form.technician_id || null, estimated_price: form.estimated_price === '' ? null : form.estimated_price, warranty_days: Number(form.warranty_days) });
       setEditing(false);
       onSaved();
     } catch (e) {
@@ -865,7 +865,7 @@ function OrderData({ order, canEdit, technicians, onSaved }: { order: RepairDeta
           </Select>
         </Field>
         <Field label="Precio estimado ($)"><Input type="number" min={0} step="0.01" value={form.estimated_price} onChange={(e) => setForm({ ...form, estimated_price: e.target.value })} /></Field>
-        {order.payments.length === 0 && <Field label="Anticipo ($)"><Input type="number" min={0} step="0.01" value={form.advance} onChange={(e) => setForm({ ...form, advance: e.target.value })} /></Field>}
+        {order.payments.length === 0 && order.sales.length === 0 && <Field label="Anticipo ($)"><Input type="number" min={0} step="0.01" value={form.advance} onChange={(e) => setForm({ ...form, advance: e.target.value })} /></Field>}
         <Field label="Días de garantía"><Input type="number" min={0} max={365} value={form.warranty_days} onChange={(e) => setForm({ ...form, warranty_days: e.target.value })} /></Field>
         <div className={styles.actionsRow}>
           <Button size="sm" onClick={save} loading={saving}>Guardar</Button>
@@ -890,8 +890,22 @@ function OrderData({ order, canEdit, technicians, onSaved }: { order: RepairDeta
         <dt>Accesorios</dt><dd>{order.accessories ?? 'Ninguno'}</dd>
         <dt>Técnico</dt><dd>{order.technician_name ?? 'Por asignar'}</dd>
         <dt>Precio estimado</dt><dd>{formatMoney(order.estimated_price)}</dd>
+        {order.sales.length > 0 && (
+          <>
+            <dt>Ventas de la Caja</dt>
+            <dd>
+              {order.sales.map((s) => (
+                <div key={s.id} className={s.voided ? styles.muted : undefined}>
+                  {formatMoney(s.amount)} · {s.kind === 'intake' ? 'al recibir' : 'saldo'} · venta {s.sri_document_number ?? s.sale_number} · {formatDateTime(s.created_at)}
+                  {s.created_by_name ? ` · ${s.created_by_name}` : ''}{s.voided ? ' · anulada, no cuenta' : ''}
+                </div>
+              ))}
+              <div><strong>Pagado: {formatMoney(order.paid)}</strong></div>
+            </dd>
+          </>
+        )}
         {order.payments.length === 0 ? (
-          <><dt>Anticipo</dt><dd>{formatMoney(order.advance)}</dd></>
+          order.sales.length === 0 && <><dt>Anticipo</dt><dd>{formatMoney(order.advance)}</dd></>
         ) : (
           <>
             <dt>Pagos en caja</dt>

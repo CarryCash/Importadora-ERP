@@ -42,7 +42,7 @@ import { MenuBar, type Menu } from './MenuBar';
 import { ProductCardDialog } from './ProductCardDialog';
 import { AdvancedSearchDialog, InactiveAuthDialog } from './AdvancedSearchDialog';
 import { ReportDialog, TicketDialog } from './Dialogs';
-import { RepairsDialog } from './RepairDialogs';
+import { RepairsDialog, ServiceDialog, type BalanceProduct, type IntakeData, type RepairDetail } from './RepairDialogs';
 import { AdvanceDialog, CloseSessionDialog, DrawerDialog, IncidentDialog, MovementDialog, PartialCountDialog } from './CashDialogs';
 import { useHardware } from '../hardware';
 import {
@@ -106,7 +106,8 @@ type Modal =
   | { kind: 'return' }
   | { kind: 'collect' }
   | { kind: 'advance' }
-  | { kind: 'repairs' }
+  | { kind: 'repairs'; orderId?: string; autoPrint?: boolean }
+  | { kind: 'service' }
   | { kind: 'count' }
   | { kind: 'incident' }
   | { kind: 'drawer' }
@@ -353,6 +354,12 @@ export function Register({
   // Clave de idempotencia del cobro en curso: se conserva mientras la venta no cambie,
   // para que un reintento tras un error de red no duplique una venta ya registrada.
   const [chargeKey, setChargeKey] = useState<string | null>(null);
+  // Servicio técnico (D91): equipo nuevo que se registra al cobrar, con las líneas que lo pagan.
+  const [repairDraft, setRepairDraft] = useState<{ lineKeys: string[]; data: IntakeData } | null>(null);
+  // La venta se cobró pero el equipo no se pudo registrar: se reintenta con la misma venta.
+  const [repairRetry, setRepairRetry] = useState<{ saleId: string; saleNumber: string; productIds: string[]; data: IntakeData; error: string } | null>(null);
+  // Orden recién creada: se abre (etiqueta y comprobante) al cerrar el ticket de la venta.
+  const repairReady = useRef<string | null>(null);
 
   // Turno: dura desde la apertura hasta shift_ends_at; al vencer, la caja no cobra y pide cerrar.
   const [now, setNow] = useState(() => Date.now());
@@ -591,6 +598,7 @@ export function Register({
     setQuoteSale(null);
     setCoupon(null);
     setCouponText('');
+    setRepairDraft(null);
   }
 
   /** Valida el cupón con la vista previa (el backend dice si aplica y cuánto descuenta). */
@@ -899,6 +907,7 @@ export function Register({
         ...(line.serials?.length ? { serials: line.serials } : {}),
         ...(line.presentation ? { presentation_id: line.presentation.id } : {}),
         ...(line.warehouse ? { warehouse_id: line.warehouse.id } : {}),
+        ...(line.repair ? { repair_order_id: line.repair.order_id, ...(line.repair.amount ? { repair_amount: line.repair.amount } : {}) } : {}),
       })),
       customer_id: buyer?.id ?? null,
       ...(saleAddress && buyer?.id === customer?.id ? { customer_address_id: saleAddress } : {}),
@@ -1057,8 +1066,27 @@ export function Register({
     setModal({ kind: 'offlineTicket', sale });
   }
 
+  /** Registra el equipo nuevo con la venta recién cobrada (D91). */
+  async function registerRepair(saleId: string, saleNumber: string, productIds: string[], data: IntakeData) {
+    try {
+      const order = await api.post<RepairDetail>('/api/pos/repairs', { ...data, sale_id: saleId, product_ids: productIds });
+      setRepairRetry(null);
+      setModal((m) => {
+        if (!m) return { kind: 'repairs', orderId: order.id, autoPrint: true };
+        repairReady.current = order.id;
+        return m;
+      });
+    } catch (error) {
+      setRepairRetry({ saleId, saleNumber, productIds, data, error: error instanceof ApiError ? error.message : 'No se pudo registrar el equipo.' });
+    }
+  }
+
   function onPaid(result: SaleResult) {
     setPendingVoucher(null);
+    if (repairDraft) {
+      const productIds = [...new Set(cart.filter((l) => repairDraft.lineKeys.includes(l.key)).map((l) => l.product.id))];
+      if (productIds.length) void registerRepair(result.sale_id, result.sale_number, productIds, repairDraft.data);
+    }
     setDisplayDone({
       mode: 'done',
       sale_number: result.sale_number,
@@ -1261,9 +1289,47 @@ export function Register({
   }, []);
 
   const closeModal = () => {
+    const order = repairReady.current;
+    repairReady.current = null;
+    if (order) return setModal({ kind: 'repairs', orderId: order, autoPrint: true });
     setModal(null);
     focusSearch();
   };
+
+  /** «Cobrar saldo» (D91): el saldo entra a la venta como una línea del producto de servicio técnico. */
+  async function chargeRepairBalance(order: RepairDetail, amount: number, product: BalanceProduct) {
+    if (cart.some((l) => l.repair?.order_id === order.id && l.repair.amount)) {
+      toast(`El saldo de ${order.number} ya está en la venta.`, 'error');
+      return closeModal();
+    }
+    const line: CartLine = {
+      key: crypto.randomUUID(),
+      product: { ...product, category: null, available: 1_000_000, exact_match: false, is_service: true, is_active: true },
+      quantity: 1,
+      discount: 0,
+      price: amount / (1 + product.iva_rate / 100),
+      note: `Saldo ${order.number}`,
+      repair: { order_id: order.id, number: order.number, amount },
+    };
+    changeCart((c) => [...c, line]);
+    setSelected(line.key);
+    if (!customer) {
+      const found = await posApi.customers(order.customer_name).catch(() => [] as PosCustomer[]);
+      const match = found.find((c) => c.id === order.customer_id);
+      if (match) setCustomer(match);
+    }
+    toast(`Saldo de ${order.number} agregado: cobre la venta y luego entregue el equipo.`, 'success');
+    closeModal();
+  }
+
+  /** Otro equipo del cliente: queda como cliente de la venta para facturar y pulsar «Servicio». */
+  async function newRepairForCustomer(target: { id: string; name: string }) {
+    const found = await posApi.customers(target.name).catch(() => [] as PosCustomer[]);
+    const match = found.find((c) => c.id === target.id);
+    if (match) setCustomer(match);
+    toast('Agregue a la venta el trabajo (DP, batería, revisión…), selecciónelo y pulse «Servicio».', 'success');
+    closeModal();
+  }
 
   const newSale = () => (cart.length ? void cancelSale() : focusSearch());
   const menus: Menu[] = [
@@ -1381,6 +1447,17 @@ export function Register({
         <button type="button" className={styles.tool} onClick={() => setModal({ kind: 'return' })}>
           Devoluciones (F10)
         </button>
+        {settings.data?.repairs && (
+          <button
+            type="button"
+            className={styles.tool}
+            disabled={!cart.length || !online}
+            title={!online ? 'El servicio técnico se registra con conexión.' : 'Une las líneas elegidas a un equipo de servicio técnico'}
+            onClick={() => setModal({ kind: 'service' })}
+          >
+            Servicio
+          </button>
+        )}
         <button type="button" className={styles.tool} onClick={() => setModal({ kind: 'more' })}>
           Más (F12)
         </button>
@@ -1390,6 +1467,22 @@ export function Register({
         </button>
       </div>
 
+      {repairDraft && (
+        <div className={styles.repairBanner} role="status">
+          <span>
+            Servicio técnico: <strong>{repairDraft.data.brand} {repairDraft.data.model}</strong> · {repairDraft.data.job} — se registra al cobrar.
+          </span>
+          <button type="button" className={styles.tool} onClick={() => setModal({ kind: 'service' })}>Cambiar</button>
+          <button type="button" className={styles.tool} onClick={() => setRepairDraft(null)}>Quitar</button>
+        </div>
+      )}
+      {repairRetry && (
+        <div className={styles.shiftBanner} role="alert">
+          <span>La venta {repairRetry.saleNumber} se cobró, pero el equipo no se registró: {repairRetry.error}</span>
+          <button type="button" className={styles.tool} onClick={() => void registerRepair(repairRetry.saleId, repairRetry.saleNumber, repairRetry.productIds, repairRetry.data)}>Reintentar</button>
+          <button type="button" className={styles.tool} onClick={() => setRepairRetry(null)}>Descartar</button>
+        </div>
+      )}
       {!online && (
         <div className={styles.shiftBanner} role="alert">
           <span>
@@ -1531,7 +1624,7 @@ export function Register({
                         <span className={styles.resultPrice}>{formatMoney(product.sale_price)}</span>
                         <span className={styles.resultMeta}>
                           {[product.sku, product.brand, product.barcode].filter(Boolean).join(' · ')} ·{' '}
-                          {product.available > 0 ? `disponible ${formatNumber(product.available)}` : <strong className={styles.bad}>agotado</strong>}
+                          {product.is_service ? 'servicio' : product.available > 0 ? `disponible ${formatNumber(product.available)}` : <strong className={styles.bad}>agotado</strong>}
                           {product.reserved ? ` (${formatNumber(product.reserved)} apartadas en espera)` : ''} · IVA {formatNumber(product.iva_rate)} %
                         </span>
                       </button>
@@ -1597,6 +1690,8 @@ export function Register({
                           {line.warehouse && <span className={styles.tag}>sale de {line.warehouse.label}</span>}
                           {line.fromQuote && quoteSale && <span className={styles.tag}>{quoteSale.number}</span>}
                           {(product.warranty_months ?? 0) > 0 && <span className={styles.tag}>garantía {product.warranty_months} m</span>}
+                          {line.repair && !line.repair.amount && <span className={styles.tag}>servicio {line.repair.number}</span>}
+                          {repairDraft?.lineKeys.includes(line.key) && <span className={styles.tag}>servicio técnico</span>}
                           {line.note && <em>{line.note} </em>}
                           {line.price === undefined && !line.presentation && quote && quote.source !== 'Precio público' && (
                             <span className={quote.is_promotion ? styles.promoTag : styles.tag}>{quote.source}</span>
@@ -1619,7 +1714,7 @@ export function Register({
                           )}
                         </div>
                       </td>
-                      <td className={[styles.num, short && styles.bad].filter(Boolean).join(' ')}>{formatNumber(available)}</td>
+                      <td className={[styles.num, short && styles.bad].filter(Boolean).join(' ')}>{product.is_service ? '—' : formatNumber(available)}</td>
                       <td className={styles.num}>
                         {qtyEdit?.key === line.key ? (
                           <span className={styles.qtyEdit} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>
@@ -1657,7 +1752,7 @@ export function Register({
                       </td>
                       <td className={styles.num}>
                         {formatMoney(linePrice(line))}
-                        {line.price !== undefined && <span className={styles.lineOld}>{formatMoney(autoPrice(line))}</span>}
+                        {line.price !== undefined && !line.repair?.amount && <span className={styles.lineOld}>{formatMoney(autoPrice(line))}</span>}
                         {special && <span className={styles.lineOld}>{formatMoney(quote.base_price)}</span>}
                       </td>
                       <td
@@ -1912,7 +2007,41 @@ export function Register({
       {modal?.kind === 'count' && <PartialCountDialog sessionId={session.id} onClose={closeModal} />}
       {modal?.kind === 'incident' && <IncidentDialog sessionId={session.id} onClose={closeModal} />}
       {modal?.kind === 'drawer' && <DrawerDialog onClose={closeModal} />}
-      {modal?.kind === 'repairs' && <RepairsDialog onClose={closeModal} />}
+      {modal?.kind === 'repairs' && (
+        <RepairsDialog
+          onClose={closeModal}
+          initialOrderId={modal.orderId}
+          autoPrint={modal.autoPrint}
+          onChargeBalance={(order, amount, product) => void chargeRepairBalance(order, amount, product)}
+          onNewDevice={(c) => void newRepairForCustomer(c)}
+        />
+      )}
+      {modal?.kind === 'service' && (
+        <ServiceDialog
+          lines={priced.map((l) => ({
+            key: l.key,
+            productId: l.product.id,
+            name: l.product.name,
+            total: cents(lineNet(l) * (1 + l.product.iva_rate / 100)),
+            orderNumber: l.repair?.number,
+          }))}
+          selectedKey={selected}
+          customer={customer}
+          onClose={closeModal}
+          onNew={(data, lineKeys) => {
+            setRepairDraft({ lineKeys, data });
+            changeCart((c) => c.map((l) => (lineKeys.includes(l.key) && l.repair && !l.repair.amount ? { ...l, repair: undefined } : l)));
+            toast('Listo: el equipo se registra al cobrar la venta.', 'success');
+            closeModal();
+          }}
+          onExisting={(order, lineKeys) => {
+            changeCart((c) => c.map((l) => (lineKeys.includes(l.key) ? { ...l, repair: { order_id: order.id, number: order.number } } : l)));
+            setRepairDraft((d) => (d ? { ...d, lineKeys: d.lineKeys.filter((k) => !lineKeys.includes(k)) } : d));
+            toast(`Esas líneas se cobran para ${order.number}.`, 'success');
+            closeModal();
+          }}
+        />
+      )}
       {modal?.kind === 'advance' && <AdvanceDialog initialCustomer={cart.length ? null : customer ?? null} onClose={closeModal} />}
       {modal?.kind === 'return' && (
         <ReturnDialog

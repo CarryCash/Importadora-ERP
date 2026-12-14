@@ -91,8 +91,9 @@ export class PosCatalogService {
     const sql = `
       SELECT p.id, p.name, p.sku, p.barcode, p.reference, COALESCE(pb.name, p.brand) brand, COALESCE(pc.name, p.category) category,
              COALESCE(p.sale_price, p.price, 0)::numeric sale_price, p.iva_rate, COALESCE(p.is_active, true) is_active, p.parent_product_id,
-             GREATEST(COALESCE(stock.available, 0) - COALESCE(held.q, 0), 0)::float available,
-             COALESCE(held.q, 0)::float reserved,
+             -- D91: un servicio (revisión, mano de obra) no tiene stock: siempre se puede vender.
+             CASE WHEN p.product_type = 'service' THEN 1000000 ELSE GREATEST(COALESCE(stock.available, 0) - COALESCE(held.q, 0), 0) END::float available,
+             COALESCE(held.q, 0)::float reserved, (p.product_type = 'service') is_service,
              p.allows_decimals, p.measure_unit, p.warranty_months,
              COALESCE((SELECT json_agg(json_build_object('id', pp.id, 'name', pp.name, 'factor', pp.factor, 'barcode', pp.barcode, 'sale_price', pp.sale_price) ORDER BY pp.sort_order, pp.factor)
                        FROM product_presentations pp WHERE pp.product_id = p.id AND pp.company_id = p.company_id AND pp.is_active), '[]') presentations,

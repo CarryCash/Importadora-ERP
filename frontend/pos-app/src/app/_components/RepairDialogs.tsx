@@ -1,34 +1,44 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
-import { PackageCheck, Plus, Printer, Search, Wrench } from 'lucide-react';
-import { Button, Dialog, Field, Input, Select, useFeedback } from '@/components/ui';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { HandCoins, PackageCheck, Plus, Printer, Search, Wrench } from 'lucide-react';
+import { Button, Dialog, Field, Input, useFeedback } from '@/components/ui';
 import { api, ApiError } from '@/lib/api/client';
 import { useApiQuery } from '@/lib/api/query';
 import { formatDate, formatDateTime, formatMoney } from '@/lib/format';
-import { cents, posApi, type ConfiguredPaymentMethod, type PosCustomer } from '../pos-api';
+import { cents, posApi, type PosCustomer } from '../pos-api';
 import { smartPrint } from '../hardware';
-import { detailsPayload, detailsProblem, emptyDetails, PaymentDetailsFields, type PaymentDetailsInput } from './PaymentFields';
 import { Barcode } from './Barcode';
 import { PrintArea } from './Printable';
 import styles from '../register.module.css';
 import rs from './repairs.module.css';
 
 /*
- * Servicio técnico en la Caja (D89). Reemplaza el papelito pegado en el equipo: la cajera anota lo mínimo
- * (cliente, equipo, trabajo, valor y abono), imprime la etiqueta para el equipo y el comprobante del cliente.
- * El técnico completa la revisión en el ERP. Al volver el cliente se busca aquí y se entrega cobrando el saldo.
+ * Servicio técnico en la Caja (D89, D91). El equipo se cobra con la venta: la cajera agrega el DP, la batería
+ * o la revisión, selecciona la fila y pulsa «Servicio»; al cobrar, la orden queda unida a esa factura y se
+ * imprimen la etiqueta del equipo y el comprobante del cliente. Aquí se buscan los equipos del cliente,
+ * se cobra el saldo (entra a la venta como una línea) y se entrega.
  */
 
-interface RepairMeta {
+export interface BalanceProduct {
+  id: string;
+  name: string;
+  sku: string | null;
+  barcode: string | null;
+  sale_price: number;
+  iva_rate: number;
+}
+
+export interface RepairMeta {
   quick_jobs: string[];
   warranty_days: number;
   company: { name: string; phone: string | null } | null;
   conditions: string;
   privacy: string;
+  balance_product: BalanceProduct | null;
 }
 
-interface RepairSummary {
+export interface RepairSummary {
   id: string;
   number: string;
   status: string;
@@ -49,7 +59,7 @@ interface RepairSummary {
   warranty_expires_on: string | null;
 }
 
-interface RepairDetail extends RepairSummary {
+export interface RepairDetail extends RepairSummary {
   brand: string;
   model: string;
   warranty_days: number;
@@ -58,72 +68,48 @@ interface RepairDetail extends RepairSummary {
   received_by_name: string | null;
   company: { name: string; phone: string | null; branch_name: string | null } | null;
   payments: Array<{ id: string; kind: 'advance' | 'balance'; amount: number; method: string; method_name: string | null; created_at: string; created_by_name: string | null }>;
+  sales: Array<{ id: string; kind: 'intake' | 'payment'; amount: number; sale_number: string; sri_document_number: string | null; voided: boolean; created_at: string; created_by_name: string | null }>;
   findings: Array<{ kind: string; title: string; description: string | null; created_at: string; created_by_name: string | null }>;
 }
 
+/** Lo que se anota al recibir: el resto (revisión, IMEI, fotos) lo completa el técnico en el ERP. */
+export interface IntakeData {
+  customer_id?: string;
+  customer_name?: string;
+  phone?: string;
+  brand: string;
+  model: string;
+  job: string;
+  notes?: string;
+  price?: number | null;
+}
+
+type CustomerPick = { id: string; name: string; phone: string | null };
+
 const message = (error: unknown, fallback: string) => (error instanceof ApiError ? error.message : fallback);
-const BRANDS = ['Samsung', 'iPhone', 'Xiaomi', 'Redmi', 'Motorola', 'Huawei', 'Honor', 'Oppo', 'Realme', 'Tecno', 'Infinix', 'ZTE', 'Nokia', 'LG'];
+const BRANDS = ['Samsung', 'iPhone', 'Apple', 'Xiaomi', 'Redmi', 'Poco', 'Motorola', 'Huawei', 'Honor', 'Oppo', 'Realme', 'Tecno', 'Infinix', 'Vivo', 'ZTE', 'Nokia', 'LG', 'Alcatel'];
 const KIND_LABEL: Record<string, string> = { finding: 'Hallazgo', repair: 'Trabajo realizado', approval: 'Respuesta del cliente', delivery: 'Entrega' };
 const num = (v: string) => Number(v.replace(',', '.'));
+const fold = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+/** Consumidor final (9999999999…): no es un cliente con nombre. */
+export const isFinalConsumer = (c: Pick<PosCustomer, 'identification_number'> | null) => !c || /^9{10,13}$/.test(c.identification_number ?? '');
 
-/* ─── Cobro (efectivo, tarjeta, transferencia…) ─────────────────────────── */
+// Palabras de la pieza o del trabajo que no son parte del modelo («Display Samsung A12» → Samsung / A12).
+const PART_WORDS = new Set(
+  'display dp pantalla lcd oled incell touch tactil glass vidrio bateria bat pin de carga centro flex tapa trasera camara mano obra revision cambio original generico generica para del con y repuesto modulo puerto'.split(' '),
+);
 
-function usePayment() {
-  const methodsQuery = useApiQuery<{ methods: ConfiguredPaymentMethod[] }>('/api/payment-methods');
-  const methods = (methodsQuery.data?.methods ?? []).filter((m) => !['credit_note', 'other'].includes(m.kind));
-  const [methodId, setMethodId] = useState('');
-  const method = methods.find((m) => m.id === methodId) ?? methods.find((m) => m.kind === 'cash') ?? methods[0];
-  const [received, setReceived] = useState('');
-  const [details, setDetails] = useState<PaymentDetailsInput>(emptyDetails);
-  return { methods, method, methodId, setMethodId, received, setReceived, details, setDetails };
-}
-
-type Payment = ReturnType<typeof usePayment>;
-
-function paymentProblem(p: Payment, amount: number) {
-  if (amount <= 0) return null;
-  if (!p.method) return 'No hay formas de pago configuradas.';
-  if (p.method.kind === 'cash') {
-    const r = p.received.trim() === '' ? amount : num(p.received);
-    return !Number.isFinite(r) || r < amount ? 'El efectivo recibido no alcanza.' : null;
+/** Adivina marca y modelo con el nombre del producto vendido; la cajera lo corrige si hace falta. */
+export function guessDevice(names: string[]) {
+  for (const name of names) {
+    const words = name.split(/\s+/).filter(Boolean);
+    const i = words.findIndex((w) => BRANDS.some((b) => fold(b) === fold(w)));
+    if (i < 0) continue;
+    const brand = BRANDS.find((b) => fold(b) === fold(words[i]))!;
+    const model = words.slice(i + 1).filter((w) => !PART_WORDS.has(fold(w))).slice(0, 4).join(' ');
+    return { brand, model };
   }
-  return detailsProblem(p.method.kind, p.details, p.method.requires_reference);
-}
-
-function paymentBody(p: Payment, amount: number) {
-  if (!p.method || amount <= 0) return undefined;
-  return {
-    payment_method_id: p.method.id,
-    ...(p.method.kind === 'cash' ? { tendered_amount: cents(p.received.trim() === '' ? amount : num(p.received)) } : detailsPayload(p.method.kind, p.details)),
-  };
-}
-
-function PaymentFieldsBlock({ p, amount }: { p: Payment; amount: number }) {
-  const received = p.received.trim() === '' ? amount : num(p.received);
-  const change = p.method?.kind === 'cash' && Number.isFinite(received) && received >= amount ? cents(received - amount) : 0;
-  return (
-    <>
-      <div className={styles.paymentLine}>
-        <Field label="Forma de pago">
-          <Select value={p.method?.id ?? ''} onChange={(e) => { p.setMethodId(e.target.value); p.setDetails(emptyDetails()); }}>
-            {p.methods.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
-          </Select>
-        </Field>
-        <Field label="A cobrar">
-          <Input value={formatMoney(amount)} readOnly tabIndex={-1} />
-        </Field>
-        {p.method?.kind === 'cash' ? (
-          <Field label="Recibido">
-            <Input inputMode="decimal" value={p.received} placeholder={amount.toFixed(2)} onChange={(e) => p.setReceived(e.target.value)} />
-          </Field>
-        ) : (
-          <span className={styles.hint}>{p.method ? detailsProblem(p.method.kind, p.details, p.method.requires_reference) ?? 'Datos completos' : ''}</span>
-        )}
-        {change > 0 ? <span className={rs.change}>Vuelto {formatMoney(change)}</span> : <span />}
-      </div>
-      {p.method && <PaymentDetailsFields kind={p.method.kind} requiresReference={p.method.requires_reference} value={p.details} onChange={(patch) => p.setDetails((d) => ({ ...d, ...patch }))} />}
-    </>
-  );
+  return { brand: '', model: '' };
 }
 
 /* ─── Tickets: etiqueta del equipo y comprobante del cliente ────────────── */
@@ -171,6 +157,9 @@ export function RepairReceiptView({ order, meta }: { order: RepairDetail; meta: 
       <div>Trabajo: {order.job}</div>
       <hr className={styles.ticketRule} />
       <Row label="Valor" value={order.price === null ? 'Por definir' : formatMoney(order.price)} />
+      {order.sales.filter((s) => !s.voided).map((s) => (
+        <Row key={s.id} label={`Venta ${s.sri_document_number ?? s.sale_number}`} value={formatMoney(s.amount)} />
+      ))}
       {order.payments.map((p) => (
         <Row key={p.id} label={`${p.kind === 'advance' ? 'Abono' : 'Pago'} (${p.method_name ?? p.method})`} value={formatMoney(p.amount)} />
       ))}
@@ -196,7 +185,7 @@ export function RepairReceiptView({ order, meta }: { order: RepairDetail; meta: 
           {meta.privacy.split('\n').map((l) => l.trim()).filter(Boolean).map((l, i) => <div key={i}>{l}</div>)}
         </>
       )}
-      <div className={styles.ticketCenter}>Documento interno — no es comprobante tributario</div>
+      <div className={styles.ticketCenter}>Documento interno — el pago consta en la factura</div>
     </article>
   );
 }
@@ -250,26 +239,27 @@ function TicketButtons({ order, meta, autoPrint = false }: { order: RepairDetail
   );
 }
 
-/* ─── Recibir equipo ────────────────────────────────────────────────────── */
+/* ─── Datos del equipo (botón «Servicio» o recepción sin venta) ─────────── */
 
-function IntakeForm({ meta, initialCustomer, onSaved, onCancel }: {
+function IntakeForm({ meta, initial, intro, showPrice, submitLabel, onSubmit, onCancel }: {
   meta: RepairMeta | undefined;
-  initialCustomer: { id: string; name: string; phone: string | null } | null;
-  onSaved: (order: RepairDetail) => void;
+  initial: { customer: CustomerPick | null; brand?: string; model?: string; job?: string };
+  intro?: ReactNode;
+  /** Recepción sin venta: valor estimado opcional (presupuesto). */
+  showPrice: boolean;
+  submitLabel: string;
+  onSubmit: (data: IntakeData) => Promise<void> | void;
   onCancel: () => void;
 }) {
-  const [customer, setCustomer] = useState(initialCustomer);
+  const [customer, setCustomer] = useState(initial.customer);
   const [name, setName] = useState('');
   const [hits, setHits] = useState<PosCustomer[]>([]);
-  const [phone, setPhone] = useState(initialCustomer?.phone ?? '');
-  const [brand, setBrand] = useState('');
-  const [model, setModel] = useState('');
-  const [job, setJob] = useState('');
+  const [phone, setPhone] = useState(initial.customer?.phone ?? '');
+  const [brand, setBrand] = useState(initial.brand ?? '');
+  const [model, setModel] = useState(initial.model ?? '');
+  const [job, setJob] = useState(initial.job ?? '');
   const [price, setPrice] = useState('');
-  const [mode, setMode] = useState<'paid' | 'advance' | 'none'>('advance');
-  const [advance, setAdvance] = useState('');
   const [notes, setNotes] = useState('');
-  const pay = usePayment();
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
@@ -283,8 +273,6 @@ function IntakeForm({ meta, initialCustomer, onSaved, onCancel }: {
     return () => { clearTimeout(t); controller.abort(); };
   }, [name, customer]);
 
-  const priceValue = price.trim() === '' ? null : num(price);
-  const amount = mode === 'paid' ? (priceValue ?? 0) : mode === 'advance' ? (advance.trim() === '' ? 0 : num(advance)) : 0;
   const addJob = (j: string) => setJob((cur) => (cur.trim() ? `${cur.trim()}, ${j}` : j));
 
   async function save() {
@@ -292,27 +280,20 @@ function IntakeForm({ meta, initialCustomer, onSaved, onCancel }: {
     if (!customer && !name.trim()) return setError('Escriba el nombre y apellido del cliente.');
     if (!brand.trim() || !model.trim()) return setError('Escriba la marca y el modelo del equipo.');
     if (!job.trim()) return setError('Escriba o elija qué se repara.');
+    const priceValue = price.trim() === '' ? null : num(price);
     if (priceValue !== null && (!Number.isFinite(priceValue) || priceValue < 0)) return setError('El valor no es válido.');
-    if (mode === 'paid' && priceValue === null) return setError('Escriba el valor para marcarlo como cancelado.');
-    if (!Number.isFinite(amount) || amount < 0) return setError('El abono no es válido.');
-    if (priceValue !== null && amount > priceValue) return setError('El abono no puede ser mayor que el valor.');
-    const problem = paymentProblem(pay, amount);
-    if (problem) return setError(problem);
     setSaving(true);
     try {
-      const order = await api.post<RepairDetail>('/api/pos/repairs', {
+      await onSubmit({
         customer_id: customer?.id,
         customer_name: customer ? undefined : name.trim(),
         phone: phone.trim() || undefined,
         brand: brand.trim(),
         model: model.trim(),
         job: job.trim(),
-        price: priceValue,
-        paid: cents(amount),
         notes: notes.trim() || undefined,
-        payment: paymentBody(pay, amount),
+        ...(showPrice ? { price: priceValue } : {}),
       });
-      onSaved(order);
     } catch (err) {
       setError(message(err, 'No se pudo registrar el equipo.'));
     } finally {
@@ -322,6 +303,7 @@ function IntakeForm({ meta, initialCustomer, onSaved, onCancel }: {
 
   return (
     <div className={styles.stack}>
+      {intro}
       <section className={rs.section}>
         <h3 className={rs.sectionTitle}>Cliente</h3>
         {customer ? (
@@ -379,75 +361,161 @@ function IntakeForm({ meta, initialCustomer, onSaved, onCancel }: {
         <Field label="Qué se repara" required>
           <Input value={job} onChange={(e) => setJob(e.target.value)} maxLength={2000} />
         </Field>
-        <Field label="Nota (opcional)" hint="No anote el PIN, patrón ni contraseña del equipo.">
-          <Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} placeholder="Ej.: deja con estuche y chip" />
+        <Field label="Problema o nota (opcional)" hint="No anote el PIN, patrón ni contraseña del equipo.">
+          <Input value={notes} onChange={(e) => setNotes(e.target.value)} maxLength={500} placeholder="Ej.: se cayó, no da imagen; deja con estuche y chip" />
         </Field>
-      </section>
-
-      <section className={rs.section}>
-        <h3 className={rs.sectionTitle}>Valor y pago</h3>
-        <div className={styles.grid2}>
-          <Field label="Valor de la reparación" hint="Vacío si el técnico debe revisar primero.">
+        {showPrice && (
+          <Field label="Valor estimado (opcional)" hint="Sin cobro: garantía o presupuesto. Lo que se cobre se factura en la venta.">
             <Input inputMode="decimal" value={price} onChange={(e) => setPrice(e.target.value)} />
           </Field>
-          <div className={rs.segmented} role="radiogroup" aria-label="Pago">
-            {([['paid', 'Cancelado'], ['advance', 'Abono'], ['none', 'Sin pago']] as const).map(([k, l]) => (
-              <label key={k} className={mode === k ? rs.segOn : undefined}>
-                <input type="radio" name="repair-pay" aria-label={l} checked={mode === k} onChange={() => setMode(k)} /> {l}
-              </label>
-            ))}
-          </div>
-        </div>
-        {mode === 'advance' && (
-          <Field label="Abono">
-            <Input inputMode="decimal" value={advance} onChange={(e) => setAdvance(e.target.value)} />
-          </Field>
         )}
-        {amount > 0 && <PaymentFieldsBlock p={pay} amount={cents(amount)} />}
       </section>
 
       {error && <p className={styles.error} role="alert">{error}</p>}
       <div className={rs.footer}>
         <Button variant="secondary" onClick={onCancel} disabled={saving}>Volver</Button>
-        <Button icon={<Wrench size={16} />} onClick={() => void save()} loading={saving}>
-          {amount > 0 ? `Registrar y cobrar ${formatMoney(cents(amount))}` : 'Registrar equipo'}
-        </Button>
+        <Button icon={<Wrench size={16} />} onClick={() => void save()} loading={saving}>{submitLabel}</Button>
       </div>
     </div>
   );
 }
 
+/* ─── Botón «Servicio» de la venta ──────────────────────────────────────── */
+
+export interface ServiceLine {
+  key: string;
+  productId: string;
+  name: string;
+  total: number;
+  /** Ya va a una orden (OS-…). */
+  orderNumber?: string;
+}
+
+/**
+ * Une las líneas elegidas de la venta a un equipo: uno nuevo (se registra al cobrar) o uno que ya está en el local
+ * (por ejemplo el repuesto que se decidió después de la revisión).
+ */
+export function ServiceDialog({ lines, selectedKey, customer, onNew, onExisting, onClose }: {
+  lines: ServiceLine[];
+  selectedKey: string | null;
+  customer: PosCustomer | null;
+  onNew: (data: IntakeData, lineKeys: string[]) => void;
+  onExisting: (order: RepairSummary, lineKeys: string[]) => void;
+  onClose: () => void;
+}) {
+  const meta = useApiQuery<RepairMeta>('/api/pos/repairs/meta');
+  const named = isFinalConsumer(customer) ? null : customer;
+  const [keys, setKeys] = useState<string[]>(() => {
+    const free = lines.filter((l) => !l.orderNumber);
+    return selectedKey && free.some((l) => l.key === selectedKey) ? [selectedKey] : free.length === 1 ? [free[0].key] : [];
+  });
+  const [step, setStep] = useState<'lines' | 'new' | 'existing'>('lines');
+  const [open, setOpen] = useState<RepairSummary[] | null>(null);
+  const [orderId, setOrderId] = useState('');
+
+  useEffect(() => {
+    if (!named) return;
+    api.get<{ items: RepairSummary[] }>(`/api/pos/repairs?customer_id=${named.id}`).then((r) => setOpen(r.items)).catch(() => setOpen([]));
+  }, [named]);
+
+  const chosen = lines.filter((l) => keys.includes(l.key));
+  const total = cents(chosen.reduce((t, l) => t + l.total, 0));
+  const guess = guessDevice(chosen.map((l) => l.name));
+  const toggle = (key: string) => setKeys((cur) => (cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key]));
+  const target = open?.find((o) => o.id === orderId) ?? null;
+
+  return (
+    <Dialog
+      open
+      size="wide"
+      onClose={onClose}
+      title="Servicio técnico"
+      description="Elija las líneas de la venta que son del equipo. Al cobrar, la orden queda unida a esta factura."
+    >
+      {step === 'lines' && (
+        <div className={styles.stack}>
+          <section className={rs.section}>
+            <h3 className={rs.sectionTitle}>Líneas de la venta</h3>
+            <ul className={rs.lines}>
+              {lines.map((l) => (
+                <li key={l.key}>
+                  <label className={l.orderNumber ? rs.lineTaken : undefined}>
+                    <input type="checkbox" checked={keys.includes(l.key)} disabled={Boolean(l.orderNumber)} onChange={() => toggle(l.key)} />
+                    <span>{l.name}</span>
+                    <span className={rs.lineMoney}>{l.orderNumber ? `va a ${l.orderNumber}` : formatMoney(l.total)}</span>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <p className={styles.note}>Se cobra en esta venta para el equipo: <strong>{formatMoney(total)}</strong> (con IVA). Un estuche o una mica no se marcan.</p>
+          </section>
+          {named && open && open.length > 0 && (
+            <section className={rs.section}>
+              <h3 className={rs.sectionTitle}>Equipos de {named.name} que están en el local</h3>
+              <ul className={styles.list}>
+                {open.map((o) => (
+                  <li key={o.id}>
+                    <label className={`${styles.listItem} ${rs.orderItem}`}>
+                      <span className={rs.orderMain}>
+                        <span><input type="radio" name="repair-target" checked={orderId === o.id} onChange={() => setOrderId(o.id)} /> <strong>{o.number}</strong> · {o.device} · {o.job}</span>
+                        <small>{formatDate(o.created_at)}{o.pending_work ? ` · Falta: ${o.pending_work}` : ''}</small>
+                      </span>
+                      <span className={`${rs.status} ${rs[`st_${o.status}`] ?? ''}`}>{o.status_label}</span>
+                      <span className={rs.orderMoney}>{o.balance ? `Saldo ${formatMoney(o.balance)}` : o.paid ? 'Pagado' : ''}</span>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <div className={rs.footer}>
+            <Button variant="secondary" onClick={onClose}>Cancelar</Button>
+            {target ? (
+              <Button icon={<HandCoins size={16} />} disabled={!chosen.length} onClick={() => onExisting(target, keys)}>
+                Cobrar para {target.number}
+              </Button>
+            ) : null}
+            <Button icon={<Wrench size={16} />} disabled={!chosen.length} onClick={() => setStep('new')}>Equipo nuevo…</Button>
+          </div>
+        </div>
+      )}
+      {step === 'new' && (
+        <IntakeForm
+          meta={meta.data}
+          initial={{ customer: named ? { id: named.id, name: named.name, phone: named.phone ?? null } : null, brand: guess.brand, model: guess.model, job: chosen.map((l) => l.name).join(', ') }}
+          intro={<p className={styles.note}>Se cobra en esta venta: <strong>{formatMoney(total)}</strong>. El equipo se registra al cobrar y se imprimen la etiqueta y el comprobante.</p>}
+          showPrice={false}
+          submitLabel="Listo: se registra al cobrar"
+          onSubmit={(data) => onNew(data, keys)}
+          onCancel={() => setStep('lines')}
+        />
+      )}
+    </Dialog>
+  );
+}
+
 /* ─── Entregar ──────────────────────────────────────────────────────────── */
 
-function DeliverForm({ order, onDone, onCancel }: { order: RepairDetail; onDone: (o: RepairDetail) => void; onCancel: () => void }) {
+function DeliverForm({ order, onDone, onCancel, onChargeBalance }: {
+  order: RepairDetail;
+  onDone: (o: RepairDetail) => void;
+  onCancel: () => void;
+  onChargeBalance: (() => void) | null;
+}) {
   const ready = order.status === 'ready';
   const [outcome, setOutcome] = useState<'delivered' | 'returned'>(ready ? 'delivered' : 'returned');
-  const [finalPrice, setFinalPrice] = useState(String(order.final_price ?? order.estimated_price ?? ''));
-  const [returnFee, setReturnFee] = useState('');
   const [who, setWho] = useState(order.customer_name);
   const [note, setNote] = useState('');
-  const pay = usePayment();
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const priceValue = outcome === 'delivered' ? num(finalPrice || 'x') : returnFee.trim() === '' ? 0 : num(returnFee);
-  const balance = Number.isFinite(priceValue) ? cents(Math.max(priceValue - order.paid, 0)) : 0;
-  const refund = Number.isFinite(priceValue) && order.paid > priceValue ? cents(order.paid - priceValue) : 0;
+  const owes = outcome === 'delivered' && (order.balance ?? 0) > 0;
 
   async function save() {
     setError(null);
     if (!who.trim()) return setError('Escriba quién retira el equipo.');
-    if (!Number.isFinite(priceValue) || priceValue < 0) return setError(outcome === 'delivered' ? 'Escriba el precio final.' : 'El valor de revisión no es válido.');
-    const problem = paymentProblem(pay, balance);
-    if (problem) return setError(problem);
     setSaving(true);
     try {
-      const done = await api.post<RepairDetail>(`/api/pos/repairs/${order.id}/deliver`, {
-        outcome,
-        final_price: priceValue,
-        received_by_name: who.trim(),
-        note: note.trim() || undefined,
-        payment: paymentBody(pay, balance),
-      });
+      const done = await api.post<RepairDetail>(`/api/pos/repairs/${order.id}/deliver`, { outcome, received_by_name: who.trim(), note: note.trim() || undefined });
       onDone(done);
     } catch (err) {
       setError(message(err, 'No se pudo registrar la entrega.'));
@@ -460,42 +528,37 @@ function DeliverForm({ order, onDone, onCancel }: { order: RepairDetail; onDone:
     <div className={styles.stack}>
       <div className={rs.segmented} role="radiogroup" aria-label="Cómo se entrega">
         <label className={outcome === 'delivered' ? rs.segOn : undefined} title={ready ? undefined : 'El técnico aún no lo marcó «Listo para retirar».'}>
-          <input type="radio" name="repair-out" disabled={!ready} checked={outcome === 'delivered'} onChange={() => setOutcome('delivered')} /> Reparado
+          <input type="radio" name="repair-out" aria-label="Reparado" disabled={!ready} checked={outcome === 'delivered'} onChange={() => setOutcome('delivered')} /> Reparado
         </label>
         <label className={outcome === 'returned' ? rs.segOn : undefined}>
-          <input type="radio" name="repair-out" checked={outcome === 'returned'} onChange={() => setOutcome('returned')} /> Devolver sin reparar
+          <input type="radio" name="repair-out" aria-label="Devolver sin reparar" checked={outcome === 'returned'} onChange={() => setOutcome('returned')} /> Devolver sin reparar
         </label>
       </div>
       {!ready && <p className={styles.note}>El técnico todavía no lo marcó «Listo para retirar». Solo se puede devolver sin reparar.</p>}
+      <dl className={rs.totals}>
+        <div><dt>Valor</dt><dd>{order.price === null ? 'Por definir' : formatMoney(order.price)}</dd></div>
+        <div><dt>Facturado</dt><dd>{formatMoney(order.paid)}</dd></div>
+        <div><dt>Saldo</dt><dd className={rs.big}>{formatMoney(outcome === 'delivered' ? order.balance ?? 0 : 0)}</dd></div>
+      </dl>
+      {owes && (
+        <div className={rs.pending}>
+          Falta cobrar {formatMoney(order.balance ?? 0)}. Cóbrelo en la venta y después entregue.{' '}
+          {onChargeBalance && <Button size="sm" icon={<HandCoins size={14} />} onClick={onChargeBalance}>Cobrar saldo</Button>}
+        </div>
+      )}
+      {outcome === 'returned' && <p className={styles.note}>Se queda con lo ya facturado ({formatMoney(order.paid)}). Si hay que devolver dinero, se hace con «Devoluciones» sobre la venta.</p>}
       <div className={styles.grid2}>
-        {outcome === 'delivered' ? (
-          <Field label="Precio final" required>
-            <Input inputMode="decimal" value={finalPrice} onChange={(e) => setFinalPrice(e.target.value)} />
-          </Field>
-        ) : (
-          <Field label="Valor de revisión" hint="Vacío si no se cobra nada.">
-            <Input inputMode="decimal" value={returnFee} onChange={(e) => setReturnFee(e.target.value)} />
-          </Field>
-        )}
         <Field label="Quién retira" required>
           <Input value={who} onChange={(e) => setWho(e.target.value)} maxLength={150} />
         </Field>
+        <Field label="Observaciones (opcional)">
+          <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />
+        </Field>
       </div>
-      <dl className={rs.totals}>
-        <div><dt>Pagado</dt><dd>{formatMoney(order.paid)}</dd></div>
-        <div><dt>Saldo a cobrar</dt><dd className={rs.big}>{formatMoney(balance)}</dd></div>
-      </dl>
-      {refund > 0 && <p className={styles.error}>Lo pagado supera el valor: devuelva {formatMoney(refund)} al cliente con «Movimientos» de la caja.</p>}
-      {balance > 0 && <PaymentFieldsBlock p={pay} amount={balance} />}
-      <Field label="Observaciones (opcional)">
-        <Input value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} />
-      </Field>
       {error && <p className={styles.error} role="alert">{error}</p>}
       <div className={rs.footer}>
         <Button variant="secondary" onClick={onCancel} disabled={saving}>Volver</Button>
-        <Button icon={<PackageCheck size={16} />} onClick={() => void save()} loading={saving}>
-          {balance > 0 ? `Entregar y cobrar ${formatMoney(balance)}` : 'Entregar'}
-        </Button>
+        <Button icon={<PackageCheck size={16} />} onClick={() => void save()} loading={saving} disabled={owes}>Entregar</Button>
       </div>
     </div>
   );
@@ -503,13 +566,17 @@ function DeliverForm({ order, onDone, onCancel }: { order: RepairDetail; onDone:
 
 /* ─── Ficha de la orden ─────────────────────────────────────────────────── */
 
-function OrderView({ order, meta, justCreated, onDeliver, onNewForCustomer }: {
+function OrderView({ order, meta, justCreated, onDeliver, onChargeBalance, onNewForCustomer }: {
   order: RepairDetail;
   meta: RepairMeta | undefined;
   justCreated: boolean;
   onDeliver: () => void;
+  onChargeBalance: ((amount: number) => void) | null;
   onNewForCustomer: () => void;
 }) {
+  const [amount, setAmount] = useState(order.balance ? order.balance.toFixed(2) : '');
+  const value = num(amount || 'x');
+  const amountOk = Number.isFinite(value) && value > 0 && value <= (order.balance ?? 0) + 0.001;
   return (
     <div className={styles.stack}>
       {justCreated && <p className={rs.ok} role="status">Equipo registrado como {order.number}. Pegue la etiqueta en el equipo y entregue el comprobante al cliente.</p>}
@@ -523,7 +590,7 @@ function OrderView({ order, meta, justCreated, onDeliver, onNewForCustomer }: {
       </div>
       <dl className={rs.totals}>
         <div><dt>Valor</dt><dd>{order.price === null ? 'Por definir' : formatMoney(order.price)}</dd></div>
-        <div><dt>Pagado</dt><dd>{formatMoney(order.paid)}</dd></div>
+        <div><dt>Facturado</dt><dd>{formatMoney(order.paid)}</dd></div>
         <div><dt>Saldo</dt><dd className={rs.big}>{order.balance === null ? '—' : formatMoney(order.balance)}</dd></div>
       </dl>
       <div className={rs.meta}>
@@ -533,6 +600,21 @@ function OrderView({ order, meta, justCreated, onDeliver, onNewForCustomer }: {
       </div>
       {order.pending_work && (
         <div className={rs.pending}><strong>Queda por hacer:</strong> {order.pending_work}</div>
+      )}
+      {order.open && (order.balance ?? 0) > 0 && (
+        <section className={rs.section}>
+          <h3 className={rs.sectionTitle}>Cobrar saldo</h3>
+          {onChargeBalance ? (
+            <div className={rs.chargeRow}>
+              <Field label="Valor a cobrar" hint={`Saldo ${formatMoney(order.balance ?? 0)}. Puede cobrar menos si deja un abono.`}>
+                <Input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} />
+              </Field>
+              <Button icon={<HandCoins size={16} />} disabled={!amountOk} onClick={() => onChargeBalance(cents(value))}>Agregar a la venta</Button>
+            </div>
+          ) : (
+            <p className={styles.note}>Para cobrar saldos, el administrador elige el producto «Servicio técnico» en el ERP (Servicio técnico → Condiciones y garantía).</p>
+          )}
+        </section>
       )}
       <section className={rs.section}>
         <h3 className={rs.sectionTitle}>Lo que registró el técnico</h3>
@@ -550,9 +632,18 @@ function OrderView({ order, meta, justCreated, onDeliver, onNewForCustomer }: {
           </ul>
         )}
       </section>
-      {order.payments.length > 0 && (
+      {(order.sales.length > 0 || order.payments.length > 0) && (
         <section className={rs.section}>
-          <h3 className={rs.sectionTitle}>Pagos</h3>
+          <h3 className={rs.sectionTitle}>Ventas</h3>
+          {order.sales.map((s) => (
+            <div key={s.id} className={`${styles.row} ${s.voided ? rs.voided : ''}`}>
+              <span>
+                {formatDateTime(s.created_at)} · {s.kind === 'intake' ? 'Al recibir' : 'Saldo'} · Venta {s.sri_document_number ?? s.sale_number}
+                {s.created_by_name ? ` · ${s.created_by_name}` : ''}{s.voided ? ' · ANULADA (no cuenta)' : ''}
+              </span>
+              <span>{formatMoney(s.amount)}</span>
+            </div>
+          ))}
           {order.payments.map((p) => (
             <div key={p.id} className={styles.row}>
               <span>{formatDateTime(p.created_at)} · {p.kind === 'advance' ? 'Abono' : 'Saldo'} · {p.method_name ?? p.method}{p.created_by_name ? ` · ${p.created_by_name}` : ''}</span>
@@ -563,28 +654,45 @@ function OrderView({ order, meta, justCreated, onDeliver, onNewForCustomer }: {
       )}
       <TicketButtons key={order.id + (justCreated ? '-new' : '')} order={order} meta={meta} autoPrint={justCreated} />
       <div className={rs.actions}>
-        {order.open && <Button icon={<PackageCheck size={16} />} onClick={onDeliver}>Entregar al cliente…</Button>}
-        <Button variant="secondary" icon={<Plus size={16} />} onClick={onNewForCustomer}>Recibir otro equipo de este cliente</Button>
+        {order.open && <Button variant="secondary" icon={<PackageCheck size={16} />} onClick={onDeliver}>Entregar al cliente…</Button>}
+        <Button variant="secondary" icon={<Plus size={16} />} onClick={onNewForCustomer}>Otro equipo de este cliente</Button>
       </div>
     </div>
   );
 }
 
-/* ─── Ventana principal ─────────────────────────────────────────────────── */
+/* ─── Ventana principal: buscar, cobrar saldo y entregar ────────────────── */
 
 type View =
   | { kind: 'search' }
-  | { kind: 'new'; customer: { id: string; name: string; phone: string | null } | null }
+  | { kind: 'free'; customer: CustomerPick | null }
   | { kind: 'order'; order: RepairDetail; justCreated?: boolean }
   | { kind: 'deliver'; order: RepairDetail };
 
-export function RepairsDialog({ onClose }: { onClose: () => void }) {
+export function RepairsDialog({ onClose, initialOrderId, autoPrint, onChargeBalance, onNewDevice }: {
+  onClose: () => void;
+  /** Recién registrado con la venta: abre la orden e imprime la etiqueta y el comprobante. */
+  initialOrderId?: string;
+  autoPrint?: boolean;
+  /** Agrega el saldo a la venta como una línea (y cierra esta ventana). */
+  onChargeBalance: (order: RepairDetail, amount: number, product: BalanceProduct) => void;
+  /** Otro equipo del cliente: se deja al cliente en la venta para facturar y pulsar «Servicio». */
+  onNewDevice: (customer: CustomerPick) => void;
+}) {
   const meta = useApiQuery<RepairMeta>('/api/pos/repairs/meta');
   const [view, setView] = useState<View>({ kind: 'search' });
   const [q, setQ] = useState('');
   const [items, setItems] = useState<RepairSummary[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const product = meta.data?.balance_product ?? null;
+
+  useEffect(() => {
+    if (!initialOrderId) return;
+    api.get<RepairDetail>(`/api/pos/repairs/${initialOrderId}`)
+      .then((order) => setView({ kind: 'order', order, justCreated: Boolean(autoPrint) }))
+      .catch((err) => setError(message(err, 'No se pudo abrir la orden.')));
+  }, [initialOrderId, autoPrint]);
 
   useEffect(() => {
     const term = q.trim();
@@ -611,6 +719,8 @@ export function RepairsDialog({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const charge = product ? (order: RepairDetail) => (amount: number) => onChargeBalance(order, amount, product) : null;
+
   // Agrupa por cliente: un cliente puede tener varios equipos.
   const groups: Array<{ customer: string; customerId: string; phone: string | null; orders: RepairSummary[] }> = [];
   for (const o of q.trim().length >= 2 ? items ?? [] : []) {
@@ -620,7 +730,7 @@ export function RepairsDialog({ onClose }: { onClose: () => void }) {
   }
 
   const title =
-    view.kind === 'new' ? 'Recibir equipo' : view.kind === 'order' ? `Orden ${view.order.number}` : view.kind === 'deliver' ? `Entregar ${view.order.number}` : 'Servicio técnico';
+    view.kind === 'free' ? 'Recibir sin cobrar' : view.kind === 'order' ? `Orden ${view.order.number}` : view.kind === 'deliver' ? `Entregar ${view.order.number}` : 'Servicio técnico';
 
   return (
     <Dialog
@@ -646,8 +756,12 @@ export function RepairsDialog({ onClose }: { onClose: () => void }) {
             <Field label="Buscar equipo">
               <Input value={q} onChange={(e) => setQ(e.target.value)} data-autofocus placeholder="OS-000123, nombre, teléfono o IMEI" />
             </Field>
-            <Button icon={<Plus size={16} />} onClick={() => setView({ kind: 'new', customer: null })}>Recibir equipo</Button>
+            <Button variant="secondary" icon={<Plus size={16} />} onClick={() => setView({ kind: 'free', customer: null })}>Recibir sin cobrar</Button>
           </div>
+          <p className={rs.howto}>
+            <Wrench size={14} aria-hidden /> Equipo que se cobra: agregue el DP, la batería o la revisión a la venta, selecciónelo y pulse <strong>Servicio</strong>.
+            «Recibir sin cobrar» es para garantías o presupuestos.
+          </p>
           {error && <p className={styles.error} role="alert">{error}</p>}
           {q.trim().length < 2 ? (
             <p className={styles.note}><Search size={14} aria-hidden /> Un cliente puede tener varios equipos: al buscarlo salen todos.</p>
@@ -661,7 +775,7 @@ export function RepairsDialog({ onClose }: { onClose: () => void }) {
                 <div className={rs.groupHead}>
                   <strong>{g.customer}</strong>
                   {g.phone && <span className={styles.note}>{g.phone}</span>}
-                  <Button variant="ghost" size="sm" icon={<Plus size={14} />} onClick={() => setView({ kind: 'new', customer: { id: g.customerId, name: g.customer, phone: g.phone } })}>Otro equipo</Button>
+                  <Button variant="ghost" size="sm" icon={<Plus size={14} />} onClick={() => onNewDevice({ id: g.customerId, name: g.customer, phone: g.phone })}>Otro equipo</Button>
                 </div>
                 <ul className={styles.list}>
                   {g.orders.map((o) => (
@@ -682,25 +796,35 @@ export function RepairsDialog({ onClose }: { onClose: () => void }) {
           )}
         </div>
       )}
-      {view.kind === 'new' && (
+      {view.kind === 'free' && (
         <IntakeForm
           meta={meta.data}
-          initialCustomer={view.customer}
+          initial={{ customer: view.customer }}
+          intro={<p className={styles.note}>Sin cobro (garantía o presupuesto). Si hay que cobrar, hágalo con la venta y el botón «Servicio».</p>}
+          showPrice
+          submitLabel="Registrar equipo"
           onCancel={() => setView({ kind: 'search' })}
-          onSaved={(order) => setView({ kind: 'order', order, justCreated: true })}
+          onSubmit={async (data) => setView({ kind: 'order', order: await api.post<RepairDetail>('/api/pos/repairs', data), justCreated: true })}
         />
       )}
       {view.kind === 'order' && (
         <OrderView
+          key={view.order.id}
           order={view.order}
           meta={meta.data}
           justCreated={Boolean(view.justCreated)}
           onDeliver={() => setView({ kind: 'deliver', order: view.order })}
-          onNewForCustomer={() => setView({ kind: 'new', customer: { id: view.order.customer_id, name: view.order.customer_name, phone: view.order.contact_phone } })}
+          onChargeBalance={charge ? charge(view.order) : null}
+          onNewForCustomer={() => onNewDevice({ id: view.order.customer_id, name: view.order.customer_name, phone: view.order.contact_phone })}
         />
       )}
       {view.kind === 'deliver' && (
-        <DeliverForm order={view.order} onCancel={() => setView({ kind: 'order', order: view.order })} onDone={(order) => setView({ kind: 'order', order })} />
+        <DeliverForm
+          order={view.order}
+          onCancel={() => setView({ kind: 'order', order: view.order })}
+          onDone={(order) => setView({ kind: 'order', order })}
+          onChargeBalance={charge && view.order.balance ? () => charge(view.order)(view.order.balance ?? 0) : null}
+        />
       )}
     </Dialog>
   );

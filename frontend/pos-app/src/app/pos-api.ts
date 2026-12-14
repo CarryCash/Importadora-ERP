@@ -197,6 +197,8 @@ export interface AdvanceReceipt {
 
 export interface CatalogProduct {
   id: string;
+  /** D91: servicio (revisión, mano de obra): no tiene stock. */
+  is_service?: boolean;
   name: string;
   sku: string | null;
   barcode: string | null;
@@ -488,6 +490,9 @@ export interface SaleDraft {
     presentation_id?: string;
     /** Bodega de donde sale (D55): otra bodega u otra sucursal. */
     warehouse_id?: string;
+    /** D91: orden de servicio técnico que paga esta línea; con repair_amount, es el saldo. */
+    repair_order_id?: string;
+    repair_amount?: number;
   }>;
   customer_id: string | null;
   /** Dirección del cliente elegida en la caja (D79). */
@@ -760,6 +765,8 @@ export interface CartLine {
   warehouse?: { id: string; label: string; quantity: number };
   /** Línea traída de una cotización (D55). */
   fromQuote?: boolean;
+  /** D91: la línea paga un equipo de servicio técnico que ya está en el local; amount = saldo cobrado. */
+  repair?: { order_id: string; number: string; amount?: number };
 }
 
 /** Unidades base de la línea (cantidad × factor de la presentación). */

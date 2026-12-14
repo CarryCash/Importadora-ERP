@@ -1,7 +1,7 @@
 {
   "name": "caja",
   "productName": "Caja",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Punto de venta del ERP para Windows",
   "author": "Isaac Quishpillo",

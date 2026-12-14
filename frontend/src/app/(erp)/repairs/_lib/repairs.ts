@@ -22,7 +22,9 @@ export const STATUS: Record<RepairStatus, { label: string; tone: Tone }> = {
 };
 
 export interface RepairMeta {
-  settings: { conditions: string; warrantyDays: number; warrantyTerms: string; privacyNotice: string; quickJobs: string[]; showQr: boolean };
+  settings: { conditions: string; warrantyDays: number; warrantyTerms: string; privacyNotice: string; quickJobs: string[]; showQr: boolean; balanceProductId: string | null };
+  /** Productos de tipo servicio: uno se elige para cobrar los saldos en la Caja (D91). */
+  service_products: Array<{ id: string; name: string; sale_price: number }>;
   checklist: Array<{ key: string; label: string; visualOnly?: boolean }>;
   check_results: Record<CheckResult, string>;
   check_methods: Record<CheckMethod, string>;
@@ -152,6 +154,8 @@ export interface RepairDetail {
   intake_reviewed_by_name: string | null;
   pending_work: string | null;
   payments: Array<{ id: string; kind: 'advance' | 'balance'; amount: number; method: string; method_name: string | null; reference: string | null; created_at: string; created_by_name: string | null }>;
+  /** D91: ventas de la Caja que pagan la orden (las anuladas no cuentan). */
+  sales: Array<{ id: string; kind: 'intake' | 'payment'; amount: number; sale_id: string; sale_number: string; sri_document_number: string | null; voided: boolean; created_at: string; created_by_name: string | null }>;
   paid: number;
   technician_id: string | null;
   technician_name: string | null;

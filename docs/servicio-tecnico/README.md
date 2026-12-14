@@ -61,34 +61,37 @@ Pantalla principal de **Servicio técnico**.
 
 ---
 
-## 3 b. Recibir y entregar en la Caja (reemplaza el papelito)
+## 3 b. Recibir, cobrar y entregar en la Caja (reemplaza el papelito)
 
-En la aplicación **Caja**: **Más → Servicio técnico** (también en el menú *Operaciones*). Solo aparece si la función está encendida.
+El equipo **se cobra con la factura de la venta**: no hay cobros sueltos ni facturas al cierre de caja.
 
-**Recibir equipo** — la cajera anota lo mismo que antes escribía en el papel:
+**Recibir un equipo que se cobra** (botón **Servicio**, arriba en la pantalla de venta; solo con la función encendida):
 
-| Campo | Notas |
-|---|---|
-| Nombre y apellido | Al escribir salen los clientes ya registrados para elegirlos |
-| Teléfono | **Opcional**: sin número no se puede avisar por WhatsApp |
-| Marca y modelo | |
-| Qué se repara | Botones rápidos (*Pantalla (DP)*, *Batería (BAT)*, *Pin de carga*…) y texto libre |
-| Valor | Vacío si el técnico debe revisar primero |
-| Pago | **Cancelado** (paga todo), **Abono** o **Sin pago**, con la forma de pago de la caja |
-| Quién recibió | Se guarda solo, con el usuario de la cajera |
+1. Agregue a la venta lo que se cobra: el repuesto (*Display Samsung A12*, batería…) con su precio de la caja, o la **Revisión** si el técnico debe revisar primero. Un estuche o una mica que el cliente lleva aparte se venden normal.
+2. Seleccione la línea y pulse **Servicio**. Marque las líneas que son del equipo (la seleccionada ya viene marcada).
+3. **Equipo nuevo…**: el cliente de la venta, la marca y el modelo (adivinados del nombre del producto) y el trabajo vienen llenos; corrija si hace falta y escriba el problema. Si la venta es a *Consumidor final*, escriba el nombre.
+4. Arriba queda el aviso «Servicio técnico: … se registra al cobrar» (*Cambiar* / *Quitar*). Cobre la venta normalmente (F9).
+5. Al cerrar el ticket se abre la orden `OS-…` y se imprimen la **etiqueta del equipo** y el **comprobante del cliente**.
 
-Al registrar se imprimen dos tickets en la ticketera:
+Si el cliente ya tiene un equipo en el local (por ejemplo, después de la revisión decide cambiar la pantalla), al pulsar **Servicio** aparecen sus equipos: elija uno y **Cobrar para OS-…**.
 
-- **Etiqueta del equipo**: número `OS-…` grande con código de barras, cliente, teléfono, equipo, trabajo, valor, abonado o *CANCELADO*, saldo, quién recibió y la hora. Se pega en el estuche o la tapa.
-- **Comprobante del cliente**: los mismos datos, los pagos, las condiciones, la garantía y el aviso de privacidad. Se busca con su código de barras.
+Si la venta se cobró pero el equipo no se pudo registrar, aparece un aviso con **Reintentar**.
 
-**Buscar** — se escanea la etiqueta o el comprobante, o se escribe el número (`OS-000123` o solo `123`), el nombre (sin importar tildes), el teléfono o el IMEI. Salen **todos los equipos del cliente**, agrupados, con su estado, lo que falta por hacer y el saldo. Al abrir uno se ve lo que registró el técnico (sin fotos) y los pagos; desde ahí se reimprimen los tickets o se recibe **otro equipo del mismo cliente**.
+Los descuentos se hacen en la venta (F8) y se facturan con el precio real.
 
-**Entregar** — *Reparado* (solo si el técnico lo marcó «Listo para retirar») o *Devolver sin reparar* (con valor de revisión opcional). Se cobra el saldo, queda quién retiró y la garantía corre desde ese momento.
+**Valor del trabajo** — lo facturado al recibir cuenta como pagado. Si el técnico pone un valor mayor (por ejemplo revisión $3 y luego el arreglo cuesta $15), queda el saldo.
 
-Los cobros entran a la caja como cualquier cobro: el efectivo suma al **efectivo esperado** del cierre y el resto al cuadre por forma de pago; los reportes X y Z muestran «Cobros de servicio técnico». Un cobro registrado no se modifica ni se borra.
+**Buscar** (*Más → Servicio técnico*) — se escanea la etiqueta o el comprobante, o se escribe el número (`OS-000123` o solo `123`), el nombre (sin importar tildes), el teléfono o el IMEI. Salen **todos los equipos del cliente**, agrupados, con su estado, lo que falta por hacer y el saldo. Al abrir uno se ve lo que registró el técnico, las **ventas** que lo pagan (las anuladas no cuentan) y se reimprimen los tickets.
 
-**En el ERP** la orden aparece con la marca **Caja · revisar**. El técnico abre la orden y usa **Completar revisión al recibir**: revisión punto por punto (D88), IMEI, color, accesorios, cargador usado en las pruebas, observaciones y fotos. Se guarda una sola vez (después se corrige con «Corregir») y la orden pasa a *En diagnóstico*. En **Datos de la orden → Editar** se escribe **Queda por hacer** (por ejemplo «Llega la pantalla el jueves»), que la cajera ve cuando el cliente pregunta. Un equipo recibido en la Caja se entrega desde la Caja para que el saldo cuadre.
+**Cobrar saldo** — en la orden, escriba el valor (todo el saldo o un abono) y pulse **Agregar a la venta**: entra a la venta como una línea *Servicio técnico · Saldo OS-…* con el cliente de la orden. Cobre la venta; queda unida a la orden. Para esto el administrador elige una vez en el ERP (*Servicio técnico → Condiciones y garantía*) el **Producto para cobrar saldos en la Caja**: un producto de tipo *servicio*, por ejemplo «Servicio técnico».
+
+**Entregar** — *Reparado* (solo si el técnico lo marcó «Listo para retirar» y sin saldo) o *Devolver sin reparar* (se queda con lo ya facturado; si hay que devolver dinero, se hace con *Devoluciones* sobre la venta). Queda quién retiró y la garantía corre desde ese momento.
+
+**Recibir sin cobrar** — en la ventana de búsqueda, para garantías o presupuestos: se anota el equipo sin venta (valor estimado opcional).
+
+Los productos de tipo **servicio** (revisión, mano de obra, servicio técnico) se venden sin stock. Una venta unida a una orden no se modifica ni se borra; las órdenes antiguas con cobros de la Caja (D89) los siguen mostrando.
+
+**En el ERP** la orden aparece con la marca **Caja · revisar**. El técnico abre la orden y usa **Completar revisión al recibir**: revisión punto por punto (D88), IMEI, color, accesorios, cargador usado en las pruebas, observaciones y fotos. Se guarda una sola vez (después se corrige con «Corregir») y la orden pasa a *En diagnóstico*. En **Datos de la orden → Editar** se escribe **Queda por hacer** (por ejemplo «Llega la pantalla el jueves»), que la cajera ve cuando el cliente pregunta. Un equipo recibido en la Caja se entrega desde la Caja. En la orden, **Ventas de la Caja** muestra cada venta que la paga.
 
 ---
 

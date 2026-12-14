@@ -24,8 +24,8 @@ export class RepairsPosController {
   }
 
   @Get() @Permissions('pos.access')
-  search(@Req() req: AuthRequest, @Query('q') q: string) {
-    return this.service.search(this.actor(req), q);
+  search(@Req() req: AuthRequest, @Query('q') q: string, @Query('customer_id') customerId?: string) {
+    return customerId ? this.service.openForCustomer(this.actor(req), customerId) : this.service.search(this.actor(req), q);
   }
 
   @Get(':id') @Permissions('pos.access')
