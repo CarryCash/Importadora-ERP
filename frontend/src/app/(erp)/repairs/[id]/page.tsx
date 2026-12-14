@@ -183,10 +183,12 @@ function RepairDetailView() {
       )}
 
       {o.intake_source === 'pos' && !o.intake_reviewed_at && Object.keys(o.intake_checklist ?? {}).length === 0 && (
-        <p className={styles.notice}>
-          Recibido en la Caja por {o.created_by_name ?? '—'}: solo tiene los datos del papelito. Revise el equipo y complete la revisión al recibir (cómo llegó, IMEI, cargador usado y fotos).{' '}
+        <div className={`${styles.notice} ${styles.noticeAction}`}>
+          <span>
+            Recibido en la Caja por <strong>{o.created_by_name ?? '—'}</strong>: solo tiene los datos del papelito. Revise el equipo y complete la revisión al recibir (cómo llegó, IMEI, cargador usado y fotos).
+          </span>
           {canManage && open && <Button size="sm" onClick={() => setReviewOpen(true)}>Completar revisión al recibir</Button>}
-        </p>
+        </div>
       )}
 
       {o.status === 'waiting_approval' && (

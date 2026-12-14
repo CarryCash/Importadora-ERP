@@ -83,3 +83,7 @@
 .docRow { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2); align-items: center; }
 .docRow > button:first-child { justify-content: flex-start; }
 .linkButton { background: none; border: 0; padding: 0; color: var(--primary, #17365d); font: inherit; font-weight: 600; cursor: pointer; text-decoration: underline; }
+
+/* Aviso con botón: texto y botón separados; en pantallas angostas el botón baja con aire. */
+.noticeAction { padding: var(--space-3) var(--space-4); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-4); line-height: 1.5; }
+.noticeAction > span { flex: 1 1 360px; min-width: 0; }
